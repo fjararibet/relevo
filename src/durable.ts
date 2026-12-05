@@ -342,7 +342,7 @@ const ExecDoc = defineDoc<ExecState>({
 });
 
 /** Ejecuciones no terminadas: `execId -> conversationId`. Es lo único que se recorre al reabrir. */
-const IndexDoc = defineDoc<{ live: Record<string, ConversationId>; woken: Record<string, number> }>({
+const IndexDoc = defineDoc<{ live: Record<string, ConversationId>; finished?: Record<string, ConversationId>; woken: Record<string, number> }>({
 	kind: "sched.index",
 	version: 1,
 	scope: "session",
@@ -372,7 +372,6 @@ export class PiDurableAdapter {
 	#ctx: Context = BACKGROUND_CONTEXT;
 	#listeners: Set<(event: DurableEvent) => void>;
 	#watching = new Set<string>();
-	#finished = new Map<string, ConversationId>();
 	#closed = false;
 
 	private constructor(harness: Harness, recovered: ExecState[], listeners: Set<(event: DurableEvent) => void>) {
@@ -688,7 +687,8 @@ export class PiDurableAdapter {
 	}
 
 	async #conversationId(execId: string): Promise<ConversationId | undefined> {
-		return (await this.harness.snapshot(IndexDoc, this.#ctx))?.live[execId] ?? this.#finished.get(execId);
+		const index = await this.harness.snapshot(IndexDoc, this.#ctx);
+		return index?.live[execId] ?? index?.finished?.[execId];
 	}
 
 	#watchFinish(execId: string, conversationId: ConversationId, submissionId: SubmissionId): void {
@@ -716,7 +716,6 @@ export class PiDurableAdapter {
 
 	async #finish(execId: string, conversationId: ConversationId, outcome: "done" | "failed" | "aborted", detail: string | null): Promise<void> {
 		let event: DurableEvent | undefined;
-		this.#finished.set(execId, conversationId);
 		await this.harness.commit(async (tx) => {
 			const doc = await tx.doc(ExecDoc, conversationId);
 			if (TERMINAL_PHASES.has(doc.phase)) return;
@@ -726,6 +725,8 @@ export class PiDurableAdapter {
 			doc.wait = null;
 			doc.seq += 1;
 			const index = await tx.doc(IndexDoc);
+			if (!index.finished) index.finished = {};
+			index.finished[execId] = conversationId;
 			delete index.live[execId];
 			event = { type: "finished", execId, step: doc.step, outcome, detail, seq: doc.seq };
 		}, this.#ctx);

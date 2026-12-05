@@ -1,0 +1,39 @@
+import {mkdir} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+import {createHttp} from './http.ts';
+import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
+import {Scheduler} from './scheduler.ts';
+
+const port = Number(process.env.PORT ?? 3000);
+if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
+const directory = resolve(process.env.DATA_DIR || 'data');
+await mkdir(directory, {recursive:true});
+const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite')});
+const runtime = new PiDurableRuntime(adapter);
+const cancelParked = async (id: string) => { await adapter.abort(id, 'deadline'); };
+const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, {
+  runStep: step => runtime.runStep(step),
+  recoverStep: step => runtime.recoverStep(step),
+  cancelParked
+});
+for (const {execId} of adapter.recovered) {
+  if (scheduler.status(execId) === 'cancelled') await cancelParked(execId);
+}
+await runtime.connect((id, step) => scheduler.wake(id, step));
+const server = createHttp({
+  state: () => scheduler.snapshot(),
+  setLimit: n => scheduler.setLimit(n),
+  batch: input => scheduler.batch(input),
+  wake: async id => (await runtime.signal(id)) === 'delivered'
+});
+server.listen(port, '127.0.0.1', () => {
+  const address = server.address();
+  if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
+});
+async function stop() {
+  server.close();
+  scheduler.close({abortActive:false});
+  await adapter.close();
+}
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);

@@ -28,6 +28,7 @@ export interface StepContext {
 
 export type StepResult = 'completed' | 'waiting' | 'failed'
 export interface SchedulerRuntime {
+  cancelParked?(id: string): Promise<void>
   runStep(context: StepContext): Promise<StepResult>
   recoverStep(context: StepContext): Promise<StepResult | 'retry'>
 }
@@ -162,6 +163,10 @@ export class Scheduler {
     return woke
   }
 
+  status(id: string) {
+    return this.sql("SELECT status FROM runs WHERE id = ?").get(id)?.status
+  }
+
   snapshot(): Snapshot {
     const { limit, occupied } = this.capacity()
     const queue: Snapshot['queue'] = { urgent: [], background: [] }
@@ -233,6 +238,9 @@ export class Scheduler {
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
     this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
+    if (status === 'cancelled' && this.runtime?.cancelParked) queueMicrotask(() => {
+      if (!this.closed) void this.runtime!.cancelParked!(run.id).catch(error => console.error('Cancelación durable', run.id, error))
+    })
   }
 
   private start(run: Run, fromQueue: boolean) {
@@ -352,7 +360,7 @@ export class Scheduler {
         return false
       }
       if (result === 'waiting') {
-        this.sql("UPDATE runs SET status = 'waiting', wakeAt = ? WHERE id = ?").run(run.waitMs ? Date.now() + run.waitMs : null, run.id)
+        this.sql("UPDATE runs SET status = 'waiting', wakeAt = ? WHERE id = ?").run(!this.runtime && run.waitMs ? Date.now() + run.waitMs : null, run.id)
         this.event(run.id, 'wait', run.checkpoint)
       } else if (run.checkpoint === run.steps) {
         this.end(run, 'finished')
