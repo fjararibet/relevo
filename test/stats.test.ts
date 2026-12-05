@@ -15,6 +15,14 @@ test('costo de una llamada con caché', () => {
   close(llmCallCost(opus, 100_000, 2_500, 600), (100_000 * 0.05 * 4 + 2_500 * 1.25 * 4 + 600 * 20) / 1e6)
 })
 
+test('Astra usa la tarifa Standard y refresca el prefijo a los 27 minutos', () => {
+  const astra = PRICING['gpt-6.2-astra']
+  close(llmCallCost(astra, 100_000, 2_500, 600), 0.089)
+  close(cacheLossCost(astra, 100_000), 0.96)
+  close(keepAliveCost(astra, 100_000, 30 * 60_000), 0.04)
+  assert.equal(astra.cacheTtlMs, 30 * 60_000)
+})
+
 test('perder el caché de 100k tokens cuesta ~$0,48 en Opus 5.5', () => {
   close(cacheLossCost(opus, 100_000), 0.48)
 })

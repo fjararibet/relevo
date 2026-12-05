@@ -2,31 +2,40 @@
 
 Modela el MVP de REQUISITOS.md: N cupos, dos prioridades (urgente / fondo),
 preempción cooperativa en el borde de cada paso, y el costo en tokens de
-pausar a un agente (pérdida del caché de prompts de 5 minutos).
+pausar a un agente (pérdida del caché de prompts).
 
 Solo usa la librería estándar. Uso:
     python3 validacion/sim.py            # barrido completo -> validacion/resultados.json
 """
 from __future__ import annotations
 
+import argparse
 import heapq
 import json
 import math
 import random
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from itertools import count
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Supuestos (todos editables; ver README de validación)
 # ---------------------------------------------------------------------------
-PRICE_IN = 4.00 / 1e6        # Claude Opus 5.5, USD por token de entrada
-PRICE_OUT = 20.00 / 1e6      # USD por token de salida
-CACHE_READ = 0.05            # lectura de caché = 0.05x entrada (Opus 5.5)
-CACHE_WRITE = 1.25           # escritura de caché TTL 5 min = 1.25x entrada
-CACHE_TTL = 300.0            # segundos
-KEEPALIVE_EVERY = 270.0      # ping max_tokens=0 un poco antes de que venza
+@dataclass(frozen=True)
+class Model:
+    input_price: float   # USD por token
+    output_price: float
+    read: float
+    write: float
+    ttl: float           # segundos de cobertura simulada
+    historical: bool     # reproduce el prefijo y los eventos de la referencia Anthropic
+
+
+MODELS = {
+    "anthropic": Model(4e-6, 20e-6, 0.05, 1.25, 300, True),
+    "openai": Model(8e-6, 40e-6, 0.05, 1.25, 1800, False),
+}
 
 SHARED_PREFIX = 15_000       # system prompt + tools, compartido y siempre caliente
 OUT_TOKENS = 600             # tokens de salida por llamada al modelo
@@ -106,7 +115,8 @@ class Workload:
     seed: int = 0
 
 
-def simulate(cfg: Config, wl: Workload) -> dict:
+def simulate(cfg: Config, wl: Workload, model: Model = MODELS["anthropic"]) -> dict:
+    ping_interval = 0.9 * model.ttl
     rng = random.Random(wl.seed)
     t = 0.0
     ev: list = []
@@ -156,7 +166,7 @@ def simulate(cfg: Config, wl: Workload) -> dict:
             return None
         if cfg.resume == "cache":
             # primero los pausados con caché aún vivo, el que vence antes primero
-            warm = [a for a in bg_q if a.last_llm is not None and t - a.last_llm < CACHE_TTL]
+            warm = [a for a in bg_q if a.last_llm is not None and t - a.last_llm < model.ttl]
             if warm:
                 a = min(warm, key=lambda x: x.last_llm)
                 bg_q.remove(a)
@@ -171,18 +181,18 @@ def simulate(cfg: Config, wl: Workload) -> dict:
         r = a.rounds[a.step // 2]
         if a.step % 2 == 0:  # llamada al modelo
             ctx = a.ctx()
-            if a.last_llm is not None and t - a.last_llm < CACHE_TTL:
+            if a.last_llm is not None and t - a.last_llm < model.ttl:
                 hit, miss = a.cached_ctx, ctx - a.cached_ctx
             else:
                 hit, miss = 0, ctx
                 if a.paused_at is not None and a.last_llm is not None:
                     # costo extra que causó la pausa: lo que habría sido lectura
-                    a.cost_lost += a.cached_ctx * PRICE_IN * (CACHE_WRITE - CACHE_READ)
-            c = (SHARED_PREFIX * CACHE_READ + hit * CACHE_READ + miss * CACHE_WRITE) * PRICE_IN
-            c += OUT_TOKENS * PRICE_OUT
+                    a.cost_lost += a.cached_ctx * model.input_price * (model.write - model.read)
+            c = (SHARED_PREFIX * model.read + hit * model.read + miss * model.write) * model.input_price
+            c += OUT_TOKENS * model.output_price
             a.cost += c
             a.last_llm = t
-            a.cached_ctx = ctx + OUT_TOKENS
+            a.cached_ctx = ctx + OUT_TOKENS if model.historical else ctx
             a.paused_at = None
             push(t + r[0], "step_done", a)
         else:  # ronda de herramientas
@@ -248,13 +258,15 @@ def simulate(cfg: Config, wl: Workload) -> dict:
             continue
         if kind == "keepalive":
             if (a.paused_at is not None and a.id not in running
-                    and abs((a.last_llm or 0) + KEEPALIVE_EVERY - t) < 1e-6):
-                c = (SHARED_PREFIX + a.cached_ctx) * CACHE_READ * PRICE_IN
+                    and a.last_llm is not None
+                    and abs((a.last_llm + ping_interval if model.historical else
+                             max(a.paused_at, a.last_llm + ping_interval)) - t) < 1e-6):
+                c = (SHARED_PREFIX + a.cached_ctx) * model.read * model.input_price
                 a.keepalive_cost += c
                 a.cost += c
                 keepalive_total += c
                 a.last_llm = t  # refresca el TTL
-                push(t + KEEPALIVE_EVERY, "keepalive", a)
+                push(t + ping_interval, "keepalive", a)
             continue
         if kind == "step_done_cpu":
             cpu_free += 1
@@ -266,6 +278,8 @@ def simulate(cfg: Config, wl: Workload) -> dict:
         a.step += 1
         if a.step >= a.n_steps:
             a.end = t
+            if not model.historical:
+                a.paused_at = None  # invalida pings pendientes al terminar en una herramienta
             del running[a.id]
             dispatch()
             continue
@@ -277,7 +291,10 @@ def simulate(cfg: Config, wl: Workload) -> dict:
             a.seq = next(seq)          # vuelve al final de su cola
             bg_q.append(a)
             if cfg.keepalive:
-                push((a.last_llm or t) + KEEPALIVE_EVERY, "keepalive", a)
+                if model.historical:  # reproduce la temporización del barrido histórico
+                    push((a.last_llm or t) + ping_interval, "keepalive", a)
+                elif a.last_llm is not None and t < a.last_llm + model.ttl:
+                    push(max(t, a.last_llm + ping_interval), "keepalive", a)
             dispatch()
             continue
         start_step(a)
@@ -336,8 +353,8 @@ def policies(slots: int) -> list[Config]:
     ]
 
 
-def run_avg(cfg: Config, wl: Workload, seeds=range(5)) -> dict:
-    rows = [simulate(cfg, Workload(**{**wl.__dict__, "seed": s})) for s in seeds]
+def run_avg(cfg: Config, wl: Workload, seeds=range(5), *, model=MODELS["anthropic"]) -> dict:
+    rows = [simulate(cfg, Workload(**{**wl.__dict__, "seed": s}), model) for s in seeds]
     out = {}
     for k in rows[0]:
         vals = [r[k] for r in rows if not (isinstance(r[k], float) and math.isnan(r[k]))]
@@ -346,13 +363,23 @@ def run_avg(cfg: Config, wl: Workload, seeds=range(5)) -> dict:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--proveedor", choices=MODELS, default="anthropic")
+    parser.add_argument("--ttl-min", type=float, help="cobertura efectiva simulada en minutos")
+    parser.add_argument("--salida", type=Path, help="ruta del archivo JSON")
+    args = parser.parse_args()
+    model = MODELS[args.proveedor]
+    if args.ttl_min is not None:
+        if not math.isfinite(args.ttl_min) or args.ttl_min <= 0:
+            parser.error("--ttl-min debe ser finito y positivo")
+        model = replace(model, ttl=60 * args.ttl_min)
     results = []
     loads = {"baja": (20, 1), "media": (60, 1), "ráfagas": (60, 4), "alta": (180, 1)}
     for slots in (4, 8, 16, 32):
         for load_name, (uph, burst) in loads.items():
             wl = Workload(urgent_per_hour=uph, burst=burst)
             for cfg in policies(slots):
-                r = run_avg(cfg, wl)
+                r = run_avg(cfg, wl, model=model)
                 r.update(policy=cfg.name, slots=slots, load=load_name)
                 results.append(r)
                 print(f"N={slots:>2} {load_name:<8} {cfg.name:<34} "
@@ -365,7 +392,7 @@ def main():
         for pre in (False, True):
             cfg = Config(8, reserved, preempt=pre, priority=True, resume="cache",
                          name=f"r={reserved} {'preempt' if pre else 'sin preempt'}")
-            r = run_avg(cfg, Workload(urgent_per_hour=60))
+            r = run_avg(cfg, Workload(urgent_per_hour=60), model=model)
             r.update(policy=cfg.name, reserved=reserved, preempt=pre)
             sweep.append(r)
     # barrido de núcleos: cuántos cupos aguanta la CPU
@@ -373,12 +400,26 @@ def main():
     for c in (4, 8, 16):
         for slots in (4, 8, 16, 32, 64):
             cfg = Config(slots, 0, preempt=True, cpu_cores=c, resume="cache", name="preempt")
-            r = run_avg(cfg, Workload(urgent_per_hour=60), seeds=range(3))
+            r = run_avg(cfg, Workload(urgent_per_hour=60), seeds=range(3), model=model)
             r.update(cores=c, slots=slots)
             cores.append(r)
-    out = Path(__file__).with_name("resultados.json")
-    out.write_text(json.dumps({"policies": results, "reserve_sweep": sweep, "cores_sweep": cores},
-                              ensure_ascii=False, indent=1))
+    root = Path(__file__).parent
+    data = {"policies": results, "reserve_sweep": sweep, "cores_sweep": cores}
+    historical = args.proveedor == "anthropic" and args.ttl_min is None
+    if historical:
+        out = args.salida or root / "resultados.json"
+    else:
+        out = args.salida or root / args.proveedor / f"ttl-{model.ttl / 60:g}.json"
+        data["parameters"] = {"provider": args.proveedor, "ttl_min": model.ttl / 60,
+                              "input_per_mtok": model.input_price * 1e6,
+                              "output_per_mtok": model.output_price * 1e6,
+                              "cache_read": model.read, "cache_write": model.write}
+        for row in results + sweep + cores:
+            for key, value in row.items():
+                if isinstance(value, float) and math.isnan(value):
+                    row[key] = None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=1, allow_nan=historical))
     print("->", out)
 
 

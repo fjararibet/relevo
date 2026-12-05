@@ -9,19 +9,21 @@ export interface Pricing {
   outputPerMTok: number
   /** Lectura de caché como fracción del precio de entrada. */
   cacheRead: number
-  /** Escritura de caché con TTL de 5 minutos, como fracción del precio de entrada. */
+  /** Escritura de caché con el TTL del modelo, como fracción del precio de entrada. */
   cacheWrite: number
   cacheTtlMs: number
 }
 
-/** Precios de Anthropic a noviembre de 2026. Confirmar en la página oficial antes de presentarlos. */
-export const PRICING: Record<'opus-5.5' | 'sonnet-5.5', Pricing> = {
+/** USD por millón de tokens. Astra usa Standard, contexto corto y escritura de 30 min. */
+export const PRICING: Record<'opus-5.5' | 'sonnet-5.5' | 'gpt-6.2-astra', Pricing> = {
+  'gpt-6.2-astra': { inputPerMTok: 8, outputPerMTok: 40, cacheRead: 0.05, cacheWrite: 1.25, cacheTtlMs: 1_800_000 },
   'opus-5.5': { inputPerMTok: 4, outputPerMTok: 20, cacheRead: 0.05, cacheWrite: 1.25, cacheTtlMs: 300_000 },
   'sonnet-5.5': { inputPerMTok: 2, outputPerMTok: 10, cacheRead: 0.05, cacheWrite: 1.25, cacheTtlMs: 300_000 },
 }
 
-/** El keep-alive reenvía la petición con max_tokens 0 un poco antes de que venza el caché. */
-export const KEEPALIVE_EVERY_MS = 270_000
+/** Intervalo histórico de Opus, también usado como referencia para otros TTL. */
+const KEEPALIVE_TTL_FRACTION = 0.9
+export const KEEPALIVE_EVERY_MS = KEEPALIVE_TTL_FRACTION * PRICING['opus-5.5'].cacheTtlMs
 
 /** Costo en USD de una llamada al modelo: tokens leídos del caché, tokens nuevos (se escriben en caché) y salida. */
 export function llmCallCost(p: Pricing, cachedTokens: number, newTokens: number, outputTokens: number) {
@@ -36,13 +38,13 @@ export function cacheLossCost(p: Pricing, contextTokens: number) {
 
 /** Costo en USD de mantener vivo el caché de un agente pausado durante `pauseMs`. */
 export function keepAliveCost(p: Pricing, contextTokens: number, pauseMs: number) {
-  const pings = Math.floor(pauseMs / KEEPALIVE_EVERY_MS)
+  const pings = Math.floor(pauseMs / (KEEPALIVE_TTL_FRACTION * p.cacheTtlMs))
   return (pings * contextTokens * p.cacheRead * p.inputPerMTok) / 1e6
 }
 
 /** Duración de pausa desde la que el keep-alive cuesta más que dejar vencer el caché. */
 export function keepAliveBreakEvenMs(p: Pricing) {
-  return ((p.cacheWrite - p.cacheRead) / p.cacheRead) * KEEPALIVE_EVERY_MS
+  return ((p.cacheWrite - p.cacheRead) / p.cacheRead) * (KEEPALIVE_TTL_FRACTION * p.cacheTtlMs)
 }
 
 /** Conviene mantener el caché solo si la pausa esperada supera el TTL y es menor que el punto de equilibrio. */
