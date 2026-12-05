@@ -17,7 +17,7 @@ La definición vigente del MVP es [`REQUISITOS.md`](../../REQUISITOS.md), en la 
 
 ## Avisos
 
-- **`STACK.md` es el documento más reciente.** Su última sección lista correcciones a `DECISIONES.md` e `IDEA.md`. Solo dos están aplicadas: las funciones de observación que ya no existen en pi durable 1.8.0 y la descripción de la pausa forzada. Si un dato difiere entre documentos, vale `STACK.md`.
+- **`STACK.md` es el documento más reciente.** Las correcciones que lista en su última sección ya están aplicadas a `DECISIONES.md` e `IDEA.md`. Si aun así un dato difiere entre documentos, vale `STACK.md`.
 - **Diferencia con `REQUISITOS.md`.** `REQUISITOS.md` define un solo proceso en una sola máquina con dos prioridades. Estos documentos describen un diseño más amplio: un scheduler con varios workers y prioridades P0 a P5. Lo que aplica igual en ambos es todo lo relativo a pi durable: cómo pausar en un punto seguro, qué pasa al cerrar, y los riesgos.
 - **Lo más útil para quien construye:** la sección "Worker" de `STACK.md` y `notas/integracion_pi_durable.md`. Explican el gate de `beforeTool`, cuándo es seguro cerrar y qué no está documentado.
 - **pi durable cambia cada semana.** Todo esto corresponde a la versión 1.8.0 exacta.
