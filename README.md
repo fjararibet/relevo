@@ -33,3 +33,7 @@ npm test
 ```
 
 Las pruebas levantan procesos en puertos efímeros y usan directorios temporales. La prueba de recuperación mata y vuelve a iniciar el servidor entre la espera y la señal.
+
+Para ensayar un temporizador, indicar el paso de espera y la duración en «Despertar tras (ms)». El scheduler conserva su hora de vencimiento en SQLite. Dejar la duración vacía permite despertar el agente manualmente desde «Ejecuciones».
+
+Los lotes admiten de 1 a 1.000 agentes, de 1 a 100 pasos y hasta 64 cupos. La duración de cada paso se elige entre 1 ms y 60 s. El plazo opcional cuenta desde que se envía el lote e incluye el tiempo en cola.

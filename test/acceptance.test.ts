@@ -70,7 +70,11 @@ test('Mil esperas liberan los cupos y una sola señal sobrevive al reinicio', {t
     function allWaiting(s: State) {
       return s.runs.length === 1000 && s.runs.every(r => r.status === 'waiting') && s.available === 8 && s.occupied === 0;
     }
-    await until(async () => allWaiting(await app.state()), 240000);
+    const parked = await until(async () => {
+      const s = await app.state();
+      return allWaiting(s) && s;
+    }, 240000);
+    const beforeRestart = Math.max(...parked.events.map(e => e.seq));
     await app.stop();
     app = await boot(directory);
     assert.ok(allWaiting(await app.state()));
@@ -82,6 +86,8 @@ test('Mil esperas liberan los cupos y una sola señal sobrevive al reinicio', {t
     assert.equal(state.runs.filter(r => r.status === 'waiting').length, 999);
     assert.deepEqual(state.queue, {urgent:[], background:[]});
     assert.equal(state.available, 8);
+    assert.deepEqual(state.events.filter(e => e.seq > beforeRestart && e.type === 'step_start')
+      .map(e => [e.id, e.step]), [[ids[376], 2]]);
   } finally {
     await app.stop();
     await rm(directory, {recursive:true, force:true});
