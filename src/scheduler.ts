@@ -1,0 +1,346 @@
+import { randomUUID } from 'node:crypto'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
+
+export type Priority = 'urgent' | 'background'
+
+export interface BatchOptions {
+  quantity: number
+  priority: Priority
+  steps: number
+  deadlineMs?: number
+  waitAfterStep?: number
+  stepMs?: number
+}
+
+export interface StepContext {
+  id: string
+  priority: Priority
+  step: number
+  steps: number
+  deadline: number | null
+  signal: AbortSignal
+}
+
+export type StepResult = 'completed' | 'waiting' | 'failed'
+export interface SchedulerRuntime {
+  runStep(context: StepContext): Promise<StepResult>
+  recoverStep(context: StepContext): Promise<StepResult | 'retry'>
+}
+
+export interface Snapshot {
+  limit: number
+  occupied: number
+  available: number
+  queue: { urgent: string[], background: string[] }
+  events: { seq: number, id: string, type: string, step: number, time: number }[]
+  runs: { id: string, status: string, priority: Priority, step: number }[]
+}
+
+interface Run {
+  id: string
+  priority: Priority
+  status: string
+  checkpoint: number
+  steps: number
+  deadline: number | null
+  waitAfterStep: number | null
+  stepMs: number
+}
+
+function integer(name: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${name} must be an integer between ${min} and ${max}`)
+  }
+}
+
+const maxTimer = 2 ** 31 - 1
+const active = "status IN ('running', 'cancelling')"
+const expirable = "status IN ('queued', 'running', 'waiting') AND deadline IS NOT NULL"
+
+export class Scheduler {
+  private db: DatabaseSync
+  private statements = new Map<string, StatementSync>()
+  private runtime?: SchedulerRuntime
+  private controllers = new Map<string, AbortController>()
+  private recovering = new Set<string>()
+  private timer?: ReturnType<typeof setTimeout>
+  private closed = false
+
+  constructor(dbPath: string, initialLimit: number, runtime?: SchedulerRuntime) {
+    integer('initialLimit', initialLimit, 0)
+    this.runtime = runtime
+    this.db = new DatabaseSync(dbPath)
+    try {
+      this.db.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS settings (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL, adapter TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS runs (
+          id TEXT PRIMARY KEY, priority TEXT NOT NULL, status TEXT NOT NULL,
+          checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER,
+          deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ready ON runs(priority DESC, queueSeq) WHERE status = 'queued';
+        CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
+        CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
+        CREATE TABLE IF NOT EXISTS events (
+          seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
+        );
+      `)
+      const adapter = runtime ? 'external' : 'simulation'
+      this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
+      if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
+        throw new Error('Open this database with its original runtime mode')
+      }
+      const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all() as unknown as Run[]
+      for (const run of interrupted) this.recovering.add(run.id)
+      for (const run of interrupted) this.launch(run, true)
+      this.dispatch()
+    } catch (error) {
+      this.close()
+      throw error
+    }
+  }
+
+  batch(options: BatchOptions): string[] {
+    const { quantity, priority, steps, deadlineMs, waitAfterStep, stepMs = 1000 } = options
+    integer('quantity', quantity, 1)
+    integer('steps', steps, 1)
+    integer('stepMs', stepMs, 0, maxTimer)
+    if (priority !== 'urgent' && priority !== 'background') throw new RangeError('Invalid priority')
+    if (waitAfterStep !== undefined) integer('waitAfterStep', waitAfterStep, 1, steps)
+    const now = Date.now()
+    if (deadlineMs !== undefined) integer('deadlineMs', deadlineMs, 0, Number.MAX_SAFE_INTEGER - now)
+    const deadline = deadlineMs === undefined ? null : now + deadlineMs
+    const ids: string[] = []
+    this.transaction(() => {
+      for (let i = 0; i < quantity; i++) {
+        const id = randomUUID()
+        const seq = this.event(id, 'queued', 0)
+        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs)
+          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs)
+        ids.push(id)
+      }
+    })
+    this.dispatch()
+    return ids
+  }
+
+  setLimit(n: number): void {
+    integer('limit', n, 0)
+    this.sql('UPDATE settings SET capacity = ?').run(n)
+    this.dispatch()
+  }
+
+  wake(id: string, expectedStep?: number): boolean {
+    const woke = this.transaction(() => {
+      const run = this.sql("SELECT * FROM runs WHERE id = ? AND status = 'waiting'").get(id) as unknown as Run | undefined
+      if (!run || (expectedStep !== undefined && run.checkpoint !== expectedStep)) return false
+      if (this.expired(run)) {
+        this.end(run, 'cancelled')
+        return false
+      }
+      this.enqueue(run, 'wake')
+      if (run.checkpoint === run.steps) this.end(run, 'finished')
+      return true
+    })
+    this.dispatch()
+    return woke
+  }
+
+  snapshot(): Snapshot {
+    const { limit, occupied } = this.capacity()
+    const queue: Snapshot['queue'] = { urgent: [], background: [] }
+    for (const row of this.sql("SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY priority DESC, queueSeq").iterate()) {
+      queue[row.priority as Priority].push(row.id as string)
+    }
+    return {
+      limit, occupied, available: Math.max(0, limit - occupied), queue,
+      events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
+      runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+    }
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    clearTimeout(this.timer)
+    this.db.close()
+    for (const controller of this.controllers.values()) controller.abort()
+    this.controllers.clear()
+  }
+
+  private sql(query: string): StatementSync {
+    let statement = this.statements.get(query)
+    if (!statement) {
+      statement = this.db.prepare(query)
+      this.statements.set(query, statement)
+    }
+    return statement
+  }
+
+  private transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private event(id: string, type: string, step: number) {
+    return this.sql('INSERT INTO events(id, type, step, time) VALUES (?, ?, ?, ?)').run(id, type, step, Date.now()).lastInsertRowid
+  }
+
+  private capacity() {
+    return this.sql(`SELECT capacity AS "limit", (SELECT count(*) FROM runs WHERE ${active}) AS occupied FROM settings`)
+      .get() as { limit: number, occupied: number }
+  }
+
+  private expired(run: Run) {
+    return run.deadline !== null && run.deadline <= Date.now()
+  }
+
+  private enqueue(run: Run, type: string) {
+    const seq = this.event(run.id, type, run.checkpoint)
+    this.sql("UPDATE runs SET status = 'queued', queueSeq = ? WHERE id = ?").run(seq, run.id)
+  }
+
+  private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
+    this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
+    this.event(run.id, status, run.checkpoint)
+  }
+
+  private start(run: Run, fromQueue: boolean) {
+    this.sql("UPDATE runs SET status = 'running', queueSeq = NULL WHERE id = ?").run(run.id)
+    if (fromQueue && run.checkpoint > 0) this.event(run.id, 'resume', run.checkpoint + 1)
+    this.event(run.id, 'step_start', run.checkpoint + 1)
+  }
+
+  private dispatch() {
+    if (this.closed) return
+    this.expireDue()
+    if (this.closed) return
+    if (!this.recovering.size) {
+      const admitted = this.transaction(() => {
+        const { limit, occupied } = this.capacity()
+        const started: Run[] = []
+        while (occupied + started.length < limit) {
+          const run = this.sql("SELECT * FROM runs WHERE status = 'queued' ORDER BY priority DESC, queueSeq LIMIT 1").get() as unknown as Run | undefined
+          if (!run) break
+          if (this.expired(run)) {
+            this.end(run, 'cancelled')
+            continue
+          }
+          this.start(run, true)
+          started.push(run)
+        }
+        return started
+      })
+      for (const run of admitted) this.launch(run, false)
+    }
+    this.armDeadline()
+  }
+
+  private expireDue() {
+    const due = this.sql(`SELECT * FROM runs WHERE ${expirable} AND deadline <= ?`).all(Date.now()) as unknown as Run[]
+    if (!due.length) return
+    this.transaction(() => {
+      for (const run of due) {
+        if (run.status === 'running') {
+          this.sql("UPDATE runs SET status = 'cancelling' WHERE id = ?").run(run.id)
+          this.event(run.id, 'cancel_requested', run.checkpoint + 1)
+        } else {
+          this.end(run, 'cancelled')
+        }
+      }
+    })
+    for (const run of due) this.controllers.get(run.id)?.abort()
+  }
+
+  private armDeadline() {
+    clearTimeout(this.timer)
+    const at = this.sql(`SELECT min(deadline) AS at FROM runs WHERE ${expirable}`).get()!.at as number | null
+    if (at !== null) {
+      this.timer = setTimeout(() => this.dispatch(), Math.min(maxTimer, Math.max(0, at - Date.now())))
+    }
+  }
+
+  private launch(run: Run, recovery: boolean) {
+    const controller = new AbortController()
+    this.controllers.set(run.id, controller)
+    if (run.status === 'cancelling' || this.expired(run)) controller.abort()
+    queueMicrotask(async () => {
+      if (this.closed) return
+      const step = run.checkpoint + 1
+      const context = { id: run.id, priority: run.priority, step, steps: run.steps, deadline: run.deadline, signal: controller.signal }
+      let result: StepResult | 'retry'
+      try {
+        if (!recovery && (this.expired(run) || controller.signal.aborted)) result = 'failed'
+        else if (this.runtime) {
+          result = await (recovery ? this.runtime.recoverStep(context) : this.runtime.runStep(context))
+        } else if (recovery) result = 'retry'
+        else {
+          await delay(run.stepMs, undefined, { signal: controller.signal })
+          result = step === run.waitAfterStep ? 'waiting' : 'completed'
+        }
+      } catch {
+        if (this.closed) return
+        if (this.runtime) {
+          // A transport error is not confirmation that the external activity stopped.
+          this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
+          return
+        }
+        result = 'failed'
+      }
+      if (this.closed) return
+      this.controllers.delete(run.id)
+      this.recovering.delete(run.id)
+      this.settle(run, result, recovery, controller.signal.aborted)
+    })
+  }
+
+  private settle(run: Run, result: StepResult | 'retry', recovery: boolean, cancelled: boolean) {
+    const again = this.transaction(() => {
+      const checkpointReached = result === 'completed' || result === 'waiting'
+      if (checkpointReached) {
+        run.checkpoint++
+        this.sql('UPDATE runs SET checkpoint = ? WHERE id = ?').run(run.checkpoint, run.id)
+      }
+      if (this.expired(run) || cancelled) {
+        this.end(run, 'cancelled')
+        return false
+      }
+      if (result === 'retry' && recovery) {
+        this.enqueue(run, 'retry')
+        return false
+      }
+      if (result !== 'completed' && result !== 'waiting') {
+        this.end(run, 'failed')
+        return false
+      }
+      if (result === 'waiting') {
+        this.sql("UPDATE runs SET status = 'waiting' WHERE id = ?").run(run.id)
+        this.event(run.id, 'wait', run.checkpoint)
+      } else if (run.checkpoint === run.steps) {
+        this.end(run, 'finished')
+      } else {
+        const { limit, occupied } = this.capacity()
+        const urgent = run.priority === 'background' && this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND priority = 'urgent' AND (deadline IS NULL OR deadline > ?) LIMIT 1").get(Date.now())
+        if (recovery || occupied > limit || urgent) this.enqueue(run, 'yield')
+        else {
+          this.start(run, false)
+          return true
+        }
+      }
+      return false
+    })
+    if (again) this.launch(run, false)
+    this.dispatch()
+  }
+}
