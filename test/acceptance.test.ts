@@ -34,7 +34,12 @@ async function boot(directory: string) {
         assert.ok(res.ok, JSON.stringify(body));
         return body;
       },
-      async state() { return (await fetch(url + '/api/state')).json() as Promise<State>; }
+      async state() {
+        const state: State = await (await fetch(url + '/api/state')).json();
+        const failure = state.events.find(e => ['runtime_error', 'recovery_error', 'failed'].includes(e.type));
+        if (failure) throw Error(JSON.stringify(failure) + '\n' + log.slice(-4000));
+        return state;
+      }
     };
   } catch (error) {
     await stop();
@@ -181,6 +186,29 @@ test('Un temporizador persistido despierta solo su espera después de reiniciar'
     }, 10000);
     assert.deepEqual(state.events.filter(e => e.type === 'step_start').map(e => [e.id,e.step]), [[id,1],[id,2]]);
     assert.equal(state.events.filter(e => e.type === 'wake').length, 1);
+  } finally {
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
+
+test('Un paso interrumpido se reconcilia antes de completar el lote', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'waffle-interrumpido-'));
+  let app = await boot(directory);
+  try {
+    await app.post('limit', {limit:1});
+    const {ids} = await app.post('batches', {quantity:2, priority:'background', steps:2, stepMs:450});
+    await until(async () => (await app.state()).occupied === 1);
+    await delay(100);
+    await app.stop();
+    app = await boot(directory);
+    const state = await until(async () => {
+      const s = await app.state();
+      assert.ok(s.occupied <= 1);
+      return s.runs.every(r => r.status === 'finished') && s;
+    }, 15000);
+    assert.deepEqual(state.runs.map(r => [r.id,r.step]), ids.map((id: string) => [id,2]));
+    assert.equal(state.available, 1);
   } finally {
     await app.stop();
     await rm(directory, {recursive:true, force:true});

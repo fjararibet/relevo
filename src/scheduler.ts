@@ -22,6 +22,7 @@ export interface StepContext {
   deadline: number | null
   stepMs: number
   waitAfterStep: number | null
+  waitMs: number | null
   signal: AbortSignal
 }
 
@@ -174,12 +175,14 @@ export class Scheduler {
     }
   }
 
-  close(): void {
+  close(options: {abortActive?: boolean} = {}): void {
     if (this.closed) return
     this.closed = true
     clearTimeout(this.timer)
     this.db.close()
-    for (const controller of this.controllers.values()) controller.abort()
+    if (options.abortActive !== false) {
+      for (const controller of this.controllers.values()) controller.abort()
+    }
     this.controllers.clear()
   }
 
@@ -301,7 +304,7 @@ export class Scheduler {
     queueMicrotask(async () => {
       if (this.closed) return
       const step = run.checkpoint + 1
-      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, deadline: run.deadline, signal: controller.signal }
+      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, signal: controller.signal }
       let result: StepResult | 'retry'
       try {
         if (!recovery && (this.expired(run) || controller.signal.aborted)) result = 'failed'
@@ -312,9 +315,10 @@ export class Scheduler {
           await delay(run.stepMs, undefined, { signal: controller.signal })
           result = step === run.waitAfterStep ? 'waiting' : 'completed'
         }
-      } catch {
+      } catch (error) {
         if (this.closed) return
         if (this.runtime) {
+          console.error('Error del runtime', run.id, step, error)
           // A transport error is not confirmation that the external activity stopped.
           this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
           return
