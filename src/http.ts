@@ -1,0 +1,106 @@
+import {createServer} from 'node:http';
+import type {IncomingMessage} from 'node:http';
+import {readFile} from 'node:fs/promises';
+
+export interface Batch {
+  quantity: number;
+  priority: 'urgent' | 'background';
+  steps: number;
+  stepMs: number;
+  deadlineMs?: number;
+  waitAfterStep?: number;
+}
+
+export interface Controls {
+  state(): unknown;
+  setLimit(limit: number): void;
+  batch(input: Batch): string[];
+  wake(id: string): Promise<boolean>;
+}
+
+class RequestError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function jsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    throw new RequestError(415, 'Se requiere application/json.');
+  }
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > 8192) throw new RequestError(413, 'Solicitud demasiado grande.');
+    chunks.push(chunk);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString());
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* invalid body */ }
+  throw new RequestError(400, 'Se esperaba un objeto JSON.');
+}
+
+function integer(value: unknown, name: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RequestError(400, name + ' debe ser un entero entre ' + min + ' y ' + max + '.');
+  }
+  return value;
+}
+
+export function createHttp(controls: Controls) {
+  return createServer(async (req, res) => {
+    function json(status: number, data: unknown) {
+      res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
+      res.end(JSON.stringify(data));
+    }
+    try {
+      const route = req.url?.split('?')[0] ?? '';
+      if (req.method === 'GET') {
+        if (route === '/api/state') return json(200, controls.state());
+        const name = route === '/' ? 'index.html' : route.slice(1);
+        if (/^[\w-]+\.(html|css|js)$/.test(name)) {
+          const mime = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'text/javascript';
+          const file = await readFile(new URL('../public/' + name, import.meta.url)).catch(() => null);
+          if (file) {
+            res.writeHead(200, {'content-type': mime + '; charset=utf-8'});
+            return res.end(file);
+          }
+        }
+      }
+      if (req.method === 'POST') {
+        const origin = req.headers.origin;
+        if (origin && origin !== 'http://' + req.headers.host) throw new RequestError(403, 'Origen desconocido.');
+        const input = await jsonObject(req);
+        if (route === '/api/limit') {
+          controls.setLimit(integer(input.limit, 'limit', 1, 64));
+          return json(200, {ok:true});
+        }
+        if (route === '/api/wake') {
+          if (typeof input.id !== 'string') throw new RequestError(400, 'Falta el identificador.');
+          if (!await controls.wake(input.id)) throw new RequestError(409, 'La ejecución no está esperando.');
+          return json(200, {ok:true});
+        }
+        if (route === '/api/batches') {
+          const {priority} = input;
+          if (priority !== 'urgent' && priority !== 'background') throw new RequestError(400, 'Prioridad desconocida.');
+          const steps = integer(input.steps, 'steps', 1, 100);
+          const ids = controls.batch({
+            priority, steps, quantity: integer(input.quantity, 'quantity', 1, 1000),
+            stepMs: integer(input.stepMs ?? 1500, 'stepMs', 1, 60000),
+            deadlineMs: input.deadlineMs == null ? undefined : integer(input.deadlineMs, 'deadlineMs', 1, 86400000),
+            waitAfterStep: input.waitAfterStep == null ? undefined : integer(input.waitAfterStep, 'waitAfterStep', 0, steps-1)
+          });
+          return json(201, {ids});
+        }
+      }
+      json(404, {error:'Ruta desconocida.'});
+    } catch (error) {
+      if (!(error instanceof RequestError)) console.error(error);
+      json(error instanceof RequestError ? error.status : 500, {error:error instanceof RequestError ? error.message : 'Error interno.'});
+    }
+  });
+}

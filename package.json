@@ -1,0 +1,21 @@
+{
+  "name": "redesigned-waffle",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.12" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/chord": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "~5.9.3",
+    "playwright": "^1.58.0"
+  }
+}
