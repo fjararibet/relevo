@@ -1,3 +1,4 @@
+import {once} from "node:events";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -270,7 +271,6 @@ test("al reabrir, una autorización ya terminada conserva su resultado y no se r
 
 test("Pi registra la interrupción de una herramienta externa sin repetir su efecto", { timeout:10000 }, async () => {
   const {spawn} = await import("node:child_process");
-  const {once} = await import("node:events");
   const path = await tempDb();
   const script = `
     import {PiDurableAdapter} from './src/durable.ts';
