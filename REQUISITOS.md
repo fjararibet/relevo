@@ -2,6 +2,11 @@
 
 El MVP debe atender solicitudes urgentes en una sola máquina y aprovechar la capacidad libre para trabajo de fondo.
 
+## Tecnologías del MVP
+
+- **TypeScript sobre Node.js** para un único proceso. El scheduler decide qué ejecución obtiene un cupo. Una extensión de **Pi Durable** aplica esa decisión en los puntos seguros y reanuda la ejecución mediante señales. [Hooks de Pi Durable](https://github.com/earendil-works/pi/blob/main/packages/durable/README.md#hooks)
+- **SQLite** conserva la cola, las prioridades, los plazos y los checkpoints. Al reiniciar, el scheduler reconcilia los cupos con el estado durable antes de autorizar el siguiente paso.
+
 ## Definiciones
 
 - Una **ejecución** procesa una solicitud de un agente. Cada **paso** es una llamada al modelo o una ronda de herramientas.
@@ -16,8 +21,10 @@ El MVP debe atender solicitudes urgentes en una sola máquina y aprovechar la ca
 3. Liberar el cupo cuando la ejecución quede bloqueada en una espera durable y ya no tenga operaciones en curso. Cuando una señal o un temporizador la deje lista, encolarla con su prioridad original.
 4. Tras un reinicio, recuperar el último punto seguro, la prioridad, el orden de cola y el plazo si existe. Reintentar una operación externa interrumpida solo si es seguro repetirla.
 5. Permitir un plazo por ejecución. Al vencer, solicitar la cancelación del paso activo, impedir nuevos pasos y liberar el cupo cuando cese la actividad.
+6. Ofrecer una página web local para ajustar el límite de cupos y lanzar lotes de agentes de prueba mientras otros siguen en curso. Para cada lote se podrán elegir cantidad, prioridad, plazo y número de pasos.
+7. Mostrar en la página los cupos ocupados y disponibles, la cola por prioridad y un historial en vivo que identifique qué ejecución inicia cada paso, cede un cupo, se reanuda o termina.
 
 ## Aceptación
 
-- Con un cupo y una ejecución de fondo en curso, una urgente que llega a mitad de un paso debe empezar antes del siguiente paso de fondo. Al terminar la urgente, la de fondo debe continuar desde su punto seguro.
+- Desde la página, configurar un cupo, lanzar un agente de fondo de dos pasos y lanzar uno urgente durante el primer paso. El historial debe mostrar que el urgente obtiene el cupo antes del segundo paso de fondo y que, al terminar, el de fondo se reanuda en ese segundo paso.
 - Con 1.000 ejecuciones en espera durable, todos los cupos deben quedar disponibles. Tras reiniciar y despertar una ejecución, solo esa debe volver a competir por un cupo.
