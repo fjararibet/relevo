@@ -1,0 +1,1012 @@
+/**
+ * Adaptador entre el scheduler (cola y cupos en SQLite, en el servidor) y Pi Durable, más un modelo simulado
+ * reproducible para los agentes de prueba.
+ *
+ * ## Dependencias (versiones exactas, ver package.json)
+ *
+ * - `@earendil-works/pi-durable@1.8.0`: Harness durable. API experimental: cambia sin aviso entre versiones, por eso se
+ *   fija la versión exacta.
+ * - `@earendil-works/pi-ai@1.8.0`: núcleo `faux` sobre el que se construye el modelo simulado.
+ * - `@earendil-works/chord@1.8.0`: `Context` de cancelación que piden todas las llamadas de Pi.
+ * - `@earendil-works/pi-schema@1.8.0`: esquemas de las señales y de los argumentos de las herramientas.
+ * - Node.js >= 22.5 (`node:sqlite`, que usa `openNodeSqliteStorage`). Probado con Node 22.23.
+ *
+ * ## Modelo de ejecución
+ *
+ * Una **ejecución** es una conversación de Pi Durable. Un **paso** es una llamada al modelo más la ronda de
+ * herramientas que esa llamada pide. Cada paso necesita un **permiso** del scheduler (`grant`):
+ *
+ * - El primer paso se autoriza admitiendo la entrada de la conversación (antes del permiso no existe ninguna
+ *   solicitud y Pi no hace nada).
+ * - Al terminar la ronda de herramientas, el hook `afterTools` crea una tarea `sched.gate` que guarda el progreso y
+ *   duerme sobre la señal durable `sched.permit`. Ese es el **punto seguro**: todas las operaciones del paso terminaron
+ *   y el progreso está en SQLite. Ahí el scheduler puede volver a autorizar la misma ejecución o dar el cupo a otra
+ *   (preempción cooperativa). La siguiente llamada al modelo no empieza hasta que llegue el permiso.
+ * - Si el modelo pide la herramienta `sim_wait`, la ejecución queda en **espera durable** (`waiting`): la herramienta
+ *   queda estacionada en una señal `sched.wake` (o un temporizador) sin código en curso y el cupo se puede liberar.
+ *   Al despertar, la ronda termina y la ejecución llega a un punto seguro, donde vuelve a pedir cupo.
+ * - Si el modelo responde sin herramientas, la ejecución termina (`done`).
+ *
+ * Cada transición se confirma en el documento `sched.exec` de la conversación **en el mismo commit** que el cambio de
+ * Pi que la provoca (admisión, sueño de la compuerta, entrega de la señal). Tras un reinicio, `open()` lee esos
+ * documentos y devuelve el estado de cada ejecución viva para que el scheduler reconcilie sus cupos.
+ *
+ * ## API para el servidor
+ *
+ * ```ts
+ * const durable = await PiDurableAdapter.open({ path: "data/pi.sqlite", onEvent: (e) => scheduler.onDurable(e) });
+ * const vivas = durable.recovered;                 // estado tras el reinicio: reconciliar cupos antes de autorizar
+ * await durable.create("exec-1", { steps: 2, seed: 7 }, { priority: "background" });
+ * await durable.grant("exec-1", "grant-1");        // un paso; responde con el resultado de la transición
+ * // ...evento { type: "safe_point", execId: "exec-1", step: 1 }: el scheduler decide quién sigue
+ * await durable.grant("exec-1", "grant-2");        // otro paso (o se deja estacionada y se da el cupo a otra)
+ * await durable.signal("exec-9", "w1", { ok: true }); // despierta una espera durable
+ * await durable.abort("exec-3", "deadline");       // cancela el paso activo; resuelve cuando cesa la actividad
+ * await durable.close();
+ * ```
+ *
+ * Eventos (`onEvent`), emitidos después de que su commit está guardado, salvo `waiting` (ver `sim_wait`):
+ * - `step_started` (se concedió un permiso; ocupa cupo), `safe_point` (puede ceder o seguir),
+ * - `waiting` (espera durable; el cupo se puede liberar), `resuming` (una señal la despertó; volverá a pedir cupo en
+ *   su próximo `safe_point`),
+ * - `aborting` (se pidió cancelar; sigue ocupando cupo), `finished` (`done`, `failed` o `aborted`; libera el cupo).
+ *
+ * Qué ocupa cupo según la fase: `running` y `aborting` sí; `created`, `safe_point`, `waiting` y `resuming` no hasta
+ * que el scheduler lo decida. Tras un reinicio, una ejecución en `running` continúa su paso por sí sola (Pi reintenta
+ * la llamada al modelo y solo repite las herramientas declaradas `replay: "safe"`), así que el scheduler debe contarla
+ * como ocupando cupo.
+ *
+ * ## Trabajo externo
+ *
+ * Las herramientas del simulador no tocan nada fuera del proceso. `sim_work` y `sim_wait` son seguras de repetir
+ * (`replay: "safe"`). `sim_external` simula un efecto externo **no** repetible: si el proceso muere mientras corre, Pi
+ * no la vuelve a ejecutar y el modelo recibe un resultado de error `interrupted`. Una herramienta real con efectos
+ * externos debe seguir uno de esos dos caminos: idempotente (clave memorizada con `api.memo` antes del efecto) y
+ * `replay: "safe"`, o sin `replay` para que nunca se repita sola.
+ */
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type { AssistantMessage, Message, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type Models } from "@earendil-works/pi-ai/models";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+	createRegistry,
+	defineDoc,
+	defineExtension,
+	defineSignal,
+	defineTask,
+	defineTool,
+	type AfterToolsDecision,
+	type Conversation,
+	GenerationTask,
+	Harness,
+	hook,
+	hookTask,
+	type Report,
+	type SetTimer,
+	type SignalKey,
+	type SignalResult,
+	type Storage,
+	type Tx,
+	type ConversationId,
+	type SubmissionId,
+	type TaskId,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { num, obj, str } from "@earendil-works/pi-schema";
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tipos públicos
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Fase durable de una ejecución, tal como la ve el scheduler. */
+export type ExecPhase =
+	| "created" // creada, sin permiso todavía
+	| "running" // tiene permiso y está dando un paso
+	| "safe_point" // paso terminado y guardado; espera permiso para el siguiente
+	| "waiting" // en espera durable (señal o temporizador), sin operaciones en curso
+	| "resuming" // una señal la despertó; llegará a un punto seguro sin necesitar permiso
+	| "aborting" // se pidió cancelar; espera a que cese la actividad
+	| "done"
+	| "failed"
+	| "aborted";
+
+export const TERMINAL_PHASES: ReadonlySet<ExecPhase> = new Set(["done", "failed", "aborted"]);
+
+/** Fases que ocupan un cupo hasta que cambien. */
+export const SLOT_PHASES: ReadonlySet<ExecPhase> = new Set(["running", "aborting"]);
+
+/** Espera durable de una ejecución. */
+export type ExecWait = { taskId: TaskId; key: string; until: number | null };
+
+/** Estado durable de una ejecución (documento `sched.exec`). */
+export type ExecState = {
+	execId: string;
+	conversationId: ConversationId;
+	phase: ExecPhase;
+	/** Pasos autorizados hasta ahora (el paso en curso o el último terminado). */
+	step: number;
+	spec: SimSpec;
+	/** Datos opacos del servidor (prioridad, lote, etc.); el adaptador no los interpreta. */
+	meta: JsonValue;
+	submissionId: SubmissionId | null;
+	/** Tarea `sched.gate` que espera el permiso, en `safe_point`. */
+	gateTaskId: TaskId | null;
+	wait: ExecWait | null;
+	/** Paso en que la ejecución entró en espera durable por última vez. */
+	waitedStep: number | null;
+	/** Paso cuya espera ya se consumió (señal o plazo). */
+	wokenStep: number | null;
+	lastGrant: string | null;
+	abortReason: string | null;
+	/** Por qué falló o se abortó, si aplica. */
+	detail: string | null;
+	/** Contador de transiciones, para ordenar eventos y detectar estados viejos. */
+	seq: number;
+};
+
+export type DurableEvent =
+	| { type: "step_started"; execId: string; step: number; seq: number }
+	| { type: "safe_point"; execId: string; step: number; seq: number }
+	| { type: "waiting"; execId: string; step: number; key: string; until: number | null; seq: number }
+	| { type: "woken"; execId: string; step: number; key: string; seq: number }
+	| { type: "aborting"; execId: string; step: number; reason: string; seq: number }
+	| { type: "finished"; execId: string; step: number; outcome: "done" | "failed" | "aborted"; detail: string | null; seq: number };
+
+export type GrantResult =
+	| { ok: true; step: number; duplicate: boolean }
+	| { ok: false; reason: "not_found" | "closed" | "not_at_safe_point"; phase?: ExecPhase };
+
+export type WakeResult = SignalResult | "not_waiting";
+
+export type AdapterOptions = {
+	/** Archivo SQLite de Pi Durable. Ignorado si se pasa `storage`. */
+	path?: string;
+	/** Almacenamiento ya abierto (por ejemplo `MemoryStorage` en pruebas). */
+	storage?: Storage;
+	/** Recibe cada transición. Se llama de forma síncrona; no debe lanzar. */
+	onEvent?: (event: DurableEvent) => void;
+	/** Errores internos de Pi (tareas que fallan, hooks que lanzan). */
+	onReport?: (report: Report) => void;
+	/** Reloj y temporizadores de Pi, para pruebas con reloj falso. Todo proceso que abra la base debe usar el mismo. */
+	now?: () => number;
+	setTimer?: SetTimer;
+	/** Escala de tiempo del modelo simulado (1 = milisegundos de la especificación; 0 = instantáneo). */
+	simTimeScale?: number;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Modelo simulado reproducible
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Guion de un agente de prueba. El mismo `SimSpec` produce siempre las mismas llamadas, argumentos y duraciones.
+ *
+ * Pasos (1-based), según REQUISITOS.md: los impares son llamadas al modelo y los pares, rondas de herramientas.
+ * - `steps`: pasos totales. Si `steps` es impar, la última llamada al modelo responde texto. Si es par, la ejecución
+ *   termina al cerrar la última ronda de herramientas, sin otra llamada al modelo.
+ * - `seed`: semilla de las duraciones.
+ * - `stepMs`: rango [min, max] de la duración de cada paso. Por defecto [200, 800].
+ * - `waits`: espera durable después del paso `afterStep`, con su clave y un plazo opcional (`timeoutMs`; 0 = sin plazo).
+ *   Una espera tras el último paso termina la ejecución al despertar.
+ * - `external`: rondas (pasos pares) que usan `sim_external`, un efecto externo no repetible.
+ */
+export type SimSpec = {
+	steps: number;
+	seed: number;
+	stepMs?: [number, number];
+	waits?: { afterStep: number; key: string; timeoutMs?: number }[];
+	external?: number[];
+};
+
+export type SimAction =
+	| { kind: "tool"; step: number; modelMs: number; tool: "sim_work" | "sim_external"; toolMs: number }
+	| { kind: "answer"; step: number; modelMs: number; text: string };
+
+/** PRNG mulberry32: determinista y sin dependencias. */
+function mulberry32(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+/** Duración simulada del paso `step` (ms). Pura. */
+export function simStepMs(spec: SimSpec, step: number): number {
+	const [min, max] = spec.stepMs ?? [200, 800];
+	const rand = mulberry32(Math.imul(spec.seed, 0x9e3779b1) ^ step);
+	return Math.round(min + rand() * Math.max(0, max - min));
+}
+
+/** Qué responde el modelo simulado en el paso `step` (impar). Pura: depende solo de `spec` y `step`. */
+export function simAction(spec: SimSpec, step: number): SimAction {
+	const modelMs = simStepMs(spec, step);
+	if (step >= spec.steps) return { kind: "answer", step, modelMs, text: `Listo: ${spec.steps} pasos (semilla ${spec.seed}).` };
+	const round = step + 1;
+	return { kind: "tool", step, modelMs, tool: spec.external?.includes(round) ? "sim_external" : "sim_work", toolMs: simStepMs(spec, round) };
+}
+
+const SIM_PROVIDER = "sim";
+const SIM_MODEL = "sim-1";
+const SIM_PREFIX = "SIM:";
+
+function validateSpec(spec: SimSpec): void {
+	if (!Number.isInteger(spec.steps) || spec.steps < 1) throw new RangeError("steps debe ser un entero >= 1");
+	if (!Number.isInteger(spec.seed)) throw new RangeError("seed debe ser un entero");
+	const keys = new Set<string>();
+	const after = new Set<number>();
+	for (const w of spec.waits ?? []) {
+		if (!(Number.isInteger(w.afterStep) && w.afterStep >= 1 && w.afterStep <= spec.steps)) throw new RangeError(`la espera ${w.key} está fuera de 1..steps`);
+		if (keys.has(w.key) || after.has(w.afterStep)) throw new RangeError("esperas repetidas");
+		keys.add(w.key);
+		after.add(w.afterStep);
+	}
+	for (const s of spec.external ?? []) if (s % 2 !== 0) throw new RangeError("external solo admite pasos pares (rondas de herramientas)");
+}
+
+function specFromContext(messages: readonly Message[]): SimSpec {
+	const first = messages.find((m) => m.role === "user");
+	const text = typeof first?.content === "string" ? first.content : first?.content.find((c) => c.type === "text")?.text;
+	if (text === undefined || !text.startsWith(SIM_PREFIX)) throw new Error("La conversación no tiene un guion SIM:");
+	return JSON.parse(text.slice(SIM_PREFIX.length)) as SimSpec;
+}
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+	if (ms <= 0) return Promise.resolve();
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(signal.reason);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? new Error("aborted"));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+/**
+ * Proveedor de pi-ai con el modelo `sim/sim-1`. Cada respuesta se calcula a partir de la conversación: el guion está
+ * en el primer mensaje del usuario, y el paso es 2 × (respuestas previas del asistente) + 1.
+ */
+export function createSimModels(timeScale = 1): Models {
+	const core = createFauxCore({ api: "sim", provider: SIM_PROVIDER, models: [{ id: SIM_MODEL, contextWindow: 1_000_000 }] });
+	const respond = async (context: TranscriptContext, options: SimpleStreamOptions | undefined): Promise<AssistantMessage> => {
+		const spec = specFromContext(context.messages);
+		const step = 2 * context.messages.filter((m) => m.role === "assistant").length + 1;
+		const action = simAction(spec, step);
+		await sleep(action.modelMs * timeScale, options?.signal);
+		if (action.kind === "answer") return fauxAssistantMessage(action.text);
+		return fauxAssistantMessage(fauxToolCall(action.tool, { step: step + 1, ms: Math.round(action.toolMs * timeScale) }, { id: `call_${step + 1}` }), {
+			stopReason: "toolUse",
+		});
+	};
+	// El núcleo faux consume una respuesta por solicitud; se encola una justo antes de cada una para que haya siempre
+	// exactamente una, también con muchas conversaciones en paralelo.
+	const stream: typeof core.stream = (model, context, options) => {
+		core.appendResponses([(ctx, opts) => respond(ctx, opts)]);
+		return core.stream(model, context, options);
+	};
+	const streamSimple: typeof core.streamSimple = (model, context, options) => {
+		core.appendResponses([(ctx, opts) => respond(ctx, opts)]);
+		return core.streamSimple(model, context, options);
+	};
+	const provider = createProvider({
+		id: SIM_PROVIDER,
+		auth: { apiKey: { name: "Sim", resolve: async () => ({ auth: {} }) } },
+		models: core.models,
+		api: { stream, streamSimple, fetchDeferred: core.fetchDeferred, cancelDeferred: core.cancelDeferred },
+	});
+	const models = createModels();
+	models.setProvider(provider);
+	return models;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Estado durable propio
+// ---------------------------------------------------------------------------------------------------------------
+
+const EMPTY_STATE: ExecState = {
+	execId: "",
+	conversationId: 0 as ConversationId,
+	phase: "created",
+	step: 0,
+	spec: { steps: 1, seed: 0 },
+	meta: null,
+	submissionId: null,
+	gateTaskId: null,
+	wait: null,
+	waitedStep: null,
+	wokenStep: null,
+	lastGrant: null,
+	abortReason: null,
+	detail: null,
+	seq: 0,
+};
+
+/** Estado de la ejecución, uno por conversación. */
+const ExecDoc = defineDoc<ExecState>({
+	kind: "sched.exec",
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ ...EMPTY_STATE }),
+	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
+});
+
+/** Ejecuciones no terminadas: `execId -> conversationId`. Es lo único que se recorre al reabrir. */
+const IndexDoc = defineDoc<{ live: Record<string, ConversationId>; woken: Record<string, number> }>({
+	kind: "sched.index",
+	version: 1,
+	scope: "session",
+	initial: () => ({ live: {}, woken: {} }),
+	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 256,
+});
+
+/** Permiso para el siguiente paso, dirigido a la tarea `sched.gate`. */
+const Permit = defineSignal({ name: "sched.permit", version: 1, schema: obj({ grantId: str() }) });
+/** Despertar de una espera durable; `payload` es JSON serializado. */
+const Wake = defineSignal({ name: "sched.wake", version: 1, schema: obj({ payload: str() }) });
+
+class Conflict extends Error {}
+
+function copy(state: Readonly<ExecState>): ExecState {
+	return JSON.parse(JSON.stringify(state)) as ExecState;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Adaptador
+// ---------------------------------------------------------------------------------------------------------------
+
+export class PiDurableAdapter {
+	readonly harness: Harness;
+	/** Ejecuciones vivas encontradas al abrir, antes de autorizar nada. */
+	readonly recovered: readonly ExecState[];
+	#ctx: Context = BACKGROUND_CONTEXT;
+	#listeners: Set<(event: DurableEvent) => void>;
+	#watching = new Set<string>();
+	#finished = new Map<string, ConversationId>();
+	#closed = false;
+
+	private constructor(harness: Harness, recovered: ExecState[], listeners: Set<(event: DurableEvent) => void>) {
+		this.harness = harness;
+		this.recovered = recovered;
+		this.#listeners = listeners;
+	}
+
+	/**
+	 * Abre (o crea) la base, reinstala la extensión y devuelve el adaptador con `recovered`: el estado durable de cada
+	 * ejecución no terminada. Ninguna recibe un permiso nuevo hasta que el scheduler llame a `grant`. Las que estaban en
+	 * `running` continúan su paso; las que estaban en `aborting` terminan de abortarse; las compuertas y las esperas
+	 * siguen dormidas en sus señales y no ocupan nada.
+	 */
+	static async open(options: AdapterOptions = {}): Promise<PiDurableAdapter> {
+		const storage = options.storage ?? (await openNodeSqliteStorage(options.path ?? "pi-durable.sqlite"));
+		const listeners = new Set<(event: DurableEvent) => void>();
+		if (options.onEvent) listeners.add(options.onEvent);
+		const emit = (event: DurableEvent) => {
+			for (const listener of [...listeners]) {
+				try {
+					listener(event);
+				} catch {
+					// Un listener que falla no debe romper un commit ya hecho.
+				}
+			}
+		};
+		const registry = createRegistry();
+		registry.install(schedulerExtension(emit));
+		const harness = await Harness.open(
+			storage,
+			{
+				models: createSimModels(options.simTimeScale ?? 1),
+				registry,
+				settings: { toolExecution: "sequential", afterFailedRun: "withdraw" },
+				...(options.onReport !== undefined ? { onReport: options.onReport } : {}),
+				...(options.now !== undefined ? { now: options.now } : {}),
+				...(options.setTimer !== undefined ? { setTimer: options.setTimer } : {}),
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const recovered: ExecState[] = [];
+		const index = await harness.snapshot(IndexDoc, BACKGROUND_CONTEXT);
+		for (const conversationId of Object.values(index?.live ?? {})) {
+			const state = await harness.snapshot(ExecDoc, conversationId, BACKGROUND_CONTEXT);
+			if (state !== undefined) recovered.push(copy(state));
+		}
+		const adapter = new PiDurableAdapter(harness, recovered, listeners);
+		harness.resume();
+		for (const state of recovered) {
+			if (state.submissionId !== null) adapter.#watchFinish(state.execId, state.conversationId, state.submissionId);
+			if (state.phase === "aborting") void adapter.abort(state.execId, state.abortReason ?? "restart").catch(() => {});
+		}
+		return adapter;
+	}
+
+	/** Suscribe un listener de eventos; devuelve la función para quitarlo. */
+	subscribe(listener: (event: DurableEvent) => void): () => void {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	/** Crea la ejecución sin iniciar nada. Idempotente por `execId` (devuelve la existente, sin cambiar su guion). */
+	async create(execId: string, spec: SimSpec, meta: JsonValue = null): Promise<ExecState> {
+		validateSpec(spec);
+		const existing = await this.state(execId);
+		if (existing !== undefined) return existing;
+		let created: ExecState | undefined;
+		await this.harness.createConversation(
+			{
+				ownership: { kind: "ownerless" },
+				agent: { model: { provider: SIM_PROVIDER, modelId: SIM_MODEL } },
+				init: async (tx, conversationId) => {
+					const index = await tx.doc(IndexDoc);
+					if (index.live[execId] !== undefined) throw new Conflict(`La ejecución ${execId} ya existe`);
+					index.live[execId] = conversationId;
+					const doc = await tx.doc(ExecDoc, conversationId);
+					Object.assign(doc, { ...EMPTY_STATE, execId, conversationId, spec, meta, seq: 1 });
+					created = copy(doc);
+				},
+			},
+			this.#ctx,
+		);
+		return created!;
+	}
+
+	/** Estado durable actual; también de ejecuciones terminadas en este proceso. */
+	async state(execId: string): Promise<ExecState | undefined> {
+		const conversationId = await this.#conversationId(execId);
+		return conversationId === undefined ? undefined : this.stateOf(conversationId);
+	}
+
+	/** Estado por conversación. */
+	async stateOf(conversationId: ConversationId): Promise<ExecState | undefined> {
+		const state = await this.harness.snapshot(ExecDoc, conversationId, this.#ctx);
+		return state === undefined || state.execId === "" ? undefined : copy(state);
+	}
+
+	/** Ejecuciones no terminadas, con su fase. */
+	async live(): Promise<ExecState[]> {
+		const index = await this.harness.snapshot(IndexDoc, this.#ctx);
+		const out: ExecState[] = [];
+		for (const conversationId of Object.values(index?.live ?? {})) {
+			const state = await this.stateOf(conversationId);
+			if (state !== undefined) out.push(state);
+		}
+		return out;
+	}
+
+	/**
+	 * Autoriza exactamente un paso. Válido en `created` (primer paso) o en `safe_point`. `grantId` hace el permiso
+	 * idempotente: repetir el último id responde `duplicate` sin dar otro paso. Autorizar un paso confirma también que
+	 * el scheduler ya consumió el despertar anterior (lo saca de `pendingWakes`).
+	 */
+	async grant(execId: string, grantId: string): Promise<GrantResult> {
+		const conversationId = await this.#conversationId(execId);
+		if (conversationId === undefined) return { ok: false, reason: "not_found" };
+		const conversation = await this.harness.conversation(conversationId, this.#ctx);
+		if (conversation === undefined) return { ok: false, reason: "not_found" };
+		let event: DurableEvent | undefined;
+		let result: GrantResult;
+		try {
+			result = await this.harness.commit(async (tx) => {
+				const doc = await tx.doc(ExecDoc, conversationId);
+				if (doc.lastGrant === grantId) return { ok: true, step: doc.step, duplicate: true } as const;
+				if (TERMINAL_PHASES.has(doc.phase) || doc.phase === "aborting") throw new Conflict("closed");
+				if (doc.phase === "created") {
+					doc.submissionId = await conversation.admit(tx, {
+						type: "input",
+						content: SIM_PREFIX + JSON.stringify(doc.spec),
+						requestId: `exec:${execId}`,
+					});
+				} else if (doc.phase === "safe_point" && doc.gateTaskId !== null) {
+					const delivered = await tx.signal(doc.gateTaskId as never, Permit, "go", { grantId });
+					if (delivered !== "delivered") throw new Conflict("not_at_safe_point");
+					doc.gateTaskId = null;
+				} else {
+					throw new Conflict("not_at_safe_point");
+				}
+				const index = await tx.doc(IndexDoc);
+				if (index.woken[execId] !== undefined) delete index.woken[execId];
+				doc.phase = "running";
+				doc.step += 1;
+				doc.lastGrant = grantId;
+				doc.seq += 1;
+				event = { type: "step_started", execId, step: doc.step, seq: doc.seq };
+				return { ok: true, step: doc.step, duplicate: false } as const;
+			}, this.#ctx);
+		} catch (error) {
+			if (!(error instanceof Conflict)) throw error;
+			const phase = (await this.stateOf(conversationId))?.phase;
+			return { ok: false, reason: error.message === "closed" ? "closed" : "not_at_safe_point", ...(phase ? { phase } : {}) };
+		}
+		if (event !== undefined) this.#emit(event);
+		if (result.ok && result.step === 1) {
+			const state = await this.stateOf(conversationId);
+			if (state?.submissionId) this.#watchFinish(execId, conversationId, state.submissionId);
+		}
+		return result;
+	}
+
+	/**
+	 * Despierta la espera durable vigente (o la de clave `key`) con `payload` JSON. En el mismo commit que entrega la
+	 * señal a Pi se guarda el despertar pendiente `(execId, step)` (ver `pendingWakes`). Una segunda entrega responde
+	 * `duplicate`.
+	 */
+	async signal(execId: string, payload: JsonValue = null, key?: string): Promise<WakeResult> {
+		const conversationId = await this.#conversationId(execId);
+		if (conversationId === undefined) return "not_found";
+		let event: DurableEvent | undefined;
+		let result: WakeResult;
+		try {
+			result = await this.harness.commit(async (tx) => {
+				const doc = await tx.doc(ExecDoc, conversationId);
+				if (doc.wait === null || (key !== undefined && doc.wait.key !== key)) throw new Conflict("not_waiting");
+				const delivered = await tx.signal(doc.wait.taskId as never, Wake, doc.wait.key, { payload: JSON.stringify(payload) });
+				if (delivered === "delivered" && doc.phase === "waiting") {
+					doc.phase = "resuming";
+					doc.wokenStep = doc.step;
+					(await tx.doc(IndexDoc)).woken[execId] = doc.step;
+					doc.seq += 1;
+					event = { type: "woken", execId, step: doc.step, key: doc.wait.key, seq: doc.seq };
+				}
+				return delivered;
+			}, this.#ctx);
+		} catch (error) {
+			if (error instanceof Conflict) return "not_waiting";
+			throw error;
+		}
+		if (event !== undefined) this.#emit(event);
+		return result;
+	}
+
+	/**
+	 * Despertares ya entregados a Pi que el scheduler quizá no registró (por ejemplo, si el proceso murió entre la
+	 * señal y `scheduler.wake`). Se borran con `ackWake` o al autorizar el paso siguiente.
+	 */
+	async pendingWakes(): Promise<{ execId: string; step: number }[]> {
+		const index = await this.harness.snapshot(IndexDoc, this.#ctx);
+		return Object.entries(index?.woken ?? {}).map(([execId, step]) => ({ execId, step }));
+	}
+
+	/** Confirma que el scheduler registró el despertar `(execId, step)`. */
+	async ackWake(execId: string, step: number): Promise<void> {
+		await this.harness.commit(async (tx) => {
+			const index = await tx.doc(IndexDoc);
+			if (index.woken[execId] === step) delete index.woken[execId];
+		}, this.#ctx);
+	}
+
+	/**
+	 * Cancela la ejecución: impide nuevos pasos de inmediato, aborta el paso activo (o la espera) y resuelve cuando ya no
+	 * queda actividad, con el evento `finished` (`aborted`). Sobre una ejecución terminada no hace nada.
+	 */
+	async abort(execId: string, reason = "cancel"): Promise<ExecState | undefined> {
+		const conversationId = await this.#conversationId(execId);
+		if (conversationId === undefined) return undefined;
+		let started = true;
+		let event: DurableEvent | undefined;
+		let terminal = false;
+		await this.harness.commit(async (tx) => {
+			const doc = await tx.doc(ExecDoc, conversationId);
+			if (TERMINAL_PHASES.has(doc.phase)) {
+				terminal = true;
+				return;
+			}
+			started = doc.submissionId !== null;
+			if (doc.phase !== "aborting") {
+				doc.phase = "aborting";
+				doc.abortReason = reason;
+				doc.seq += 1;
+				event = { type: "aborting", execId, step: doc.step, reason, seq: doc.seq };
+			}
+		}, this.#ctx);
+		if (terminal) return this.stateOf(conversationId);
+		if (event !== undefined) this.#emit(event);
+		if (started) {
+			const conversation = await this.harness.conversation(conversationId, this.#ctx);
+			// Retira la entrada, aborta la generación, las herramientas y las compuertas; resuelve cuando está ociosa.
+			await conversation?.abort(this.#ctx);
+		}
+		await this.#finish(execId, conversationId, "aborted", reason);
+		return this.stateOf(conversationId);
+	}
+
+	/** Mensajes guardados (sin los de sistema), para depurar y para comprobar que el simulador es reproducible. */
+	async transcript(execId: string): Promise<{ role: string; text: string }[]> {
+		const conversationId = await this.#conversationId(execId);
+		if (conversationId === undefined) return [];
+		const conversation = await this.harness.conversation(conversationId, this.#ctx);
+		const out: { role: string; text: string }[] = [];
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation!.entries({ order: "ascending" }, 500, cursor, this.#ctx);
+			for (const entry of page.items) for (const m of entry.model ?? []) if (m.role !== "system") out.push({ role: m.role, text: messageText(m) });
+			cursor = page.next;
+		} while (cursor !== undefined);
+		return out;
+	}
+
+	/**
+	 * Espera hasta que `predicate` se cumpla sobre el estado durable de la ejecución. Revisa el estado al empezar y tras
+	 * cada evento de esa ejecución, así que no se pierde una transición ocurrida antes de llamar.
+	 */
+	async until(execId: string, predicate: (state: ExecState) => boolean, signal?: AbortSignal): Promise<ExecState> {
+		let wakeUp: (() => void) | undefined;
+		let dirty = true;
+		const unsubscribe = this.subscribe((event) => {
+			if (event.execId !== execId) return;
+			dirty = true;
+			wakeUp?.();
+		});
+		const onAbort = () => wakeUp?.();
+		signal?.addEventListener("abort", onAbort);
+		try {
+			for (;;) {
+				if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+				if (this.#closed) throw new Error("Adaptador cerrado");
+				if (dirty) {
+					dirty = false;
+					const state = await this.state(execId);
+					if (state === undefined) throw new Error(`No existe ${execId}`);
+					if (predicate(state)) return state;
+				}
+				if (!dirty) await new Promise<void>((resolve) => (wakeUp = resolve));
+				wakeUp = undefined;
+			}
+		} finally {
+			unsubscribe();
+			signal?.removeEventListener("abort", onAbort);
+		}
+	}
+
+	/** Espera a que la ejecución termine. */
+	waitFinished(execId: string): Promise<ExecState> {
+		return this.until(execId, (s) => TERMINAL_PHASES.has(s.phase));
+	}
+
+	async close(): Promise<void> {
+		if (this.#closed) return;
+		this.#closed = true;
+		await this.harness.close(this.#ctx);
+	}
+
+	#emit(event: DurableEvent): void {
+		for (const listener of [...this.#listeners]) {
+			try {
+				listener(event);
+			} catch {
+				// ignorado
+			}
+		}
+	}
+
+	async #conversationId(execId: string): Promise<ConversationId | undefined> {
+		return (await this.harness.snapshot(IndexDoc, this.#ctx))?.live[execId] ?? this.#finished.get(execId);
+	}
+
+	#watchFinish(execId: string, conversationId: ConversationId, submissionId: SubmissionId): void {
+		if (this.#watching.has(execId)) return;
+		this.#watching.add(execId);
+		void (async () => {
+			try {
+				const submission = await this.harness.submission(submissionId as never, this.#ctx);
+				if (submission === undefined) return;
+				const settled = await submission.wait(this.#ctx);
+				// La respuesta se confirma antes de las tareas `afterRun` (la compuerta final puede seguir esperando).
+				await (await this.harness.conversation(conversationId, this.#ctx))?.waitForIdle(this.#ctx);
+				const current = await this.stateOf(conversationId);
+				// El abort termina la ejecución por su cuenta, tras esperar a que cese la actividad.
+				if (current === undefined || current.phase === "aborting") return;
+				if (settled.status === "done") await this.#finish(execId, conversationId, "done", null);
+				else await this.#finish(execId, conversationId, "failed", "reason" in settled ? String((settled as { reason: unknown }).reason) : "unanswered");
+			} catch {
+				// La espera se corta al cerrar el Harness; el próximo `open()` la retoma.
+			} finally {
+				this.#watching.delete(execId);
+			}
+		})();
+	}
+
+	async #finish(execId: string, conversationId: ConversationId, outcome: "done" | "failed" | "aborted", detail: string | null): Promise<void> {
+		let event: DurableEvent | undefined;
+		this.#finished.set(execId, conversationId);
+		await this.harness.commit(async (tx) => {
+			const doc = await tx.doc(ExecDoc, conversationId);
+			if (TERMINAL_PHASES.has(doc.phase)) return;
+			doc.phase = outcome;
+			doc.detail = detail;
+			doc.gateTaskId = null;
+			doc.wait = null;
+			doc.seq += 1;
+			const index = await tx.doc(IndexDoc);
+			delete index.live[execId];
+			event = { type: "finished", execId, step: doc.step, outcome, detail, seq: doc.seq };
+		}, this.#ctx);
+		if (event !== undefined) this.#emit(event);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Runtime para el scheduler SQLite (`SchedulerRuntime` de src/scheduler.ts, rama feat/scheduler-sqlite)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
+export type StepContext = {
+	id: string;
+	priority: string;
+	step: number;
+	steps: number;
+	deadline: number | null;
+	signal: AbortSignal;
+	stepMs?: number;
+	waitAfterStep?: number | null;
+	/** Plazo de la espera en ms (temporizador durable de Pi); `null` o ausente = solo señal. */
+	waitMs?: number | null;
+};
+export type StepResult = "completed" | "waiting" | "failed";
+
+/** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
+export type WakeHandler = (id: string, step: number) => boolean;
+
+/** Semilla estable a partir del id (FNV-1a de 32 bits). */
+export function seedOf(id: string): number {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+	return h | 0;
+}
+
+/**
+ * Implementa `SchedulerRuntime` sobre el adaptador:
+ *
+ * - `runStep`: autoriza exactamente el paso `step` (permiso idempotente `${id}#${step}`) y resuelve cuando Pi guardó
+ *   el punto seguro (`completed`, también al terminar en el último paso), cuando quedó en espera durable (`waiting`) o
+ *   cuando falló (`failed`). Si la ejecución aún sale de una espera, primero espera su punto seguro.
+ * - `recoverStep`: `retry` solo si Pi prueba que el permiso de ese paso nunca se confirmó; `waiting` si Pi estacionó
+ *   en ese paso; si el paso sigue activo, lo observa como `runStep`.
+ * - Cancelación (`signal`): aborta la conversación en Pi y resuelve cuando cesa la actividad: `completed` si el paso
+ *   ya tenía punto seguro, `failed` si no.
+ * - Despertares: `signal(id, payload)` entrega la señal a Pi; el adaptador avisa a `connect(handler)` con
+ *   `(id, step)`, también para los plazos que vencen solos. Los despertares no confirmados se repiten en `connect()` y
+ *   tras cada paso que resuelve `waiting`; se borran cuando el handler devuelve `true`, al autorizar el paso siguiente
+ *   o si la ejecución ya terminó en Pi.
+ */
+export class PiDurableRuntime {
+	readonly adapter: PiDurableAdapter;
+	#wake: WakeHandler | undefined;
+
+	constructor(adapter: PiDurableAdapter) {
+		this.adapter = adapter;
+		adapter.subscribe((event) => {
+			if (event.type === "woken") this.#deliver(event.execId, event.step);
+		});
+	}
+
+	/** Conecta el despertar del scheduler y entrega los pendientes. Llamar tras construir el scheduler. */
+	async connect(wake: WakeHandler): Promise<void> {
+		this.#wake = wake;
+		for (const { execId, step } of await this.adapter.pendingWakes()) await this.#deliver(execId, step);
+	}
+
+	/** Entrega una señal externa a la espera vigente de `id`. */
+	signal(id: string, payload: JsonValue = null, key?: string): Promise<WakeResult> {
+		return this.adapter.signal(id, payload, key);
+	}
+
+	async runStep(context: StepContext): Promise<StepResult> {
+		const { id, step } = context;
+		let state = await this.adapter.state(id);
+		if (state === undefined) {
+			if (step !== 1) return "failed";
+			const stepMs = context.stepMs ?? 1000;
+			const waitAfter = context.waitAfterStep ?? null;
+			state = await this.adapter.create(
+				id,
+				{ steps: context.steps, seed: seedOf(id), stepMs: [stepMs, stepMs], waits: waitAfter !== null ? [{ afterStep: waitAfter, key: `wait-${waitAfter}`, timeoutMs: context.waitMs ?? 0 }] : [] },
+				{ priority: context.priority, deadline: context.deadline },
+			);
+		}
+		if (context.signal.aborted) return this.#cancel(id, step);
+		if (state.step < step) {
+			// Si viene de una espera, primero debe llegar al punto seguro (sin permiso: no hace trabajo nuevo).
+			try {
+				state = await this.adapter.until(id, (s) => s.phase === "created" || s.phase === "safe_point" || TERMINAL_PHASES.has(s.phase) || s.phase === "aborting", context.signal);
+			} catch {
+				return this.#cancel(id, step);
+			}
+			if (state.step !== step - 1) return "failed";
+			const granted = await this.adapter.grant(id, `${id}#${step}`);
+			if (!granted.ok) return "failed";
+		}
+		return this.#observe(context);
+	}
+
+	async recoverStep(context: StepContext): Promise<StepResult | "retry"> {
+		const { id, step } = context;
+		const state = await this.adapter.state(id);
+		if (state === undefined) return context.signal.aborted ? "failed" : "retry";
+		if (state.step < step) {
+			if (state.phase === "created" || state.phase === "safe_point") return context.signal.aborted ? this.#cancel(id, step) : "retry";
+			if (state.phase === "aborting" || TERMINAL_PHASES.has(state.phase)) return this.#cancel(id, step);
+			// Saliendo de una espera: el paso no empezó; se repite cuando llegue al punto seguro.
+			return context.signal.aborted ? this.#cancel(id, step) : "retry";
+		}
+		return this.#observe(context);
+	}
+
+	async #observe(context: StepContext): Promise<StepResult> {
+		const { id, step } = context;
+		const settled = (s: ExecState) =>
+			s.step > step ||
+			s.waitedStep === step ||
+			(s.step === step && (s.phase === "safe_point" || TERMINAL_PHASES.has(s.phase)));
+		let state: ExecState;
+		try {
+			state = await this.adapter.until(id, settled, context.signal);
+		} catch {
+			return this.#cancel(id, step);
+		}
+		if (state.waitedStep === step) {
+			if (state.wokenStep === step) setImmediate(() => void this.#deliver(id, step));
+			return state.phase === "failed" || (state.phase === "aborted" && state.step === step && state.wokenStep !== step) ? "failed" : "waiting";
+		}
+		if (state.phase === "failed" || state.phase === "aborted") return "failed";
+		return "completed";
+	}
+
+	/** Aborta en Pi y espera a que cese la actividad. */
+	async #cancel(id: string, step: number): Promise<StepResult> {
+		const before = await this.adapter.state(id);
+		const checkpointed = before !== undefined && (before.step > step || (before.step === step && (before.phase === "safe_point" || before.phase === "done" || before.waitedStep === step)));
+		await this.adapter.abort(id, "deadline");
+		return checkpointed ? "completed" : "failed";
+	}
+
+	async #deliver(execId: string, step: number): Promise<void> {
+		if (this.#wake === undefined) return;
+		let consumed = false;
+		try {
+			consumed = this.#wake(execId, step);
+		} catch {
+			return;
+		}
+		const state = await this.adapter.state(execId);
+		if (consumed || state === undefined || TERMINAL_PHASES.has(state.phase) || state.step > step) await this.adapter.ackWake(execId, step);
+	}
+}
+
+function messageText(m: Message): string {
+	if (m.role === "user") return typeof m.content === "string" ? m.content : m.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+	if (m.role === "assistant")
+		return m.content
+			.map((c) => (c.type === "text" ? c.text : c.type === "toolCall" ? `${c.name}(${JSON.stringify(c.arguments)})` : ""))
+			.join("");
+	if (m.role === "toolResult") return m.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+	return "";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Extensión de Pi: compuerta en el punto seguro y herramientas del simulador
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Qué hacer al cerrar el paso `doc.step`. */
+type Settle = { kind: "wait"; key: string; until: number | null } | { kind: "permit" } | { kind: "finish" } | { kind: "aborting" };
+
+/**
+ * Cierra el paso actual dentro de un commit de Pi: primero la espera durable configurada tras ese paso (si aún no se
+ * hizo), luego el punto seguro, que duerme hasta el permiso del siguiente paso, o el fin si era el último. `taskId` es
+ * la tarea (compuerta o herramienta) que va a dormir: a ella se dirigen las señales.
+ */
+async function settleStep(tx: Tx, conversationId: ConversationId, taskId: TaskId, now: number, events: DurableEvent[]): Promise<Settle> {
+	const doc = await tx.doc(ExecDoc, conversationId);
+	if (doc.phase === "aborting") return { kind: "aborting" };
+	const k = doc.step;
+	const wait = doc.spec.waits?.find((w) => w.afterStep === k);
+	if (wait !== undefined && doc.waitedStep !== k) {
+		const until = wait.timeoutMs !== undefined && wait.timeoutMs > 0 ? now + wait.timeoutMs : null;
+		doc.phase = "waiting";
+		doc.wait = { taskId, key: wait.key, until };
+		doc.waitedStep = k;
+		doc.gateTaskId = null;
+		doc.seq += 1;
+		events.push({ type: "waiting", execId: doc.execId, step: k, key: wait.key, until, seq: doc.seq });
+		return { kind: "wait", key: wait.key, until };
+	}
+	if (wait !== undefined && doc.wokenStep !== k) {
+		// Despertó por el plazo: el despertar no pasó por `signal()`.
+		doc.wokenStep = k;
+		(await tx.doc(IndexDoc)).woken[doc.execId] = k;
+		doc.seq += 1;
+		events.push({ type: "woken", execId: doc.execId, step: k, key: wait.key, seq: doc.seq });
+	}
+	doc.wait = null;
+	if (k >= doc.spec.steps) return { kind: "finish" };
+	doc.phase = "safe_point";
+	doc.gateTaskId = taskId;
+	doc.seq += 1;
+	events.push({ type: "safe_point", execId: doc.execId, step: k, seq: doc.seq });
+	return { kind: "permit" };
+}
+
+function sleepFor(settle: Settle): { signals: SignalKey<unknown>[]; until?: number } {
+	if (settle.kind === "wait") return { signals: [Wake.key(settle.key)], ...(settle.until !== null ? { until: settle.until } : {}) };
+	return { signals: [Permit.key("go")] };
+}
+
+function schedulerExtension(emit: (event: DurableEvent) => void) {
+	/**
+	 * Compuerta de tarea. `afterTools` la crea al terminar cada ronda (paso par) y `afterRun` tras la respuesta final
+	 * (paso impar). Cierra el paso con `settleStep` en el mismo commit en que se duerme. Tras una ronda, el permiso deja
+	 * pasar a la siguiente llamada al modelo; si era el último paso, termina la ejecución sin otra llamada.
+	 */
+	const Gate = defineTask<{ final: boolean }, { phase: "settle" } | { phase: "pass" }, AfterToolsDecision | null>({
+		name: "sched.gate",
+		version: 1,
+		initial: () => ({ phase: "settle" }),
+		phases: {
+			settle: async (task, runtime, context) => {
+				const events: DurableEvent[] = [];
+				await runtime.commit(async (tx) => {
+					const settle = await settleStep(tx, runtime.conversationId, task.id, runtime.now(), events);
+					if (settle.kind === "aborting") return { status: "terminal", outcome: { status: "aborted" } };
+					if (settle.kind === "finish") return { status: "terminal", outcome: { status: "completed", result: task.input.final ? null : { terminate: true } } };
+					// Tras una espera se vuelve a `settle`, que pasa al punto seguro.
+					return { status: "sleeping", ...sleepFor(settle), checkpoint: { phase: settle.kind === "wait" ? "settle" : "pass" } };
+				}, context);
+				for (const event of events) emit(event);
+			},
+			// `grant` ya marcó `running` en el commit que entregó el permiso.
+			pass: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context),
+		},
+		abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+	});
+
+	/**
+	 * Herramienta simulada con compuerta propia: antes de la ronda (paso par), la llamada se estaciona en el punto seguro
+	 * que dejó la llamada al modelo y solo corre al recibir el permiso. Así el modelo nunca encadena una ronda sin otro
+	 * permiso. Entre el commit del punto seguro y el estacionamiento solo queda devolver el park; si el proceso muere
+	 * ahí, Pi no ejecuta nada externo (la llamada se repite si es `replay: "safe"`, o termina `interrupted` si no).
+	 */
+	const gatedTool = (name: "sim_work" | "sim_external", description: string, replaySafe: boolean) =>
+		defineTool({
+			name,
+			description,
+			parameters: obj({ step: num(), ms: num() }),
+			...(replaySafe ? { replay: "safe" as const } : {}),
+			execute: async (args, api, context) => {
+				const permit = await api.readSignal(Permit, "go", context);
+				if (permit?.kind !== "value") {
+					const events: DurableEvent[] = [];
+					const settle = await api.commit((tx) => settleStep(tx, api.conversationId, api.taskId, api.now(), events), context);
+					for (const event of events) emit(event);
+					if (settle.kind === "aborting") return { output: [{ type: "text", text: "cancelada" }], isError: true };
+					if (settle.kind === "finish") return { output: [{ type: "text", text: "sin pasos restantes" }], control: { terminate: true } };
+					return { kind: "sleep", ...sleepFor(settle), checkpoint: { step: args.step } };
+				}
+				await sleep(args.ms, context.abortSignal);
+				const text = name === "sim_work" ? `paso ${args.step}: ${args.ms} ms` : `efecto externo del paso ${args.step}`;
+				return { output: [{ type: "text", text }] };
+			},
+		});
+
+	return defineExtension({
+		name: "scheduler",
+		tasks: [Gate],
+		tools: [
+			gatedTool("sim_work", "Trabajo simulado de un paso, sin efectos externos.", true),
+			gatedTool("sim_external", "Efecto externo simulado que no es seguro repetir.", false),
+		],
+		hooks: [
+			hook(GenerationTask, {
+				afterTools: () => ({ tasks: [hookTask(Gate, { final: false })] }),
+				afterRun: () => ({ tasks: [hookTask(Gate, { final: true })] }),
+			}),
+		],
+	});
+}
