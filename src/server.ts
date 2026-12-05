@@ -19,7 +19,11 @@ const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, {
 for (const {execId} of adapter.recovered) {
   if (scheduler.status(execId) === 'cancelled') await cancelParked(execId);
 }
-await runtime.connect((id, step) => scheduler.wake(id, step));
+await runtime.connect((id, step) => {
+  if (scheduler.wake(id, step)) return true;
+  const status = scheduler.status(id);
+  return status === 'finished' || status === 'cancelled' || status === 'failed';
+});
 const server = createHttp({
   state: () => scheduler.snapshot(),
   setLimit: n => scheduler.setLimit(n),

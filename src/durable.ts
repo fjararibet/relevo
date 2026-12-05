@@ -74,7 +74,7 @@
  * Señal guardada en Pi y caída antes de que el scheduler la registre: el mismo commit que entrega la señal guarda el
  * despertar pendiente `(id, step)` en `sched.index.woken`. Se vuelve a entregar en `connect()` y tras cada paso que
  * resuelve `waiting`. Se borra cuando `scheduler.wake` devuelve `true`, cuando se autoriza el paso siguiente o cuando
- * la ejecución ya terminó en Pi. `wake` valida el paso, así que repetir una entrega no tiene efecto.
+ * el scheduler confirma un estado terminal. `wake` valida el paso, así que repetir una entrega no tiene efecto.
  *
  * ## Trabajo externo
  *
@@ -676,7 +676,17 @@ export class PiDurableAdapter {
 					dirty = false;
 					const state = await this.state(execId);
 					if (state === undefined) throw new Error(`No existe ${execId}`);
-					if (predicate(state)) return state;
+					if (predicate(state)) {
+						const gate = state.phase === "waiting" ? state.wait?.taskId :
+							state.phase === "safe_point" ? state.gateTaskId : null;
+						if (gate == null) return state;
+						const task = await this.harness.commit(tx => tx.task(gate), this.#ctx);
+						if (task?.state.status === "sleeping") return state;
+						// El documento del hook precede al commit que estaciona la herramienta.
+						// Conservar el cupo hasta que Pi confirme ese segundo commit.
+						dirty = true;
+						await new Promise<void>(resolve => setImmediate(resolve));
+					}
 				}
 				if (!dirty) await new Promise<void>((resolve) => (wakeUp = resolve));
 				wakeUp = undefined;
@@ -798,7 +808,7 @@ export function seedOf(id: string): number {
  * - Despertares: `signal(id, payload)` entrega la señal a Pi; el adaptador avisa a `connect(handler)` con
  *   `(id, step)`, también para los plazos que vencen solos. Los despertares no confirmados se repiten en `connect()` y
  *   tras cada paso que resuelve `waiting`; se borran cuando el handler devuelve `true`, al autorizar el paso siguiente
- *   o si la ejecución ya terminó en Pi.
+ *   o si el scheduler confirma un estado terminal.
  */
 export class PiDurableRuntime {
 	readonly adapter: PiDurableAdapter;
@@ -900,7 +910,7 @@ export class PiDurableRuntime {
 			return;
 		}
 		const state = await this.adapter.state(execId);
-		if (consumed || state === undefined || TERMINAL_PHASES.has(state.phase) || state.step > step) await this.adapter.ackWake(execId, step);
+		if (consumed || (state !== undefined && state.step > step)) await this.adapter.ackWake(execId, step);
 	}
 }
 
@@ -940,6 +950,11 @@ async function settleStep(tx: Tx, conversationId: ConversationId, taskId: TaskId
 		doc.seq += 1;
 		events.push({ type: "waiting", execId: doc.execId, step: k, key: wait.key, until, seq: doc.seq });
 		return { kind: "wait", key: wait.key, until };
+	}
+	if (wait !== undefined && doc.wokenStep !== k && doc.wait !== null &&
+		(doc.wait.until === null || doc.wait.until > now)) {
+		// Reejecución después del commit del documento y antes de registrar el sueño.
+		return { kind: "wait", key: doc.wait.key, until: doc.wait.until };
 	}
 	if (wait !== undefined && doc.wokenStep !== k) {
 		// Despertó por el plazo: el despertar no pasó por `signal()`.

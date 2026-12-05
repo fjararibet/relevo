@@ -37,3 +37,11 @@ Las pruebas levantan procesos en puertos efímeros y usan directorios temporales
 Para ensayar un temporizador, indicar el paso de espera y la duración en «Despertar tras (ms)». El scheduler conserva su hora de vencimiento en SQLite. Dejar la duración vacía permite despertar el agente manualmente desde «Ejecuciones».
 
 Los lotes admiten de 1 a 1.000 agentes, de 1 a 100 pasos y hasta 64 cupos. La duración de cada paso se elige entre 1 ms y 60 s. El plazo opcional cuenta desde que se envía el lote e incluye el tiempo en cola.
+
+## Persistencia y puntos seguros
+
+El servidor mantiene dos bases en el mismo directorio. `queue.sqlite` registra el orden FIFO, las prioridades, los cupos, los plazos y el historial. `pi.sqlite` conserva las conversaciones, los resultados, las esperas y las señales de Pi Durable. Para recuperar una instalación se necesitan ambas bases.
+
+Cada paso impar es una llamada al modelo local y cada paso par es una ronda de una herramienta simulada. El runtime comprueba que Pi haya guardado el punto seguro antes de devolver el cupo. Al arrancar, el scheduler reconcilia cada autorización pendiente contra Pi antes de admitir otro paso. Un permiso identificado por ejecución y paso evita duplicaciones. El simulador incluye una herramienta repetible y otra que Pi marca como interrumpida si el proceso cae durante su ejecución.
+
+El panel consulta el historial una vez por segundo. Los identificadores y números de paso permiten comprobar el orden aunque varias acciones ocurran entre dos actualizaciones.

@@ -252,3 +252,51 @@ test("runtime: la cancelación por plazo aborta en Pi y responde tras cesar la a
 	assert.equal((await durable.state("slow"))?.phase, "aborted");
 	await durable.close();
 });
+
+test("al reabrir, una autorización ya terminada conserva su resultado y no se repite", async () => {
+  const path = await tempDb();
+  let durable = await PiDurableAdapter.open({path});
+  const step = ctx("persistida", 1, 1, {stepMs:1});
+  assert.equal(await new PiDurableRuntime(durable).runStep(step), "completed");
+  await durable.close();
+  durable = await PiDurableAdapter.open({path});
+  try {
+    assert.equal(await new PiDurableRuntime(durable).recoverStep(step), "completed");
+    assert.equal((await durable.transcript(step.id)).filter(m => m.role === "assistant").length, 1);
+  } finally {
+    await durable.close();
+  }
+});
+
+test("Pi registra la interrupción de una herramienta externa sin repetir su efecto", { timeout:10000 }, async () => {
+  const {spawn} = await import("node:child_process");
+  const {once} = await import("node:events");
+  const path = await tempDb();
+  const script = `
+    import {PiDurableAdapter} from './src/durable.ts';
+    const pi = await PiDurableAdapter.open({path:process.argv[1]});
+    await pi.create('external', {steps:2, seed:1, stepMs:[2000,2000], external:[2]});
+    await pi.grant('external', 'model');
+    await pi.until('external', s => s.phase === 'safe_point');
+    await pi.grant('external', 'tool');
+    setTimeout(() => process.send('running'), 100);
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script, path], {stdio:["ignore","ignore","inherit","ipc"]});
+  const exited = once(child, "exit");
+  try {
+    const [message] = await Promise.race([once(child, "message"), exited]);
+    assert.equal(message, "running");
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+  }
+  const pi = await PiDurableAdapter.open({path});
+  try {
+    await pi.waitFinished("external");
+    const outputs = (await pi.transcript("external")).filter(m => m.role === "toolResult");
+    assert.equal(outputs.length, 1);
+    assert.match(outputs[0].text, /interrupt/i);
+  } finally {
+    await pi.close();
+  }
+});
