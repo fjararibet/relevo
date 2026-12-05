@@ -244,8 +244,9 @@ test("runtime: la cancelación por plazo aborta en Pi y responde tras cesar la a
 	const durable = await memory();
 	const runtime = new PiDurableRuntime(durable);
 	const controller = new AbortController();
+	const started = new Promise<void>((resolve) => durable.subscribe((e) => e.type === "step_started" && resolve()));
 	const pending = runtime.runStep(ctx("slow", 1, 2, { stepMs: 10_000, signal: controller.signal }));
-	await durable.until("slow", (s) => s.phase === "running");
+	await started;
 	controller.abort();
 	assert.equal(await pending, "failed");
 	assert.equal((await durable.state("slow"))?.phase, "aborted");

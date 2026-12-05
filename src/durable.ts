@@ -4,65 +4,87 @@
  *
  * ## Dependencias (versiones exactas, ver package.json)
  *
- * - `@earendil-works/pi-durable@1.8.0`: Harness durable. API experimental: cambia sin aviso entre versiones, por eso se
- *   fija la versión exacta.
- * - `@earendil-works/pi-ai@1.8.0`: núcleo `faux` sobre el que se construye el modelo simulado.
+ * - `@earendil-works/pi-durable@1.8.0`: Harness durable sobre SQLite. API experimental que cambia sin aviso entre
+ *   versiones; por eso la versión queda fijada.
+ * - `@earendil-works/pi-ai@1.8.0`: núcleo `faux` sobre el que se construye el modelo simulado `sim/sim-1`.
  * - `@earendil-works/chord@1.8.0`: `Context` de cancelación que piden todas las llamadas de Pi.
  * - `@earendil-works/pi-schema@1.8.0`: esquemas de las señales y de los argumentos de las herramientas.
- * - Node.js >= 22.5 (`node:sqlite`, que usa `openNodeSqliteStorage`). Probado con Node 22.23.
+ * - Node.js >= 22.5 (`node:sqlite`, que usa `openNodeSqliteStorage`). Probado con Node 22.23 y
+ *   `--experimental-strip-types`. Desarrollo: `typescript@5.9.3`, `@types/node@22.19.1`.
  *
  * ## Modelo de ejecución
  *
- * Una **ejecución** es una conversación de Pi Durable. Un **paso** es una llamada al modelo más la ronda de
- * herramientas que esa llamada pide. Cada paso necesita un **permiso** del scheduler (`grant`):
+ * Una **ejecución** es una conversación de Pi Durable. Como dice REQUISITOS.md, un **paso** es una llamada al modelo o
+ * una ronda de herramientas. Los pasos impares son llamadas y los pares, rondas. Cada paso necesita su propio
+ * **permiso** (`grant`), así que el modelo nunca encadena una ronda sin otro permiso:
  *
- * - El primer paso se autoriza admitiendo la entrada de la conversación (antes del permiso no existe ninguna
- *   solicitud y Pi no hace nada).
- * - Al terminar la ronda de herramientas, el hook `afterTools` crea una tarea `sched.gate` que guarda el progreso y
- *   duerme sobre la señal durable `sched.permit`. Ese es el **punto seguro**: todas las operaciones del paso terminaron
- *   y el progreso está en SQLite. Ahí el scheduler puede volver a autorizar la misma ejecución o dar el cupo a otra
- *   (preempción cooperativa). La siguiente llamada al modelo no empieza hasta que llegue el permiso.
- * - Si el modelo pide la herramienta `sim_wait`, la ejecución queda en **espera durable** (`waiting`): la herramienta
- *   queda estacionada en una señal `sched.wake` (o un temporizador) sin código en curso y el cupo se puede liberar.
- *   Al despertar, la ronda termina y la ejecución llega a un punto seguro, donde vuelve a pedir cupo.
- * - Si el modelo responde sin herramientas, la ejecución termina (`done`).
+ * - Paso 1: el permiso admite la entrada de la conversación. Antes de él no existe ninguna solicitud y Pi no hace nada.
+ * - Tras una llamada al modelo, las herramientas que pidió se estacionan antes de ejecutarse: guardan el punto
+ *   seguro y duermen sobre la señal durable `sched.permit`. Solo corren al recibir el permiso de la ronda.
+ * - Tras una ronda, el hook `afterTools` crea una tarea `sched.gate`. En un mismo commit, la tarea guarda el punto
+ *   seguro y duerme hasta el permiso de la siguiente llamada al modelo.
+ * - En un **punto seguro**, el progreso está guardado y no queda ninguna operación en curso. Ahí el scheduler puede
+ *   autorizar la misma ejecución o dar el cupo a otra (preempción cooperativa).
+ * - **Espera durable** tras el paso k (`waits`): antes del punto seguro, la ejecución duerme sobre la señal
+ *   `sched.wake` y, si se configuró plazo, sobre un temporizador de Pi (`waiting`, sin cupo). Al despertar pasa a su
+ *   punto seguro, donde vuelve a pedir cupo. Si k es el último paso, termina al despertar.
+ * - El último paso termina la ejecución: si es una llamada, con la respuesta final del modelo; si es una ronda, con
+ *   `terminate`, sin otra llamada.
  *
- * Cada transición se confirma en el documento `sched.exec` de la conversación **en el mismo commit** que el cambio de
- * Pi que la provoca (admisión, sueño de la compuerta, entrega de la señal). Tras un reinicio, `open()` lee esos
- * documentos y devuelve el estado de cada ejecución viva para que el scheduler reconcilie sus cupos.
+ * Cada transición queda en el documento `sched.exec` de la conversación. Admisión, punto seguro de la compuerta,
+ * entrega de permisos y señales: en el mismo commit que el cambio de Pi que la provoca. Las ejecuciones vivas y los
+ * despertares pendientes quedan en `sched.index`. Al reabrir, `open()` lee ambos documentos y entrega en `recovered`
+ * el estado de cada ejecución viva.
  *
- * ## API para el servidor
+ * ## API del adaptador (`PiDurableAdapter`)
  *
  * ```ts
- * const durable = await PiDurableAdapter.open({ path: "data/pi.sqlite", onEvent: (e) => scheduler.onDurable(e) });
- * const vivas = durable.recovered;                 // estado tras el reinicio: reconciliar cupos antes de autorizar
- * await durable.create("exec-1", { steps: 2, seed: 7 }, { priority: "background" });
- * await durable.grant("exec-1", "grant-1");        // un paso; responde con el resultado de la transición
- * // ...evento { type: "safe_point", execId: "exec-1", step: 1 }: el scheduler decide quién sigue
- * await durable.grant("exec-1", "grant-2");        // otro paso (o se deja estacionada y se da el cupo a otra)
- * await durable.signal("exec-9", "w1", { ok: true }); // despierta una espera durable
- * await durable.abort("exec-3", "deadline");       // cancela el paso activo; resuelve cuando cesa la actividad
+ * const durable = await PiDurableAdapter.open({ path: "data/pi.sqlite", onEvent });
+ * durable.recovered;                                   // ejecuciones vivas tras el reinicio
+ * await durable.create("exec-1", { steps: 3, seed: 7, waits: [{ afterStep: 1, key: "k" }] }, { priority: "background" });
+ * await durable.grant("exec-1", "exec-1#1");           // exactamente un paso; idempotente por grantId
+ * await durable.until("exec-1", (s) => s.phase === "waiting");
+ * await durable.signal("exec-1", { ok: true });        // despierta la espera vigente
+ * await durable.grant("exec-1", "exec-1#2");           // solo válido en `created` o `safe_point`
+ * await durable.abort("exec-1", "deadline");           // corta el paso activo; resuelve cuando cesa la actividad
+ * await durable.pendingWakes(); await durable.ackWake("exec-1", 1);
  * await durable.close();
  * ```
  *
- * Eventos (`onEvent`), emitidos después de que su commit está guardado, salvo `waiting` (ver `sim_wait`):
- * - `step_started` (se concedió un permiso; ocupa cupo), `safe_point` (puede ceder o seguir),
- * - `waiting` (espera durable; el cupo se puede liberar), `resuming` (una señal la despertó; volverá a pedir cupo en
- *   su próximo `safe_point`),
- * - `aborting` (se pidió cancelar; sigue ocupando cupo), `finished` (`done`, `failed` o `aborted`; libera el cupo).
+ * Fases (`ExecPhase`): `created`, `running`, `safe_point`, `waiting`, `resuming`, `aborting`, `done`, `failed`,
+ * `aborted`. Ocupan cupo `running` y `aborting`; el resto no. Tras un reinicio, una ejecución en `running` continúa
+ * su paso por sí sola, así que cuenta como ocupando cupo: Pi reintenta la llamada al modelo y solo repite las
+ * herramientas con `replay: "safe"`.
  *
- * Qué ocupa cupo según la fase: `running` y `aborting` sí; `created`, `safe_point`, `waiting` y `resuming` no hasta
- * que el scheduler lo decida. Tras un reinicio, una ejecución en `running` continúa su paso por sí sola (Pi reintenta
- * la llamada al modelo y solo repite las herramientas declaradas `replay: "safe"`), así que el scheduler debe contarla
- * como ocupando cupo.
+ * Eventos (`onEvent` o `subscribe`), emitidos tras guardar su commit: `step_started`, `safe_point`, `waiting`,
+ * `woken` (por señal o por plazo), `aborting` y `finished` (`done`, `failed` o `aborted`).
+ *
+ * ## Contrato con el scheduler SQLite (`PiDurableRuntime`, ver la clase)
+ *
+ * ```ts
+ * const runtime = new PiDurableRuntime(durable);
+ * const scheduler = new Scheduler("queue.db", limit, runtime);
+ * await runtime.connect((id, step) => scheduler.wake(id, step));
+ * await runtime.signal(id, payload);                   // señal externa: no llamar a scheduler.wake directamente
+ * ```
+ *
+ * `StepContext` usa `id`, `step`, `steps`, `signal` y, para el simulador, `stepMs`, `waitAfterStep` y `waitMs`. El
+ * guion se fija en el paso 1 con una semilla derivada del id. La pareja `(id, step)` da el permiso `${id}#${step}`.
+ *
+ * Señal guardada en Pi y caída antes de que el scheduler la registre: el mismo commit que entrega la señal guarda el
+ * despertar pendiente `(id, step)` en `sched.index.woken`. Se vuelve a entregar en `connect()` y tras cada paso que
+ * resuelve `waiting`. Se borra cuando `scheduler.wake` devuelve `true`, cuando se autoriza el paso siguiente o cuando
+ * la ejecución ya terminó en Pi. `wake` valida el paso, así que repetir una entrega no tiene efecto.
  *
  * ## Trabajo externo
  *
- * Las herramientas del simulador no tocan nada fuera del proceso. `sim_work` y `sim_wait` son seguras de repetir
+ * Las herramientas del simulador no tocan nada fuera del proceso. `sim_work` es segura de repetir
  * (`replay: "safe"`). `sim_external` simula un efecto externo **no** repetible: si el proceso muere mientras corre, Pi
- * no la vuelve a ejecutar y el modelo recibe un resultado de error `interrupted`. Una herramienta real con efectos
- * externos debe seguir uno de esos dos caminos: idempotente (clave memorizada con `api.memo` antes del efecto) y
- * `replay: "safe"`, o sin `replay` para que nunca se repita sola.
+ * no la vuelve a ejecutar y el modelo recibe un resultado de error `interrupted`. Mientras una herramienta espera su
+ * permiso, un reinicio no ejecuta su código. Una herramienta real con efectos externos debe elegir uno de dos
+ * caminos: ser idempotente (memorizar una clave con `api.memo` antes del efecto) y declarar `replay: "safe"`, o no
+ * declarar `replay`, para que Pi nunca la repita sola. También debe estacionarse en el permiso, como `gatedTool`.
+ * El simulador pide una herramienta por ronda; con varias llamadas por ronda, cada llamada pediría su propio permiso.
  */
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
