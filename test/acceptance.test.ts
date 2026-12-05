@@ -87,3 +87,71 @@ test('Mil esperas liberan los cupos y una sola señal sobrevive al reinicio', {t
     await rm(directory, {recursive:true, force:true});
   }
 });
+
+test('Un plazo cancela el paso activo y libera su cupo para el siguiente agente', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'waffle-deadline-'));
+  const app = await boot(directory);
+  try {
+    await app.post('limit', {limit:1});
+    const {ids:[first]} = await app.post('batches', {
+      quantity:1, steps:3, stepMs:15000, deadlineMs:1500, priority:'background'
+    });
+    await until(async () => (await app.state()).occupied === 1);
+    const {ids:[next]} = await app.post('batches', {quantity:1, steps:1, stepMs:1, priority:'urgent'});
+    const state = await until(async () => {
+      const s = await app.state();
+      return s.runs.find(r => r.id === next)?.status === 'completed' && s;
+    }, 8000);
+    assert.equal(state.available, 1);
+    assert.ok(state.events.some(e => e.id === first && e.step === 1));
+    assert.ok(!state.events.some(e => e.id === first && e.step > 1));
+  } finally {
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
+
+test('El panel muestra al urgente entre los dos pasos de fondo', {timeout:60000}, async () => {
+  const {chromium} = await import('playwright');
+  const directory = await mkdtemp(join(tmpdir(), 'waffle-browser-'));
+  const app = await boot(directory);
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(app.url);
+    await page.locator('#limit').fill('1');
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/limit') && r.ok()),
+      page.locator('#limit-form button').click()
+    ]);
+    await page.locator('details summary').click();
+    async function launch(priority: string, steps: number, ms: number) {
+      await page.locator('[name=priority]').selectOption(priority);
+      await page.locator('[name=steps]').fill(String(steps));
+      await page.locator('[name=stepMs]').fill(String(ms));
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/api/batches') && r.ok()),
+        page.locator('#batch-form button').click()
+      ]);
+      return String((await response.json()).ids[0]);
+    }
+    const background = await launch('background', 2, 2500);
+    await until(async () => (await app.state()).events.some(e => e.id === background && e.type === 'step_started'));
+    const urgent = await launch('urgent', 1, 20);
+    await until(async () => (await app.state()).runs.every(r => r.status === 'completed'));
+    const rows = await until(async () => {
+      const entries = await page.locator('#events-body tr').evaluateAll(nodes =>
+        nodes.map(n => Array.from(n.querySelectorAll('td'), c => c.textContent)));
+      return entries.filter(r => r[3] === 'Completada').length === 2 && entries.reverse();
+    }, 10000);
+    const starts = rows.filter(r => r[3] === 'Inicio de paso').map(r => [r[2], r[4]]);
+    assert.deepEqual(starts, [[background,'1'],[urgent,'1'],[background,'2']]);
+    assert.ok(rows.some(r => r[2] === background && r[3] === 'Cedió el cupo'));
+    assert.ok(rows.some(r => r[2] === background && r[3] === 'Reanudada'));
+  } finally {
+    await browser?.close();
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
