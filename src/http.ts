@@ -9,6 +9,7 @@ export interface Batch {
   stepMs: number;
   deadlineMs?: number;
   waitAfterStep?: number;
+  waitMs?: number;
 }
 
 export interface Controls {
@@ -88,11 +89,13 @@ export function createHttp(controls: Controls) {
           const {priority} = input;
           if (priority !== 'urgent' && priority !== 'background') throw new RequestError(400, 'Prioridad desconocida.');
           const steps = integer(input.steps, 'steps', 1, 100);
+          if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
           const ids = controls.batch({
             priority, steps, quantity: integer(input.quantity, 'quantity', 1, 1000),
             stepMs: integer(input.stepMs ?? 1500, 'stepMs', 1, 60000),
             deadlineMs: input.deadlineMs == null ? undefined : integer(input.deadlineMs, 'deadlineMs', 1, 86400000),
-            waitAfterStep: input.waitAfterStep == null ? undefined : integer(input.waitAfterStep, 'waitAfterStep', 0, steps-1)
+            waitMs: input.waitMs == null ? undefined : integer(input.waitMs, 'waitMs', 1, 86400000),
+            waitAfterStep: input.waitAfterStep == null ? undefined : integer(input.waitAfterStep, 'waitAfterStep', 1, steps)
           });
           return json(201, {ids});
         }

@@ -77,7 +77,7 @@ test('Mil esperas liberan los cupos y una sola señal sobrevive al reinicio', {t
     await app.post('wake', {id:ids[376]});
     const state = await until(async () => {
       const s = await app.state();
-      return s.runs.find(r => r.id === ids[376])?.status === 'completed' && s;
+      return s.runs.find(r => r.id === ids[376])?.status === 'finished' && s;
     });
     assert.equal(state.runs.filter(r => r.status === 'waiting').length, 999);
     assert.deepEqual(state.queue, {urgent:[], background:[]});
@@ -100,7 +100,7 @@ test('Un plazo cancela el paso activo y libera su cupo para el siguiente agente'
     const {ids:[next]} = await app.post('batches', {quantity:1, steps:1, stepMs:1, priority:'urgent'});
     const state = await until(async () => {
       const s = await app.state();
-      return s.runs.find(r => r.id === next)?.status === 'completed' && s;
+      return s.runs.find(r => r.id === next)?.status === 'finished' && s;
     }, 8000);
     assert.equal(state.available, 1);
     assert.ok(state.events.some(e => e.id === first && e.step === 1));
@@ -130,20 +130,22 @@ test('El panel muestra al urgente entre los dos pasos de fondo', {timeout:60000}
       await page.locator('[name=priority]').selectOption(priority);
       await page.locator('[name=steps]').fill(String(steps));
       await page.locator('[name=stepMs]').fill(String(ms));
-      const [response] = await Promise.all([
+      await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/api/batches') && r.ok()),
         page.locator('#batch-form button').click()
       ]);
-      return String((await response.json()).ids[0]);
+      const latest = (await app.state()).runs.at(-1);
+      assert.ok(latest);
+      return latest.id;
     }
     const background = await launch('background', 2, 2500);
-    await until(async () => (await app.state()).events.some(e => e.id === background && e.type === 'step_started'));
+    await until(async () => (await app.state()).events.some(e => e.id === background && e.type === 'step_start'));
     const urgent = await launch('urgent', 1, 20);
-    await until(async () => (await app.state()).runs.every(r => r.status === 'completed'));
+    await until(async () => (await app.state()).runs.every(r => r.status === 'finished'));
     const rows = await until(async () => {
       const entries = await page.locator('#events-body tr').evaluateAll(nodes =>
         nodes.map(n => Array.from(n.querySelectorAll('td'), c => c.textContent)));
-      return entries.filter(r => r[3] === 'Completada').length === 2 && entries.reverse();
+      return entries.filter(r => r[3] === 'Finalizada').length === 2 && entries.reverse();
     }, 10000);
     const starts = rows.filter(r => r[3] === 'Inicio de paso').map(r => [r[2], r[4]]);
     assert.deepEqual(starts, [[background,'1'],[urgent,'1'],[background,'2']]);
@@ -151,6 +153,29 @@ test('El panel muestra al urgente entre los dos pasos de fondo', {timeout:60000}
     assert.ok(rows.some(r => r[2] === background && r[3] === 'Reanudada'));
   } finally {
     await browser?.close();
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
+
+test('Un temporizador persistido despierta solo su espera después de reiniciar', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'waffle-timer-'));
+  let app = await boot(directory);
+  try {
+    const {ids:[id]} = await app.post('batches', {
+      quantity:1, priority:'urgent', steps:2, stepMs:10, waitAfterStep:1, waitMs:1000
+    });
+    await until(async () => (await app.state()).runs[0]?.status === 'waiting');
+    await app.stop();
+    await delay(1100);
+    app = await boot(directory);
+    const state = await until(async () => {
+      const s = await app.state();
+      return s.runs[0]?.status === 'finished' && s;
+    }, 10000);
+    assert.deepEqual(state.events.filter(e => e.type === 'step_start').map(e => [e.id,e.step]), [[id,1],[id,2]]);
+    assert.equal(state.events.filter(e => e.type === 'wake').length, 1);
+  } finally {
     await app.stop();
     await rm(directory, {recursive:true, force:true});
   }

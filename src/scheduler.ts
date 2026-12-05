@@ -10,6 +10,7 @@ export interface BatchOptions {
   steps: number
   deadlineMs?: number
   waitAfterStep?: number
+  waitMs?: number
   stepMs?: number
 }
 
@@ -19,6 +20,8 @@ export interface StepContext {
   step: number
   steps: number
   deadline: number | null
+  stepMs: number
+  waitAfterStep: number | null
   signal: AbortSignal
 }
 
@@ -46,6 +49,7 @@ interface Run {
   deadline: number | null
   waitAfterStep: number | null
   stepMs: number
+  waitMs: number | null
 }
 
 function integer(name: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER) {
@@ -89,6 +93,10 @@ export class Scheduler {
           seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
         );
       `)
+      const columns = this.sql('PRAGMA table_info(runs)').all().map(row => row.name)
+      if (!columns.includes('waitMs')) this.db.exec('ALTER TABLE runs ADD COLUMN waitMs INTEGER')
+      if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
+      this.db.exec("CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL")
       const adapter = runtime ? 'external' : 'simulation'
       this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
       if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
@@ -105,12 +113,16 @@ export class Scheduler {
   }
 
   batch(options: BatchOptions): string[] {
-    const { quantity, priority, steps, deadlineMs, waitAfterStep, stepMs = 1000 } = options
+    const { quantity, priority, steps, deadlineMs, waitAfterStep, waitMs, stepMs = 1000 } = options
     integer('quantity', quantity, 1)
     integer('steps', steps, 1)
     integer('stepMs', stepMs, 0, maxTimer)
     if (priority !== 'urgent' && priority !== 'background') throw new RangeError('Invalid priority')
     if (waitAfterStep !== undefined) integer('waitAfterStep', waitAfterStep, 1, steps)
+    if (waitMs !== undefined) {
+      integer('waitMs', waitMs, 1, maxTimer)
+      if (waitAfterStep === undefined) throw new RangeError('waitMs requires waitAfterStep')
+    }
     const now = Date.now()
     if (deadlineMs !== undefined) integer('deadlineMs', deadlineMs, 0, Number.MAX_SAFE_INTEGER - now)
     const deadline = deadlineMs === undefined ? null : now + deadlineMs
@@ -119,8 +131,8 @@ export class Scheduler {
       for (let i = 0; i < quantity; i++) {
         const id = randomUUID()
         const seq = this.event(id, 'queued', 0)
-        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs)
-          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs)
+        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs, waitMs)
+          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null)
         ids.push(id)
       }
     })
@@ -142,8 +154,7 @@ export class Scheduler {
         this.end(run, 'cancelled')
         return false
       }
-      this.enqueue(run, 'wake')
-      if (run.checkpoint === run.steps) this.end(run, 'finished')
+      this.markAwake(run)
       return true
     })
     this.dispatch()
@@ -211,6 +222,11 @@ export class Scheduler {
     this.sql("UPDATE runs SET status = 'queued', queueSeq = ? WHERE id = ?").run(seq, run.id)
   }
 
+  private markAwake(run: Run) {
+    this.enqueue(run, 'wake')
+    if (run.checkpoint === run.steps) this.end(run, 'finished')
+  }
+
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
     this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
@@ -225,6 +241,10 @@ export class Scheduler {
   private dispatch() {
     if (this.closed) return
     this.expireDue()
+    const wakes = this.sql("SELECT * FROM runs WHERE status = 'waiting' AND wakeAt <= ?").all(Date.now()) as unknown as Run[]
+    if (wakes.length) this.transaction(() => {
+      for (const run of wakes) this.markAwake(run)
+    })
     if (this.closed) return
     if (!this.recovering.size) {
       const admitted = this.transaction(() => {
@@ -265,7 +285,10 @@ export class Scheduler {
 
   private armDeadline() {
     clearTimeout(this.timer)
-    const at = this.sql(`SELECT min(deadline) AS at FROM runs WHERE ${expirable}`).get()!.at as number | null
+    const at = this.sql(`SELECT min(at) AS at FROM (
+      SELECT min(deadline) AS at FROM runs WHERE ${expirable}
+      UNION ALL SELECT min(wakeAt) FROM runs WHERE status = 'waiting' AND wakeAt IS NOT NULL
+    )`).get()!.at as number | null
     if (at !== null) {
       this.timer = setTimeout(() => this.dispatch(), Math.min(maxTimer, Math.max(0, at - Date.now())))
     }
@@ -278,7 +301,7 @@ export class Scheduler {
     queueMicrotask(async () => {
       if (this.closed) return
       const step = run.checkpoint + 1
-      const context = { id: run.id, priority: run.priority, step, steps: run.steps, deadline: run.deadline, signal: controller.signal }
+      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, deadline: run.deadline, signal: controller.signal }
       let result: StepResult | 'retry'
       try {
         if (!recovery && (this.expired(run) || controller.signal.aborted)) result = 'failed'
@@ -325,7 +348,7 @@ export class Scheduler {
         return false
       }
       if (result === 'waiting') {
-        this.sql("UPDATE runs SET status = 'waiting' WHERE id = ?").run(run.id)
+        this.sql("UPDATE runs SET status = 'waiting', wakeAt = ? WHERE id = ?").run(run.waitMs ? Date.now() + run.waitMs : null, run.id)
         this.event(run.id, 'wait', run.checkpoint)
       } else if (run.checkpoint === run.steps) {
         this.end(run, 'finished')

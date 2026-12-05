@@ -28,7 +28,7 @@
       <form id="limit-form">
         <label for="limit">Límite de cupos</label>
         <div class="inline">
-          <input id="limit" name="limit" type="number" min="1" step="1" required placeholder="—">
+          <input id="limit" name="limit" type="number" max="64" min="1" step="1" required placeholder="—">
           <button type="submit" class="light">Aplicar</button>
         </div>
         <p class="feedback" role="status"></p>
@@ -40,16 +40,17 @@
         <h2 id="batch-title">Nuevo lote</h2>
         <form id="batch-form">
           <div class="fields">
-            <label>Cantidad de agentes<input name="quantity" type="number" min="1" step="1" value="1" required></label>
+            <label>Cantidad de agentes<input name="quantity" type="number" max="1000" min="1" step="1" value="1" required></label>
             <label>Prioridad<select name="priority"><option value="background">De fondo</option><option value="urgent">Urgente</option></select></label>
-            <label>Pasos por agente<input name="steps" type="number" min="1" step="1" value="2" required></label>
-            <label>Plazo (ms)<input name="deadlineMs" type="number" min="1" step="1" placeholder="Sin plazo"></label>
+            <label>Pasos por agente<input name="steps" type="number" max="100" min="1" step="1" value="2" required></label>
+            <label>Plazo (ms)<input name="deadlineMs" type="number" max="86400000" min="1" step="1" placeholder="Sin plazo"></label>
           </div>
           <details>
             <summary>Opciones de prueba</summary>
             <div class="fields">
-              <label>Duración del paso (ms)<input name="stepMs" type="number" min="1" step="1" placeholder="Por defecto"></label>
-              <label>Esperar tras el paso<input name="waitAfterStep" type="number" min="1" step="1" placeholder="Sin espera"></label>
+              <label>Duración del paso (ms)<input name="stepMs" type="number" max="60000" min="1" step="1" placeholder="Por defecto"></label>
+              <label>Esperar tras el paso<input name="waitAfterStep" type="number" max="100" min="1" step="1" placeholder="Sin espera"></label>
+              <label>Despertar tras (ms)<input name="waitMs" type="number" min="1" max="86400000" step="1" placeholder="Señal manual"></label>
             </div>
           </details>
           <button class="primary" type="submit">Lanzar lote <span aria-hidden="true">↗</span></button>

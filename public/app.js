@@ -9,6 +9,9 @@ const timeFormat = new Intl.DateTimeFormat("es", {
 });
 const priorities = { urgent: "Urgente", background: "De fondo" };
 const labels = new Map(Object.entries({
+  yield: "Cedió el cupo", resume: "Reanudada", wait: "En espera", wake: "Despertada",
+  cancel_requested: "Cancelación solicitada", cancelling: "Cancelando", retry: "Reintento",
+  runtime_error: "Error del runtime", recovery_error: "Error de recuperación",
   queued: "En cola", ready: "Lista", running: "En curso", started: "Iniciada",
   step_started: "Inicio de paso", step_start: "Inicio de paso",
   step_completed: "Paso completado", yielded: "Cedió el cupo",
@@ -163,7 +166,7 @@ bindForm("limit-form", "limit", (fields) => ({ limit: Number(fields.get("limit")
 
 bindForm("batch-form", "batches", (fields) => {
   const data = { priority: fields.get("priority") };
-  for (const name of ["quantity", "steps", "deadlineMs", "waitAfterStep", "stepMs"]) {
+  for (const name of ["quantity", "steps", "deadlineMs", "waitAfterStep", "waitMs", "stepMs"]) {
     const value = fields.get(name);
     if (value !== "") data[name] = Number(value);
   }
