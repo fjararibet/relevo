@@ -1,3 +1,5 @@
+import {pathToFileURL} from 'node:url';
+import type {RunRunner} from './runs.ts';
 import {mkdir} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
@@ -8,6 +10,12 @@ const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
+const runner: RunRunner | undefined = process.env.RUNNER_MODULE
+  ? (await import(pathToFileURL(resolve(process.env.RUNNER_MODULE)).href)).default
+  : undefined;
+if (process.env.RUNNER_MODULE && (typeof runner?.run !== 'function' || typeof runner?.recover !== 'function')) {
+  throw new Error('RUNNER_MODULE must export a default runner with run and recover methods');
+}
 const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite')});
 const runtime = new PiDurableRuntime(adapter);
 const cancelParked = async (id: string) => { await adapter.abort(id, 'deadline'); };
@@ -15,7 +23,7 @@ const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, {
   runStep: step => runtime.runStep(step),
   recoverStep: step => runtime.recoverStep(step),
   cancelParked
-});
+}, runner);
 for (const {execId} of adapter.recovered) {
   if (scheduler.status(execId) === 'cancelled') await cancelParked(execId);
 }
@@ -25,11 +33,13 @@ await runtime.connect((id, step) => {
   return status === 'finished' || status === 'cancelled' || status === 'failed';
 });
 const server = createHttp({
+  submit: (input, key) => scheduler.submit(input, key),
+  getRun: id => scheduler.getRun(id),
   state: () => scheduler.snapshot(),
   setPolicy: policy => scheduler.setPolicy(policy),
   setLimit: n => scheduler.setLimit(n),
   batch: input => scheduler.batch(input),
-  wake: async id => (await runtime.signal(id)) === 'delivered'
+  wake: async id => scheduler.getRun(id) ? scheduler.wake(id) : (await runtime.signal(id)) === 'delivered'
 });
 server.listen(port, '127.0.0.1', () => {
   const address = server.address();

@@ -201,6 +201,7 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
 
   for (const [id, list] of byRun) {
     const priority = priorityOf.get(id) ?? 'background'
+    if (typeof priority === 'number') continue // This report compares the two simulator classes.
     const queued = list.find((e) => e.type === 'queued')
     if (queued && queued.time >= since) admitted[priority]++
     const first = list.find((e) => e.type === 'step_start')

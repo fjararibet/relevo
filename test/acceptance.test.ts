@@ -2,14 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-async function boot(directory: string) {
+async function boot(directory: string, runnerModule?: string) {
   const child = spawn(process.execPath, ['src/server.ts'], {
-    env: {...process.env, PORT:'0', DATA_DIR:directory}, stdio:['ignore','pipe','pipe']
+    env: {...process.env, PORT:'0', DATA_DIR:directory, ...(runnerModule ? {RUNNER_MODULE:runnerModule} : {})}, stdio:['ignore','pipe','pipe']
   });
   let log = '';
   child.stdout.on('data', chunk => { log += chunk; });
@@ -241,6 +241,46 @@ test('el panel aplica la política y mide un escenario completo', {timeout:60000
     assert.equal((await app.state()).runs.filter(r => r.status === 'finished').length, 10);
   } finally {
     await browser?.close();
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
+
+test('submit API deduplicates, validates and dispatches through the application runner', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'run-api-'));
+  const runnerModule = join(directory, 'runner.mjs');
+  await writeFile(runnerModule, `export default {
+    async run({input, agent}) { return {state:'completed', output:{input, agent}}; },
+    async recover() { return 'retry'; }
+  }`);
+  const app = await boot(directory, runnerModule);
+  try {
+    const submit = (data: unknown, key?: string) => fetch(app.url + '/api/runs', {
+      method:'POST', body:JSON.stringify(data),
+      headers:{'content-type':'application/json', ...(key ? {'idempotency-key':key} : {})}
+    });
+    const body = { input: 'hello', agent: { model: 'test', instructions: '', tools: [], skills: [] } };
+    const [first, retry] = await Promise.all([submit(body, 'same'), submit(body, 'same')]);
+    assert.equal(first.status, 201);
+    assert.equal(retry.status, 201);
+    const { id } = await first.json();
+    assert.deepEqual(await retry.json(), { id });
+    assert.equal(first.headers.get('location'), '/api/runs/' + id);
+    const url = app.url + first.headers.get('location');
+    await until(async () => {
+      const run = await (await fetch(url)).json();
+      if (run.status !== 'finished') return false;
+      assert.deepEqual(run.output, body);
+      return true;
+    }, 2000);
+    assert.equal((await submit({...body, priority:51}, 'same')).status, 409);
+    for (const invalid of [{priority:101}, {priority:1.5}, {steps:3}, {agent:'preset'}, {deadlineAt:'yesterday'}]) {
+      assert.equal((await submit({...body, ...invalid})).status, 400);
+    }
+    const expired = await submit({...body, deadlineAt:'2020-01-01T00:00:00Z'});
+    assert.equal((await (await fetch(app.url + expired.headers.get('location'))).json()).status, 'cancelled');
+    assert.equal((await fetch(app.url + '/api/runs/missing')).status, 404);
+  } finally {
     await app.stop();
     await rm(directory, {recursive:true, force:true});
   }

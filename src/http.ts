@@ -1,3 +1,4 @@
+import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
 import type {SchedulingPolicy} from './scheduler.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
@@ -14,6 +15,8 @@ export interface Batch {
 }
 
 export interface Controls {
+  submit(input: Submission, key?: string): string;
+  getRun(id: string): unknown;
   state(): unknown;
   setPolicy(policy: SchedulingPolicy): void;
   setLimit(limit: number): void;
@@ -29,7 +32,7 @@ class RequestError extends Error {
   }
 }
 
-async function jsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function jsonObject(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new RequestError(415, 'Se requiere application/json.');
   }
@@ -37,7 +40,7 @@ async function jsonObject(req: IncomingMessage): Promise<Record<string, unknown>
   let length = 0;
   for await (const chunk of req) {
     length += chunk.length;
-    if (length > 8192) throw new RequestError(413, 'Solicitud demasiado grande.');
+    if (length > maxBytes) throw new RequestError(413, 'Solicitud demasiado grande.');
     chunks.push(chunk);
   }
   try {
@@ -64,6 +67,11 @@ export function createHttp(controls: Controls) {
       const route = req.url?.split('?')[0] ?? '';
       if (req.method === 'GET') {
         if (route === '/api/state') return json(200, controls.state());
+        const run = /^\/api\/runs\/([^/]+)$/.exec(route);
+        if (run) {
+          const record = controls.getRun(run[1]);
+          return record ? json(200, record) : json(404, {error:'Unknown run'});
+        }
         const name = route === '/' ? 'index.html' : route.slice(1);
         if (/^[\w-]+\.(html|css|js)$/.test(name)) {
           const mime = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'text/javascript';
@@ -77,7 +85,14 @@ export function createHttp(controls: Controls) {
       if (req.method === 'POST') {
         const origin = req.headers.origin;
         if (origin && origin !== 'http://' + req.headers.host) throw new RequestError(403, 'Origen desconocido.');
-        const input = await jsonObject(req);
+        const input = await jsonObject(req, route === '/api/runs' ? 1024 * 1024 : 8192);
+        if (route === '/api/runs') {
+          const key = req.headers['idempotency-key'];
+          if (key !== undefined && (typeof key !== 'string' || !key.trim())) throw new RequestError(400, 'Invalid Idempotency-Key');
+          const id = controls.submit(parseSubmission(input), key);
+          res.setHeader('Location', '/api/runs/' + id);
+          return json(201, {id});
+        }
         if (route === '/api/limit') {
           controls.setLimit(integer(input.limit, 'limit', 1, 64));
           return json(200, {ok:true});
@@ -117,6 +132,8 @@ export function createHttp(controls: Controls) {
       }
       json(404, {error:'Ruta desconocida.'});
     } catch (error) {
+      if (error instanceof InvalidSubmission) return json(400, {error:error.message});
+      if (error instanceof SubmissionConflict) return json(409, {error:error.message});
       if (!(error instanceof RequestError)) console.error(error);
       json(error instanceof RequestError ? error.status : 500, {error:error instanceof RequestError ? error.message : 'Error interno.'});
     }

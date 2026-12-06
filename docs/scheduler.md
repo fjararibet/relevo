@@ -13,6 +13,45 @@ scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
 
 Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Políticas de scheduling](politicas-de-scheduling.md).
 
+## Envío de una ejecución
+
+`POST /api/runs` acepta `application/json`. La aplicación envía `input` y su definición completa de `agent` en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.
+
+```json
+{
+  "input": "Revisa el ticket 8472.",
+  "agent": {
+    "model": { "provider": "internal", "modelId": "support" },
+    "instructions": "Cita la evidencia del ticket.",
+    "tools": ["tickets.read"],
+    "skills": []
+  },
+  "priority": 75
+}
+```
+
+- La respuesta `201` contiene `{"id":"…"}` y una cabecera `Location` con la URL de consulta. `GET /api/runs/:id` devuelve el estado y la prioridad. Al finalizar incluye `output` o, en caso de fallo, `error`.
+- La prioridad es un entero de 0 a 100, con 50 por defecto. Entre ejecuciones de aplicación elegibles se autoriza la de mayor prioridad en cada punto seguro. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 100 y el de fondo como 0, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.
+- `deadlineAt` es un instante opcional con zona horaria, por ejemplo `2026-12-07T18:00:00Z`. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.
+- `Idempotency-Key` es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve `409`.
+
+### Runner de la aplicación
+
+Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts npm start`. El módulo exporta por defecto un objeto que implementa [RunRunner](../src/runs.ts). Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.
+
+`run(grant)` recibe la definición original, la entrada, la prioridad, el plazo si existe, y `{ id, step, signal }`. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:
+
+| Resultado | Acción |
+| --- | --- |
+| `{ state: "ready" }` | Evaluar quién recibe el siguiente turno. |
+| `{ state: "waiting" }` | Liberar el cupo hasta que la aplicación llame a `scheduler.wake(id, step)` o envíe `POST /api/wake` con `{"id":"…"}`. |
+| `{ state: "completed", output }` | Guardar el resultado JSON y finalizar. |
+| `{ state: "failed", error }` | Guardar el mensaje de error y finalizar. |
+
+`recover(grant)` recibe el mismo ID y número de turno tras una interrupción. Debe consultar el estado durable y devolver el resultado o indicar `"retry"` si es seguro repetir el turno. Un error de transporte deja pendiente la autorización hasta la reconciliación. Si la aplicación estaciona actividad externa, puede implementar `cancelParked(id)` para cerrarla al vencer el plazo.
+
+Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runner)`, luego `scheduler.submit(request, idempotencyKey?)` y `scheduler.getRun(id)`.
+
 ## API para la página local
 
 - `batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs? })` devuelve los ID en orden de entrada. Las prioridades son `urgent` y `background`. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.

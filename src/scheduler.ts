@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { parseSubmission, SubmissionConflict, type RunRecord, type RunRunner, type Submission, type Outcome } from './runs.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -50,15 +52,17 @@ export interface Snapshot {
   limit: number
   occupied: number
   available: number
-  queue: { urgent: string[], background: string[] }
+  queue: { urgent: string[], background: string[], application?: string[] }
   events: { seq: number, id: string, type: string, step: number, time: number }[]
-  runs: { id: string, status: string, priority: Priority, step: number }[]
+  runs: { id: string, status: string, priority: Priority | number, step: number }[]
 }
 
 interface Run {
+  submission: string | null
+  rank: number | null
   turnSteps: number
   id: string
-  priority: Priority
+  priority: Priority | 'application'
   status: string
   checkpoint: number
   steps: number
@@ -82,15 +86,17 @@ export class Scheduler {
   private policy: SchedulingPolicy = { ...defaultPolicy }
   private db: DatabaseSync
   private statements = new Map<string, StatementSync>()
+  private runner?: RunRunner
   private runtime?: SchedulerRuntime
   private controllers = new Map<string, AbortController>()
   private recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
   private closed = false
 
-  constructor(dbPath: string, initialLimit: number, runtime?: SchedulerRuntime) {
+  constructor(dbPath: string, initialLimit: number, runtime?: SchedulerRuntime, runner?: RunRunner) {
     integer('initialLimit', initialLimit, 0)
     this.runtime = runtime
+    this.runner = runner
     this.db = new DatabaseSync(dbPath)
     try {
       this.db.exec(`
@@ -119,12 +125,18 @@ export class Scheduler {
       if (!columns.includes('waitMs')) this.db.exec('ALTER TABLE runs ADD COLUMN waitMs INTEGER')
       if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
       this.db.exec("CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL")
+      for (const [name, type] of [['submission', 'TEXT'], ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT']]) {
+        if (!columns.includes(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`)
+      }
+      this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL")
+      this.db.exec("CREATE INDEX IF NOT EXISTS byRank ON runs(priority, rank DESC, queueSeq) WHERE status = 'queued'")
       const adapter = runtime ? 'external' : 'simulation'
       this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
       if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
         throw new Error('Open this database with its original runtime mode')
       }
       const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all() as unknown as Run[]
+      if (!runner && interrupted.some(run => run.submission !== null)) throw new Error('Reopen with the application runner to recover interrupted grants')
       for (const run of interrupted) this.recovering.add(run.id)
       for (const run of interrupted) this.launch(run, true)
       this.dispatch()
@@ -160,6 +172,33 @@ export class Scheduler {
     })
     this.dispatch()
     return ids
+  }
+
+  submit(request: Submission, key?: string): string {
+    const body = parseSubmission(request)
+    const id = this.transaction(() => {
+      if (key !== undefined) {
+        const existing = this.sql('SELECT id, submission FROM runs WHERE requestKey = ?').get(key)
+        if (existing) {
+          if (!isDeepStrictEqual(JSON.parse(String(existing.submission)), body)) throw new SubmissionConflict('Key already used for a different run')
+          return String(existing.id)
+        }
+      }
+      const id = randomUUID()
+      const seq = this.event(id, 'queued', 0)
+      this.sql(`INSERT INTO runs(id, status, priority, rank, submission, queueSeq, steps, stepMs, deadline, requestKey)
+        VALUES (?, 'queued', 'application', ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
+          seq, body.deadlineAt ? Date.parse(body.deadlineAt) : null, key ?? null)
+      return id
+    })
+    this.dispatch()
+    return id
+  }
+
+  getRun(id: string): RunRecord | undefined {
+    const row = this.sql('SELECT status, rank AS priority, result FROM runs WHERE id = ? AND rank IS NOT NULL').get(id)
+    if (!row) return undefined
+    return { id, status: row.status, priority: row.priority, ...(row.result ? JSON.parse(String(row.result)) : {}) }
   }
 
   setLimit(n: number): void {
@@ -209,13 +248,16 @@ export class Scheduler {
   snapshot(): Snapshot & { policy: SchedulingPolicy } {
     const { limit, occupied } = this.capacity()
     const queue: Snapshot['queue'] = { urgent: [], background: [] }
-    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY priority DESC, ${this.queueOrder()}`).iterate()) {
+    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND rank IS NULL ORDER BY priority DESC, ${this.queueOrder()}`).iterate()) {
       queue[row.priority as Priority].push(row.id as string)
     }
+    const application = this.sql(`SELECT id FROM runs WHERE status = 'queued' AND priority = 'application'
+      ORDER BY rank DESC, ${this.queueOrder()}`).all()
+    if (application.length) queue.application = application.map(row => String(row.id))
     return {
       policy: { ...this.policy }, limit, occupied, available: Math.max(0, limit - occupied), queue,
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
-      runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+      runs: this.sql(`SELECT id, status, coalesce(rank, priority) AS priority, checkpoint + (${active}) AS step FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
 
@@ -271,14 +313,15 @@ export class Scheduler {
 
   private markAwake(run: Run) {
     this.enqueue(run, 'wake')
-    if (run.checkpoint === run.steps) this.end(run, 'finished')
+    if (run.priority !== 'application' && run.checkpoint === run.steps) this.end(run, 'finished')
   }
 
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
     this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
-    if (status === 'cancelled' && this.runtime?.cancelParked) queueMicrotask(() => {
-      if (!this.closed) void this.runtime!.cancelParked!(run.id).catch(error => console.error('Cancelación durable', run.id, error))
+    const owner = run.submission ? this.runner : this.runtime
+    if (status === 'cancelled' && owner?.cancelParked) queueMicrotask(() => {
+      if (!this.closed) void owner.cancelParked!(run.id).catch(error => console.error('Cancelación durable', run.id, error))
     })
   }
 
@@ -287,26 +330,31 @@ export class Scheduler {
     const { limit, occupied } = this.capacity()
     if (occupied - Number(!!current) >= limit) return
     const now = Date.now()
-    const candidate = (priority: Priority): Run | undefined => {
+    const candidate = (priority: Priority | 'application'): Run | undefined => {
       const head = this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority = ?
-        AND (deadline IS NULL OR deadline > ?) ORDER BY ${this.queueOrder()} LIMIT 1`).get(priority, now) as unknown as Run | undefined
+        AND (deadline IS NULL OR deadline > ?) ORDER BY rank DESC, ${this.queueOrder()} LIMIT 1`).get(priority, now) as unknown as Run | undefined
       if (!current || current.priority !== priority) return head
       if (!head) return current
+      if (current.rank !== head.rank) return current.rank! > head.rank! ? current : head
       if (this.policy.order === 'deadline' && current.deadline !== head.deadline) {
         return (current.deadline ?? Infinity) < (head.deadline ?? Infinity) ? current : head
       }
       return this.policy.quantum && current.turnSteps >= this.policy.quantum ? head : current
     }
+    const app = this.runner ? candidate('application') : undefined
     const urgent = candidate('urgent')
     const backgroundActive = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority = 'background'`).get()!.n)
     const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < limit - this.policy.reserved
     const background = backgroundAllowed ? candidate('background') : undefined
+    let run = urgent ?? background
+    let weighted = false
     if (urgent && background && this.policy.mode === 'weighted') {
       const cursor = Number(this.sql('SELECT cursor FROM scheduling_policy').get()!.cursor)
-      return { run: cursor < this.policy.urgentWeight ? urgent : background, weighted: true }
+      run = cursor < this.policy.urgentWeight ? urgent : background
+      weighted = true
     }
-    const run = urgent ?? background
-    return run && { run, weighted: false }
+    if (app && (!run || app.rank! > (run.priority === 'urgent' ? 100 : 0))) return { run: app, weighted: false }
+    return run && { run, weighted }
   }
 
   private start(run: Run, fromQueue: boolean, weighted: boolean) {
@@ -376,37 +424,48 @@ export class Scheduler {
     queueMicrotask(async () => {
       if (this.closed) return
       const step = run.checkpoint + 1
-      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, signal: controller.signal }
-      let result: StepResult | 'retry'
+      let outcome: Outcome | 'retry'
       try {
-        if (!recovery && (this.expired(run) || controller.signal.aborted)) result = 'failed'
-        else if (this.runtime) {
-          result = await (recovery ? this.runtime.recoverStep(context) : this.runtime.runStep(context))
-        } else if (recovery) result = 'retry'
-        else {
-          await delay(run.stepMs, undefined, { signal: controller.signal })
-          result = step === run.waitAfterStep ? 'waiting' : 'completed'
+        if (!recovery && (this.expired(run) || controller.signal.aborted)) {
+          outcome = { state: 'failed', error: 'Cancelled before execution' }
+        } else if (run.priority === 'application') {
+          const grant = { ...JSON.parse(run.submission!), id: run.id, step, signal: controller.signal }
+          outcome = await (recovery ? this.runner!.recover(grant) : this.runner!.run(grant))
+        } else {
+          const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs,
+            waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, signal: controller.signal }
+          let result: StepResult | 'retry'
+          if (this.runtime) result = await (recovery ? this.runtime.recoverStep(context) : this.runtime.runStep(context))
+          else if (recovery) result = 'retry'
+          else {
+            await delay(run.stepMs, undefined, { signal: controller.signal })
+            result = step === run.waitAfterStep ? 'waiting' : 'completed'
+          }
+          if (result === 'retry') outcome = 'retry'
+          else if (result === 'failed') outcome = { state: 'failed', error: 'Simulator step failed' }
+          else if (result === 'waiting') outcome = { state: 'waiting' }
+          else outcome = step === run.steps ? { state: 'completed', output: null } : { state: 'ready' }
         }
       } catch (error) {
         if (this.closed) return
-        if (this.runtime) {
+        if (run.submission || this.runtime) {
           console.error('Error del runtime', run.id, step, error)
           // A transport error is not confirmation that the external activity stopped.
           this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
           return
         }
-        result = 'failed'
+        outcome = { state: 'failed', error: String(error) }
       }
       if (this.closed) return
       this.controllers.delete(run.id)
       this.recovering.delete(run.id)
-      this.settle(run, result, recovery, controller.signal.aborted)
+      this.settle(run, outcome, recovery, controller.signal.aborted)
     })
   }
 
-  private settle(run: Run, result: StepResult | 'retry', recovery: boolean, cancelled: boolean) {
+  private settle(run: Run, outcome: Outcome | 'retry', recovery: boolean, cancelled: boolean) {
     const again = this.transaction(() => {
-      const checkpointReached = result === 'completed' || result === 'waiting'
+      const checkpointReached = outcome !== 'retry' && outcome.state !== 'failed'
       if (checkpointReached) {
         run.checkpoint++
         this.sql('UPDATE runs SET checkpoint = ? WHERE id = ?').run(run.checkpoint, run.id)
@@ -415,19 +474,21 @@ export class Scheduler {
         this.end(run, 'cancelled')
         return false
       }
-      if (result === 'retry' && recovery) {
+      if (outcome === 'retry') {
         this.enqueue(run, 'retry')
         return false
       }
-      if (result !== 'completed' && result !== 'waiting') {
-        this.end(run, 'failed')
+      if (outcome.state === 'completed' || outcome.state === 'failed') {
+        if (run.priority === 'application') {
+          const data = outcome.state === 'completed' ? { output: outcome.output } : { error: outcome.error }
+          this.sql('UPDATE runs SET result = ? WHERE id = ?').run(JSON.stringify(data), run.id)
+        }
+        this.end(run, outcome.state === 'completed' ? 'finished' : 'failed')
         return false
       }
-      if (result === 'waiting') {
+      if (outcome.state === 'waiting') {
         this.sql("UPDATE runs SET status = 'waiting', wakeAt = ? WHERE id = ?").run(!this.runtime && run.waitMs ? Date.now() + run.waitMs : null, run.id)
         this.event(run.id, 'wait', run.checkpoint)
-      } else if (run.checkpoint === run.steps) {
-        this.end(run, 'finished')
       } else {
         const next = recovery ? undefined : this.choose(run)
         if (next?.run !== run) this.enqueue(run, 'yield')

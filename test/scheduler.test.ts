@@ -297,3 +297,63 @@ test('vencimiento precede a quantum dentro de una clase y mantiene los trabajos 
     await delay(0)
   }
 })
+
+test('submitted runs preempt at safe points, preserve FIFO ties and finish on runner output', async t => {
+  const calls: { grant: import('../src/runs.ts').Grant, finish: (outcome: import('../src/runs.ts').Outcome) => void }[] = []
+  const s = new Scheduler(':memory:', 1, undefined, {
+    run: grant => new Promise(finish => calls.push({ grant, finish })),
+    recover: async () => { throw Error('unexpected recovery') }
+  })
+  t.after(() => s.close())
+  const spec = { input: 'hello', agent: { model: { provider: 'test', modelId: 'demo' }, instructions: '', tools: [], skills: [] } }
+  const first = s.submit(spec)
+  const high = s.submit({ ...spec, priority: 99 })
+  const tie = s.submit({ ...spec, priority: 99 })
+  await delay(0)
+  assert.deepEqual(calls.map(c => c.grant.id), [first])
+  assert.deepEqual(calls[0].grant.agent, spec.agent)
+  assert.equal(calls[0].grant.priority, 50)
+  calls[0].finish({ state: 'ready' })
+  await delay(0)
+  assert.equal(calls[1].grant.id, high)
+  calls[1].finish({ state: 'waiting' })
+  await delay(0)
+  assert.equal(calls[2].grant.id, tie)
+  calls[2].finish({ state: 'failed', error: 'tool unavailable' })
+  await delay(0)
+  assert.equal(calls[3].grant.id, first)
+  assert.equal(calls[3].grant.step, 2)
+  calls[3].finish({ state: 'completed', output: { text: 'done' } })
+  await delay(0)
+  assert.deepEqual(s.getRun(first), { id: first, status: 'finished', priority: 50, output: { text: 'done' } })
+  assert.equal(s.getRun(tie)?.error, 'tool unavailable')
+  assert.equal(s.snapshot().occupied, 0)
+  assert.ok(s.wake(high, 1))
+  await delay(0)
+  assert.equal(calls[4].grant.id, high)
+})
+
+test('application grant recovery uses the original definition, grant number and submission key', async t => {
+  const path = database(t)
+  const spec = { input: { task: 'read' }, agent: { tools: ['read'], skills: [] } }
+  const before = new Scheduler(path, 1, undefined, {
+    run: () => new Promise(() => {}), recover: async () => 'retry',
+  })
+  const id = before.submit(spec, 'unique')
+  await delay(0)
+  before.close({ abortActive: false })
+  const after = new Scheduler(path, 1, undefined, {
+    run: async () => { throw Error('must reconcile') },
+    recover: async grant => {
+      assert.deepEqual(grant.input, spec.input)
+      assert.deepEqual(grant.agent, spec.agent)
+      assert.equal(grant.step, 1)
+      return { state: 'completed', output: 'recovered' }
+    }
+  })
+  t.after(() => after.close())
+  await delay(0)
+  assert.equal(after.getRun(id)?.output, 'recovered')
+  assert.equal(after.submit(spec, 'unique'), id)
+  assert.equal(after.snapshot().events.filter(e => e.type === 'step_start').length, 1)
+})
