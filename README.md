@@ -8,13 +8,29 @@ Tienes varios agentes trabajando en tu computador y empieza una videollamada. Lo
 
 ![Monitor Ciruela de Relevo. La matriz muestra qué ejecuciones ocupan un cupo, cuáles están en cola y cuáles esperan una señal.](docs/producto/imagenes/flota-ciruela.png)
 
+## Ejecutar con agentes reales
+
+El scheduler corre en un proceso independiente. Requiere Node.js 24.12 o posterior. Para instalar la versión de este checkout antes de su publicación en npm, ejecuta desde la raíz:
+
+```sh
+npm ci
+npm pack
+npm install -g ./relevo-server-0.1.0.tgz
+```
+
+Una vez publicado, la instalación será `npm install -g relevo-server`. Desde cualquier directorio inicia el servicio con `relevo-server`. Escucha en `127.0.0.1:3000` y conserva los datos en `~/.relevo/data`. Puedes elegir otro puerto y directorio con `PORT` y `DATA_DIR`.
+
+En otra terminal, abre el repositorio y ejecuta `npm start`. Abre [Ciruela](http://127.0.0.1:5173/ciruela.html). El panel reenvía la API y los eventos en vivo al scheduler. Usa `RELEVO_URL` para elegir su dirección y `FRONT_PORT` para cambiar el puerto del panel. Detener el panel deja el scheduler en ejecución.
+
+Instala la extensión con `pi install npm:relevo-pi` y abre un chat en Pi. Cada turno aparece en la flota. Para conectar otra aplicación, utiliza el cliente `relevo-ai` con la misma dirección del scheduler.
+
 ## Probar la demo
 
 Necesitas **Node.js 24.12 o posterior** y npm. Desde la raíz del repositorio, inicia la flota de ejemplo con su propio directorio de datos. Funciona sin claves de proveedores.
 
 ```sh
 npm ci
-SAMPLE_FLEET=1 PORT=3018 DATA_DIR=./data/demo-reunion npm start
+SAMPLE_FLEET=1 PORT=3018 DATA_DIR=./data/demo-reunion npm run server:dev
 ```
 
 1. Abre el [monitor Ciruela](http://127.0.0.1:3018/ciruela.html), selecciona **Matriz** y pulsa **Preparar reunión** cuando la cola esté libre. Verás las tareas de ejemplo junto a las lecturas de CPU y memoria de tu computador.

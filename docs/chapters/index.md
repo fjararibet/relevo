@@ -8,7 +8,7 @@ Con Node.js 24.12 o posterior, inicia el servicio. El ejemplo usa un modelo loca
 
 ```sh
 npm ci
-npm start
+npm run server:dev
 ```
 
 Desde otra terminal, envía la entrada y la definición del agente:

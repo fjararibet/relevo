@@ -3,3 +3,4 @@ data/
 validacion/resultados.json
 validacion/*/ttl-*.json
 packages/client/dist/
+/dist/
