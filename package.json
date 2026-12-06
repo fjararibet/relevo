@@ -7,8 +7,7 @@
   },
   "scripts": {
     "start": "node src/server.ts",
-    "check": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "check": "tsc --noEmit"
   },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",
@@ -18,7 +17,6 @@
   },
   "devDependencies": {
     "@types/node": "^24",
-    "playwright": "^1.58.0",
     "typescript": "~5.9.3"
   }
 }

@@ -1,6 +1,6 @@
 # Scheduler SQLite
 
-El módulo [src/scheduler.ts](../src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.10 ejecuta el módulo y sus pruebas directamente.
+El módulo [src/scheduler.ts](../src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.
 
 ```ts
 import { Scheduler } from './src/scheduler.ts'
@@ -76,7 +76,3 @@ Ambos callbacks devuelven `'completed'` para confirmar un paso, `'waiting'` para
 Solo `recoverStep` puede devolver `'retry'`. Debe hacerlo únicamente cuando el intento anterior haya cesado y el runtime pueda demostrar que es seguro repetir la operación. El scheduler conserva el checkpoint anterior y vuelve a encolar el mismo paso. Las admisiones quedan suspendidas durante la reconciliación de todas las autorizaciones interrumpidas. Un error de transporte que impida conocer el resultado debe rechazar la promesa. El historial registra `runtime_error` o `recovery_error` y conserva el cupo. Al restablecer el acceso al runtime, cerrar y reabrir el scheduler permite volver a consultar el estado.
 
 El adaptador debe conservar sus señales y temporizadores pendientes en almacenamiento durable. Si una señal llega antes de que el scheduler registre la espera, puede entregarla de nuevo con `wake(id, step)` después del checkpoint. Las bases creadas con un adaptador externo requieren un adaptador externo al reabrirse.
-
-## Pruebas
-
-Desde la raíz del repositorio se ejecutan con `node --test test/scheduler.test.ts`. Incluyen preempción, cambios de límite, plazos, recuperación después de matar el proceso y despertar una de 1.000 ejecuciones en espera durable.

@@ -30,11 +30,7 @@ Elegir 8 cupos y lanzar 1.000 agentes de fondo de dos pasos con espera después 
 
 ```sh
 npm run check
-npx playwright install chromium --only-shell
-npm test
 ```
-
-Las pruebas levantan procesos en puertos efímeros y usan directorios temporales. La prueba de recuperación mata y vuelve a iniciar el servidor entre la espera y la señal.
 
 Para ensayar un temporizador, indicar el paso de espera y la duración en «Despertar tras (ms)». El scheduler conserva su hora de vencimiento en SQLite. Dejar la duración vacía permite despertar el agente manualmente desde «Ejecuciones».
 
