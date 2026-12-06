@@ -76,8 +76,8 @@
     </aside>
   </section>
 
-  <!-- 3 · El relevo, como animación: se reproduce al entrar y otra vez con espacio -->
-  <section class="escena" id="relevo" data-accion="repetir">
+  <!-- 3 · El relevo, como animación: se repite sola mientras la escena está en pantalla; espacio la reinicia -->
+  <section class="escena" id="relevo" data-accion="repetir" data-bucle>
     <p class="rotulo">relevo</p>
     <h1 class="medio verbos"><span data-verbo="guarda">Guarda,</span> <span data-verbo="releva">releva</span> <span data-verbo="retoma">y retoma.</span></h1>
     <div class="traza">
@@ -98,12 +98,12 @@
     <aside class="notas">
       <p><b>El relevo.</b> «Hicimos Relevo, un scheduler para agentes. Cada fila es un cupo de la máquina y cada bloque es un paso de un agente.»</p>
       <p>«Llega lo urgente. Un agente termina su paso y <b>guarda</b>. Lo urgente lo <b>releva</b>. Y cuando termina, el agente <b>retoma</b> en el paso siguiente.»</p>
-      <p>Es una animación: la línea es el tiempo. Se repite con <b>espacio</b>. Lo real viene en la demo.</p>
+      <p>Es una animación: la línea es el tiempo. Se repite sola; <b>espacio</b> la reinicia. Lo real viene en la demo.</p>
     </aside>
   </section>
 
-  <!-- 4 · La parte difícil: un solo dibujo -->
-  <section class="escena" id="dificil">
+  <!-- 4 · La parte difícil: un solo dibujo. De vuelta en el cupo, el agente sigue hasta el paso 13; espacio lo repite -->
+  <section class="escena" id="dificil" data-accion="repetir">
     <p class="rotulo">la parte difícil</p>
     <h1 class="medio">Retoma sin perder nada.</h1>
     <figure class="prueba" id="disco">
@@ -111,9 +111,12 @@
         <span class="carril arriba">cupo</span>
         <span class="carril abajo">disco</span>
         <i class="b baja" style="--x:40;--w:120">9</i>
-        <b class="dato kb">23 KB</b>
+        <b class="dato kb">23 KB<small>guardado</small></b>
         <i class="b sube" style="--x:400;--w:144">10</i>
-        <b class="dato ms">1,47 ms</b>
+        <i class="b llega" style="--i:0;--x:544;--w:144">11</i>
+        <i class="b llega" style="--i:1;--x:688;--w:144">12</i>
+        <i class="b llega" style="--i:2;--x:832;--w:144">13</i>
+        <b class="dato ms">1,47 ms<small>en volver</small></b>
       </div>
     </figure>
     <aside class="notas">
