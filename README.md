@@ -62,32 +62,8 @@ Después de editar las guías, ejecuta `npm ci` y `npm run docs:build`. Incluye 
 
 | Documento | Qué responde |
 |---|---|
-| [`docs/scheduler.md`](docs/scheduler.md) | API del scheduler, checkpoints y recuperación |
-| [`REQUISITOS.md`](REQUISITOS.md) | **Qué construimos.** Tecnologías, definiciones, requisitos y criterios de aceptación del MVP. Es la fuente de verdad |
-| [`docs/investigacion/`](docs/investigacion/README.md) | **Por qué y con qué.** Todo lo investigado antes de construir. Solo lectura de fuentes: nada se ejecutó |
-| ↳ [`DECISIONES.md`](docs/investigacion/DECISIONES.md) | Qué hace pi durable de verdad, competencia, modelos, impacto con fuentes y respuestas para el jurado |
-| ↳ [`STACK.md`](docs/investigacion/STACK.md) | Lenguaje, frameworks y tecnologías por componente, con respaldo y versión; 14 pruebas que correr antes de construir |
-| ↳ [`IDEA.md`](docs/investigacion/IDEA.md) | La idea, el diseño técnico, el guion del demo y el pitch |
-| ↳ [`HACKATHON.md`](docs/investigacion/HACKATHON.md) | Reglas, rúbrica, premios y herramientas de la hackathon |
-| ↳ [`INVESTIGACION.md`](docs/investigacion/INVESTIGACION.md) | El plan de investigación original |
-| ↳ [`notas/`](docs/investigacion/notas/) | Notas detalladas con citas: pi durable, scheduler, runtime, panel y despliegue |
-
-## Por dónde empezar
-
-- **Voy a construir:** [`REQUISITOS.md`](REQUISITOS.md), después la sección "Worker" de [`STACK.md`](docs/investigacion/STACK.md) y [`notas/integracion_pi_durable.md`](docs/investigacion/notas/integracion_pi_durable.md), que explican cómo pausar en un punto seguro y qué no está documentado.
-- **Voy a preparar el pitch o el demo:** las secciones 7 y 8 de [`IDEA.md`](docs/investigacion/IDEA.md), y en [`DECISIONES.md`](docs/investigacion/DECISIONES.md) las secciones 2 (competencia), 6 (impacto), 7 (encaje como devtool) y las respuestas para el jurado.
-- **Necesito las reglas o la rúbrica:** [`HACKATHON.md`](docs/investigacion/HACKATHON.md).
-
-## En ramas, todavía no en `main`
-
-| Documento | Rama |
-|---|---|
-| `relevo-propuesta-de-producto.md` | `feat/relevo-demo` |
-
-Al fusionar esas ramas, agregar sus documentos a la tabla de arriba y quitar esta sección.
-
-## Dónde va cada documento
-
-- **Raíz:** este README y `REQUISITOS.md`.
-- **`docs/`:** documentación del producto.
-- **`docs/investigacion/`:** investigación previa, con sus fuentes.
+| [`REQUISITOS.md`](REQUISITOS.md) | **Qué construimos.** Definiciones, requisitos y criterios de aceptación del MVP |
+| [`docs/`](docs/index.md) | **Cómo se usa.** Guía de inicio, referencia HTTP, políticas y API del scheduler. Se publica como sitio en `docs/site/` |
+| [`docs/producto/IDEA.md`](docs/producto/IDEA.md) | **Qué es y cómo se presenta.** Propuesta, uso desde otra aplicación, demo, pitch y siguientes pasos |
+| [`docs/producto/DECISIONES.md`](docs/producto/DECISIONES.md) | **Por qué es así.** Cada decisión de diseño con su razón, validaciones, competencia, riesgos y respuestas para el jurado |
+| [`validacion/`](validacion/) | Simulador de políticas (`sim.py`) y benchmark de Pi Durable, con sus resultados |

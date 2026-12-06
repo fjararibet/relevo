@@ -1,2 +1,4 @@
 node_modules/
 data/
+validacion/resultados.json
+validacion/*/ttl-*.json

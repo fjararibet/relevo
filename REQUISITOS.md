@@ -24,6 +24,7 @@ El MVP debe atender solicitudes urgentes en una sola máquina y aprovechar la ca
 6. Ofrecer una página web local para ajustar el límite de cupos y lanzar lotes de agentes de prueba mientras otros siguen en curso. Para cada lote se podrán elegir cantidad, prioridad, plazo y número de pasos.
 7. Mostrar en la página los cupos ocupados y disponibles, la cola por prioridad y un historial en vivo que identifique qué ejecución inicia cada paso, cede un cupo, se reanuda o termina.
 8. Cada lote puede usar un modelo real autenticado con API key o con sesión de suscripción, si el proveedor lo permite. Las credenciales quedan fuera del repositorio y del estado durable. Un límite de uso del proveedor es una espera durable, no un fallo.
+9. Otra aplicación puede enviar ejecuciones por HTTP con su propio agente y una prioridad de 0 a 100, donde el menor número pasa primero. Las ejecuciones compiten por el mismo límite de cupos que los lotes de prueba. En cada punto seguro, el runner de la aplicación informa si la ejecución sigue, espera, terminó o falló. El scheduler no gestiona agentes ni conoce cuántos pasos tendrá cada ejecución.
 
 ## Aceptación
 
