@@ -1,5 +1,9 @@
 # Historial de cambios
 
+## [0.2.2]
+
+- La raíz (`/`) abre la flota, `relevo.html`. El panel anterior sigue en `/index.html`.
+
 ## [0.2.1]
 
 - Funciona con Node.js 22.19 o posterior. Con 0.2.0, que pedía 24.12, `npx relevo-ai` en Node 22 instalaba el cliente 0.1.0.

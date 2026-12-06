@@ -1,6 +1,6 @@
 {
   "name": "relevo-ai",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Scheduler de agentes de IA sobre Pi Durable: lo urgente pasa primero y lo de fondo cede su cupo sin perder trabajo",
   "type": "module",
   "license": "MIT",

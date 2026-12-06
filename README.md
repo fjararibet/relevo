@@ -12,7 +12,7 @@ Con Node.js 22.19 o posterior:
 npx relevo-ai
 ```
 
-Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `~/.relevo`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor: muestra la flota (`/relevo.html`). El panel anterior sigue en `/index.html`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `~/.relevo`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
 
 Para instalarlo una vez y lanzarlo después con `relevo-ai`, usar `npm install -g relevo-ai`.
 
