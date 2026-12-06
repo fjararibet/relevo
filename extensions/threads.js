@@ -35,9 +35,9 @@ export function verThreads(ctx, api) {
   return ctx.ui.custom((tui, theme, keys, done) => {
     const stop = new AbortController();
     const search = new Input({ prompt: "Buscar › " });
-    let state, rows = [], names = new Map(), selected, detail, timer, error, updated;
+    let state, rows = [], histories = new Map(), selected, detail, timer, error, updated;
     let indexedCount = -1, indexedAt = 0, indexing = false;
-    const title = row => clean(names.get(row.piId) || row.title || row.id);
+    const title = row => clean(histories.get(row.piId)?.[0]?.name || row.title || row.id);
     const pageSize = () => Math.max(1, Math.min(16, tui.terminal.rows - 10));
 
     async function indexNames() {
@@ -50,7 +50,12 @@ export function verThreads(ctx, api) {
       indexing = true;
       try {
         const sessions = await SessionManager.listAll(undefined, stop.signal);
-        names = new Map(sessions.filter(s => s.name).map(s => [s.id, s.name]));
+        const local = new Map();
+        for (const { id, name, path } of sessions) {
+          if (!local.has(id)) local.set(id, []);
+          local.get(id).push({ name, path });
+        }
+        histories = local;
       } catch { /* El nombre es opcional cuando el historial no está disponible. */ }
       finally {
         indexing = false;
@@ -98,7 +103,8 @@ export function verThreads(ctx, api) {
             lines.push("Origen  " + clean(row.model || row.kind), `Paso  ${row.step}   Prioridad  ${row.priority}`);
             if (row.event) lines.push("Última actividad  " + new Date(row.event.time).toLocaleString());
           } else lines.push("El thread ya no figura en este scheduler.");
-          lines.push("", "Esc Volver");
+          if (histories.has(row?.piId)) lines.push("", "Enter Abrir sesión · Esc Volver");
+          else lines.push("", indexing && row?.piId ? "Buscando historial en Pi…" : "Sin historial de Pi en este equipo", "Esc Volver");
         } else {
           lines.push(...search.render(width));
           const list = visible();
@@ -111,6 +117,7 @@ export function verThreads(ctx, api) {
             const line = (i === index ? "› " : "  ") + r.statusText.padEnd(16) + "  " + title(r);
             lines.push(i === index ? theme.fg("accent", line) : line);
           }
+          if (histories.has(list[index]?.piId)) lines.push("Ctrl+O Abrir sesión");
           if (list.length) lines.push(`${index + 1} de ${list.length} · ↑↓ Elegir · RePág/AvPág · Enter Detalle`);
           lines.push("Esc Cerrar");
         }
@@ -120,10 +127,17 @@ export function verThreads(ctx, api) {
         if (keys.matches(key, "tui.select.cancel")) {
           if (!detail) return done();
           detail = undefined;
-        } else if (!detail) {
+        } else if (detail) {
+          const history = histories.get(rows.find(r => r.id === detail)?.piId);
+          if (history && keys.matches(key, "tui.select.confirm")) return done(history);
+        } else {
           const list = visible();
           const index = Math.max(0, list.findIndex(r => r.id === selected));
-          if (keys.matches(key, "tui.select.confirm")) detail = selected = list[index]?.id;
+          if (matchesKey(key, Key.ctrl("o"))) {
+            const history = histories.get(list[index]?.piId);
+            if (history) return done(history);
+            detail = selected = list[index]?.id;
+          } else if (keys.matches(key, "tui.select.confirm")) detail = selected = list[index]?.id;
           else if ([Key.up, Key.down, Key.pageUp, Key.pageDown].some(k => matchesKey(key, k))) {
             const jump = matchesKey(key, Key.pageUp) || matchesKey(key, Key.pageDown) ? pageSize() : 1;
             const delta = matchesKey(key, Key.up) || matchesKey(key, Key.pageUp) ? -jump : jump;
