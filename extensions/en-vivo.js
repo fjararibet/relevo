@@ -19,12 +19,14 @@ export function iniciarSesionViva(pi) {
     pi.registerCommand(command, { description, async handler(_args, ctx) {
       if (ctx.mode !== "tui") return;
       try {
-        const { stdout } = await exec("python3", [launcher, command], { cwd: ctx.cwd });
+        const args = [launcher, command];
+        if (command === "kill") args.push("--current-session", ctx.sessionManager.getSessionId());
+        const { stdout } = await exec("python3", args, { cwd: ctx.cwd });
         const result = JSON.parse(stdout);
         if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo lanzados.", "info");
         else {
-          if (result.archived.includes(ctx.sessionManager.getSessionId())) await ctx.newSession();
-          ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived.length + " historiales archivados.", "info");
+          if (result.currentArchived) await ctx.newSession();
+          ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived + " historiales archivados.", "info");
         }
       } catch (error) { ctx.ui.notify(error.stderr?.trim() || error.message, "error"); }
     } });

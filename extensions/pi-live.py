@@ -112,15 +112,16 @@ def lock_holders(files):
     if not files:
         return set()
     proc = subprocess.run(["lsof", "-t", *files], capture_output=True, text=True)
-    if proc.returncode not in (0, 1) or proc.stderr.strip():
+    if proc.returncode not in (0, 1) or (proc.returncode and proc.stderr.strip()):
         raise ValueError("No se pudo verificar la propiedad de los procesos: " + proc.stderr.strip())
     return {int(pid) for pid in proc.stdout.split()}
 
 
-def kill_agents():
+def kill_agents(current_session):
     jobs = {p.parent.name for p in ROOT.glob("pi-live-*/signature")}
     locks = []
     groups = set()
+    legacy_count = 0
     for job in jobs:
         directory = ROOT / job
         (directory / "continuo").unlink(missing_ok=True)
@@ -129,10 +130,14 @@ def kill_agents():
             locks.append(str(lock))
         elif shutil.which("tmux"):
             # Sólo para sesiones privadas creadas por el lanzador histórico.
-            subprocess.run(["tmux", "-L", job, "kill-session", "-t", "=" + job], capture_output=True)
+            result = subprocess.run(["tmux", "-L", job, "kill-session", "-t", "=" + job], capture_output=True)
+            legacy_count += int(result.returncode == 0)
     for pid in lock_holders(locks):
-        if os.getpgid(pid) == pid:
-            groups.add(pid)
+        try:
+            if os.getpgid(pid) == pid:
+                groups.add(pid)
+        except ProcessLookupError:
+            pass
     old = ROOT.parent / "jobs.sqlite"
     if old.exists():
         with sqlite3.connect(old) as db:
@@ -178,7 +183,7 @@ def kill_agents():
         target.parent.mkdir(parents=True, exist_ok=True)
         file.rename(target)
         moved.append(job)
-    return {"stopped": count, "archived": moved}
+    return {"stopped": count + legacy_count, "archived": len(moved), "currentArchived": current_session in moved}
 
 
 def main():
@@ -190,7 +195,7 @@ def main():
     for cmd in ("status", "pause", "active"):
         sub.add_parser(cmd).add_argument("id")
     sub.add_parser("demo")
-    sub.add_parser("kill")
+    sub.add_parser("kill").add_argument("--current-session")
     args = parser.parse_args()
     if args.command in ("status", "active", "pause"):
         return handle(args.command, args.id)
@@ -200,7 +205,7 @@ def main():
         if args.command == "demo":
             return demo()
         if args.command == "kill":
-            return kill_agents()
+            return kill_agents(args.current_session)
         return launch(args.key, args.continuo, sys.stdin.read())
 
 
