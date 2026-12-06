@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-45ec672c.js";
+            window.path_to_searchindex_js = "searchindex-e78318c7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -221,7 +221,7 @@
 <li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
 <li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler consulta a Pi Durable para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
 </ul>
-<p>Si actualizas una instalación que ejecutaba agentes mediante un módulo externo, termina primero sus ejecuciones activas y en espera con la versión anterior. El servicio comprueba esta condición al abrir la cola para evitar repetir actividad externa.</p>
+<p>Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo <code>DATA_DIR=./data-nueva npm start</code>. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio.</p>
 
                     </main>
 

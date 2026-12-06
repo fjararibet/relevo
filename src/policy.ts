@@ -162,27 +162,6 @@ export function parsePolicy(value: unknown): SchedulingPolicy {
   }
 }
 
-/**
- * Lee la política guardada en SQLite. Convierte el formato anterior, que distinguía las clases «urgente» (hoy 0) y
- * «de fondo» (hoy 100): el corte entre ambas queda en 49. Una configuración ilegible vuelve a la política por defecto.
- */
-export function upgradePolicy(stored: unknown): SchedulingPolicy {
-  try {
-    if (!stored || typeof stored !== 'object' || !('mode' in stored)) return parsePolicy(stored)
-    const old = stored as Record<string, unknown>
-    const reserved = Number(old.reserved) || 0
-    return parsePolicy({
-      priority: old.mode === 'weighted' ? 'weighted' : 'strict',
-      bands: [{ upTo: 49, turns: old.urgentWeight }, { upTo: 100, turns: old.backgroundWeight }],
-      order: old.order === 'deadline' || old.order === 'cache' ? [old.order, 'arrival'] : ['arrival'],
-      quantum: Math.min(100, Number(old.quantum) || 0),
-      reservations: reserved > 0 ? [{ slots: Math.min(64, reserved), maxPriority: 49 }] : [],
-    })
-  } catch {
-    return { ...defaultPolicy }
-  }
-}
-
 /** Tramos con sus límites inclusivos, para recorrerlos al repartir turnos. */
 export function bandRanges(bands: readonly Band[]): { lo: number, hi: number, turns: number }[] {
   return bands.map((band, i) => ({ lo: i ? bands[i - 1].upTo + 1 : 0, hi: band.upTo, turns: band.turns }))

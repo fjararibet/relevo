@@ -58,7 +58,7 @@ curl -s http://127.0.0.1:3000/api/policy \
   -d '{"resume":"tail","maxPreemptions":3,"reservations":[{"slots":1,"maxPriority":49}]}'
 ```
 
-La política nueva rige desde la siguiente concesión. Los pasos en curso conservan su cupo. La política se guarda en SQLite y sobrevive al reinicio. Una base con el formato anterior se convierte al abrirse: urgente pasa a 0, de fondo a 100 y el corte entre ambas queda en 49. La conversión reinicia el ciclo del reparto ponderado, y una ejecución que tenía un cupo al cerrarse la base anterior vuelve al final de su prioridad.
+La política nueva rige desde la siguiente concesión. Los pasos en curso conservan su cupo. La política se guarda en SQLite y sobrevive al reinicio.
 
 ## Recetas
 

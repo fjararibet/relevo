@@ -46,4 +46,4 @@ Al iniciar el servicio con `npm start`, el scheduler abre `queue.sqlite` y Pi Du
 - Cada evento contiene `seq`, `id`, `type`, `step` y `time` (milisegundos Unix). Por ejemplo, `yield` registra una cesión y `resume` la readmisión de la ejecución.
 - `close()` cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler consulta a Pi Durable para reconciliar los turnos pendientes antes de admitir trabajo nuevo.
 
-Si actualizas una instalación que ejecutaba agentes mediante un módulo externo, termina primero sus ejecuciones activas y en espera con la versión anterior. El servicio comprueba esta condición al abrir la cola para evitar repetir actividad externa.
+Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo `DATA_DIR=./data-nueva npm start`. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio.

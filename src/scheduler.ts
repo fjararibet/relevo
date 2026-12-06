@@ -3,7 +3,7 @@ import { HostCapacity, type Resource, type ResourceTargets } from './resources.t
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parseSubmission, SubmissionConflict, type RunRecord, type Submission, type Outcome } from './runs.ts'
-import { bandRanges, defaultPolicy, parsePolicy, upgradePolicy, type SchedulingPolicy } from './policy.ts'
+import { bandRanges, defaultPolicy, parsePolicy, type SchedulingPolicy } from './policy.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 /** Agente real (requisito 8): modelo de pi-ai e instrucción inicial. Sin él, corre el simulado. */
@@ -134,7 +134,7 @@ export class Scheduler {
       this.db.exec(`
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS settings (
-          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL, adapter TEXT NOT NULL
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS scheduling_policy (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL, cursor INTEGER NOT NULL
@@ -152,26 +152,16 @@ export class Scheduler {
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
         );
-      `)
-      this.migrateRuns()
-      this.db.exec(`
         CREATE INDEX IF NOT EXISTS queued ON runs(priority, queueSeq) WHERE status = 'queued';
         CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
         CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
         CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL;
       `)
-      this.loadPolicy()
-      this.sql("INSERT OR IGNORE INTO settings VALUES (1, ?, 'pi-durable')").run(initialLimit)
-      const { adapter } = this.sql('SELECT adapter FROM settings').get()!
-      if (adapter === 'external') {
-        const unfinished = this.sql(`SELECT id FROM runs WHERE submission IS NOT NULL AND
-          (status IN ('running','waiting','cancelling') OR (status = 'queued' AND checkpoint > 0)) LIMIT 1`).get()
-        if (unfinished) throw new Error('Finish existing application runs with the previous version before upgrading')
-        this.sql("UPDATE settings SET adapter = 'pi-durable'").run()
-      } else if (adapter !== 'pi-durable') {
-        throw new Error('This queue was created without Pi Durable')
-      }
+      this.sql('INSERT OR IGNORE INTO settings (singleton, capacity) VALUES (1, ?)').run(initialLimit)
+      const stored = this.sql('SELECT config FROM scheduling_policy WHERE singleton = 1').get()
+      if (stored) this.policy = parsePolicy(JSON.parse(String(stored.config)))
+      else this.sql('INSERT INTO scheduling_policy (singleton, config, cursor) VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
       const targets = this.sql('SELECT config FROM resource_targets WHERE singleton = 1').get()
       if (targets) this.monitorResources(JSON.parse(String(targets.config)))
       const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all() as unknown as Run[]
@@ -181,49 +171,6 @@ export class Scheduler {
     } catch (error) {
       this.close()
       throw error
-    }
-  }
-
-  /**
-   * Lleva las bases anteriores al esquema actual. Antes la prioridad era una clase de texto (`urgent`, `background` o
-   * `application`) y el número de las ejecuciones de aplicación vivía en `rank`. Ahora toda ejecución tiene un número.
-   */
-  private migrateRuns() {
-    const columns = () => this.db.prepare('PRAGMA table_info(runs)').all()
-    if (columns().some(column => column.name === 'priority' && column.type === 'TEXT')) {
-      this.transaction(() => {
-        const names = columns().map(column => column.name)
-        for (const [name, type] of [['waitMs', 'INTEGER'], ['wakeAt', 'INTEGER'], ['agent', 'TEXT'], ['submission', 'TEXT'],
-          ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT'], ['cacheExpiresAt', 'INTEGER']]) {
-          if (!names.includes(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`)
-        }
-        this.db.exec(`
-          DROP INDEX IF EXISTS ready;
-          DROP INDEX IF EXISTS byRank;
-          DROP INDEX IF EXISTS byAscendingRank;
-          UPDATE runs SET rank = CASE priority WHEN 'urgent' THEN 0 WHEN 'background' THEN 100 ELSE 50 END WHERE rank IS NULL;
-          ALTER TABLE runs DROP COLUMN priority;
-          ALTER TABLE runs RENAME COLUMN rank TO priority;
-        `)
-      })
-    }
-    const names = columns().map(column => column.name)
-    if (!names.includes('queuedAt')) this.db.exec('ALTER TABLE runs ADD COLUMN queuedAt INTEGER')
-    if (!names.includes('preemptions')) this.db.exec('ALTER TABLE runs ADD COLUMN preemptions INTEGER NOT NULL DEFAULT 0')
-    if (!names.includes('manualHold')) this.db.exec('ALTER TABLE runs ADD COLUMN manualHold INTEGER NOT NULL DEFAULT 0')
-  }
-
-  private loadPolicy() {
-    const stored = this.sql('SELECT config FROM scheduling_policy').get()
-    if (!stored) {
-      this.sql('INSERT INTO scheduling_policy VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
-      return
-    }
-    let saved: unknown
-    try { saved = JSON.parse(String(stored.config)) } catch { /* `upgradePolicy` restablece la política por defecto. */ }
-    this.policy = upgradePolicy(saved)
-    if (!isDeepStrictEqual(saved, this.policy)) {
-      this.sql('UPDATE scheduling_policy SET config = ?, cursor = 0').run(JSON.stringify(this.policy))
     }
   }
 
