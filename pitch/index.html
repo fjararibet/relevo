@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Relevo · Hack Infra Futuro 2026</title>
+  <link rel="stylesheet" href="theme.css">
+  <script src="slides.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <a href="#portada" class="wordmark"><span class="mark" aria-hidden="true">↗</span> Relevo</a>
+    <span>Hack Infra Futuro 2026</span>
+  </header>
+
+  <main aria-label="Pitch de Relevo">
+    <section class="slide cover" id="portada" aria-labelledby="titulo">
+      <div>
+        <p class="eyebrow">Scheduler para agentes de IA</p>
+        <h1 id="titulo">Relevo<span>.</span></h1>
+        <p class="lede">Las tareas urgentes toman el cupo. Las de fondo retoman donde quedaron.</p>
+      </div>
+      <div class="cover-art" aria-hidden="true">
+        <i></i><i></i><i></i><i></i>
+      </div>
+    </section>
+
+    <section class="slide" id="problema" aria-labelledby="titulo-problema">
+      <p class="eyebrow">El problema</p>
+      <h2 id="titulo-problema">Una tarea urgente llega.<br>Todos los cupos están ocupados.</h2>
+      <p class="lede">Si espera, aumenta la latencia. Si cancelamos una ejecución de fondo, podemos perder trabajo.</p>
+    </section>
+
+    <section class="slide" id="relevo" aria-labelledby="titulo-relevo">
+      <h2 id="titulo-relevo">Un cupo, tres momentos</h2>
+      <ol class="sequence">
+        <li><span>01</span><strong>Guardar</strong><p>El agente de fondo completa su paso y guarda un punto seguro.</p></li>
+        <li><span>02</span><strong>Ceder</strong><p>La ejecución urgente toma el cupo y completa su trabajo.</p></li>
+        <li><span>03</span><strong>Retomar</strong><p>El agente de fondo recupera el cupo y continúa con el paso siguiente.</p></li>
+      </ol>
+    </section>
+
+    <section class="slide demo" id="demo" aria-labelledby="titulo-demo">
+      <div>
+        <p class="eyebrow">Demo en vivo</p>
+        <h2 id="titulo-demo">Veamos el relevo</h2>
+        <p class="lede">Con un solo cupo, lanzamos un agente de fondo y luego uno urgente durante su primer paso.</p>
+      </div>
+      <ol class="timeline" aria-label="Orden esperado de ejecución">
+        <li><strong>Fondo</strong><span>Completa el paso 1</span></li>
+        <li class="urgent"><strong>Urgente</strong><span>Toma el cupo y termina</span></li>
+        <li><strong>Fondo</strong><span>Retoma en el paso 2</span></li>
+      </ol>
+    </section>
+  </main>
+
+  <nav class="controls" aria-label="Controles de presentación" hidden>
+    <button type="button" id="previous" aria-label="Diapositiva anterior">←</button>
+    <output id="position" aria-live="polite"></output>
+    <button type="button" id="next" aria-label="Diapositiva siguiente">→</button>
+    <button type="button" id="fullscreen" aria-label="Alternar pantalla completa" title="Pantalla completa (F)">⛶</button>
+  </nav>
+</body>
+</html>
