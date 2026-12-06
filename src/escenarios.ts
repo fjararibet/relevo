@@ -6,6 +6,8 @@ import {recipes, type SchedulingPolicy} from './policy.ts'
 import {sdkScopes, relayPackages, exampleTitle, samples} from './sample-work.ts'
 import type {ResourceConfig} from './resources.ts'
 
+export const demoStepMs = 6000
+
 type Case = 'turns'|'incident'|'meeting'
 interface Scene {
   kind: Case; active:boolean; background:string[]; incident:string|null; restored:boolean
@@ -22,7 +24,7 @@ export function scenarios(scheduler:Scheduler, changed:()=>void) {
     original=applied=null;changed()
   }
   function fill(s:Scene,count:number){
-    for(const id of scheduler.batch({steps:s.kind==='turns'?4:16,stepMs:3000,priority:50,quantity:count})){
+    for(const id of scheduler.batch({steps:s.kind==='turns'?4:16,stepMs:demoStepMs,priority:50,quantity:count})){
       s.background.push(id);s.names[id]=names[s.total++%names.length]
     }
   }
@@ -72,7 +74,7 @@ export function scenarios(scheduler:Scheduler, changed:()=>void) {
       const s=scene
       if(!s?.active||!s.pendingIncident||s.pendingIncident!==ticket||!s.request)throw Error('Esta solicitud ya no espera prioridad.')
       if(typeof priority!=='number'||!Number.isInteger(priority)||priority<0||priority>100)throw Error('Ingresa una prioridad entera entre 0 y 100.')
-      s.incident=scheduler.batch({quantity:1,priority,steps:5,agent:{provider:'sim',modelId:'sim-1',demoPauseMs:2200,prompt:s.request.title}})[0]
+      s.incident=scheduler.batch({quantity:1,priority,steps:5,agent:{provider:'sim',modelId:'sim-1',demoPauseMs:demoStepMs,prompt:s.request.title}})[0]
       delete s.pendingIncident;changed();return
     }
     if(kind==='restore'){restore();return}
@@ -88,7 +90,7 @@ export function scenarios(scheduler:Scheduler, changed:()=>void) {
       }
       if(kind==='incident'){
         s.packageCount=relayPackages.length
-        for(const scope of sdkScopes.slice(0,cap))s.background.push(scheduler.batch({quantity:1,priority:90,steps:2*relayPackages.length+3,agent:{provider:'sim',modelId:'sim-1',demoPauseMs:1500,prompt:exampleTitle('RELAY-'+scope)!}})[0])
+        for(const scope of sdkScopes.slice(0,cap))s.background.push(scheduler.batch({quantity:1,priority:90,steps:2*relayPackages.length+3,agent:{provider:'sim',modelId:'sim-1',demoPauseMs:demoStepMs,prompt:exampleTitle('RELAY-'+scope)!}})[0])
       }else fill(s,Math.max(6,cap+2))
       schedule();changed()
     }catch(err){finish();throw err}

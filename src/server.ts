@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {isLoopback, loadAccess} from './access.ts';
 import {launcherName} from './launcher-names.ts';
-import {scenarios} from './escenarios.ts';
+import {scenarios, demoStepMs} from './escenarios.ts';
 import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
 import {exampleTitle, samples, sdkPackages, sdkScopes} from './sample-work.ts';
@@ -81,7 +81,7 @@ if (process.env.SAMPLE_FLEET === '1') {
   for (const item of samples) {
     if (item.waiting || scheduler.hasBatch(item.title)) continue;
     scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5,
-      agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
+      agent: {provider: 'sim', modelId: 'sim-1', demoPauseMs: demoStepMs, prompt: item.title}});
   }
 }
 const demoInbox=join(directory,'demo-pendiente.json');

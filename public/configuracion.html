@@ -265,6 +265,12 @@ main {max-width:1440px}
 @media(min-width:800px){.fields{grid-template-columns:repeat(3,1fr)}}
 .rulesShortcut {display:none}
 @media(max-width:700px){.rulesShortcut {display:inline-block;margin-top:6px;padding-block:4px}.rules {scroll-margin-top:12px}}
+#policy-panel > summary {cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px}
+#policy-panel > summary::-webkit-details-marker {display:none}
+#policy-panel > summary::after {content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin-inline-end:4px}
+#policy-panel[open] > summary {margin-bottom:12px}
+#policy-panel[open] > summary::after {transform:rotate(225deg)}
+#policy-panel > summary:focus-visible {outline:2px solid var(--tema-accent,#cdb8fc);outline-offset:4px}
 </style>
 <script defer src="/politica.js"></script>
 <script defer src="/proveedores.js"></script>
@@ -321,11 +327,9 @@ main {max-width:1440px}
       </section>
   <div class="layout">
     <div class="side">
-    <section class="card" aria-labelledby="policy-title">
-      <div class="between cardhead">
-        <h2 id="policy-title">Política de ejecución</h2>
-        <span class="chip" id="policy-current">Vigente: —</span>
-      </div>
+    <details class="card" id="policy-panel">
+      <summary><h2 id="policy-title">Política de ejecución</h2></summary>
+      <span class="chip" id="policy-current">Vigente: —</span>
       <p class="note">Elige cómo se asignará el próximo cupo. Los pasos en curso conservan el suyo.</p>
       <p class="empty" id="policy-wait">Esperando conexión.</p>
       <form id="policy-form" hidden>
@@ -390,7 +394,7 @@ main {max-width:1440px}
           <p class="flash" role="status"></p>
         </div>
       </form>
-    </section>
+    </details>
 
     <section class="card" id="proveedores" aria-labelledby="providers-title">
       <h2 id="providers-title">Proveedores</h2>
@@ -425,6 +429,10 @@ document.addEventListener("DOMContentLoaded", () => {
     b.onclick = () => selectGroup(i); ruleNav.append(b);
   });
   selectGroup(0);
+  const openRules = () => { $("policy-panel").open = true; };
+  document.querySelector(".rulesShortcut").addEventListener("click", openRules);
+  if (location.hash === "#reglas") openRules();
+  window.addEventListener("hashchange", () => { if (location.hash === "#reglas") openRules(); });
   const num = (n) => Number(n).toLocaleString("es-CL", { maximumFractionDigits: 1 });
   const queueShown = 200;
 
