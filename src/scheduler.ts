@@ -20,7 +20,7 @@ export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze({
   mode: 'strict', quantum: 0, urgentWeight: 4, backgroundWeight: 1, reserved: 0, order: 'fifo',
 })
 /** Agente real (requisito 8): modelo de pi-ai e instrucción inicial. Sin él, corre el simulado. */
-export interface Agent {
+export type Agent = {
   provider: string
   modelId: string
   prompt: string

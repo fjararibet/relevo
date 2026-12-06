@@ -185,6 +185,7 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
 
   const byRun = new Map<string, typeof events>()
   for (const e of events) {
+    if (e.time > now) continue
     if (!byRun.has(e.id)) byRun.set(e.id, [])
     byRun.get(e.id)!.push(e)
   }
@@ -212,6 +213,7 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
       if (queued) responses[priority].push(end.time - queued.time)
     }
 
+    let pausedAt: number | null = null
     for (let i = 0; i < list.length; i++) {
       const e = list[i]
       if (e.type === 'step_start') {
@@ -219,16 +221,19 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
         const stop = list[i + 1]?.time ?? now
         const from = Math.max(e.time, since)
         if (stop > from) busyMs += stop - from
-        if (list[i + 1]) steps.push(stop - e.time)
+        if (list[i + 1] && stop >= since) steps.push(stop - e.time)
       }
       if (e.type === 'yield') {
         if (e.time >= since) preemptions++
-        const back = list.slice(i + 1).find((x) => x.type === 'resume' || TERMINAL.has(x.type))
-        const pause = (back?.time ?? now) - e.time
-        if (back?.type === 'resume') pauses.push(pause)
-        else if (!back && pause > strandedAfterMs) stranded++
+        pausedAt = e.time
+      } else if (e.type === 'resume' && pausedAt !== null) {
+        if (e.time >= since) pauses.push(e.time - pausedAt)
+        pausedAt = null
+      } else if (TERMINAL.has(e.type)) {
+        pausedAt = null
       }
     }
+    if (pausedAt !== null && now - pausedAt > strandedAfterMs) stranded++
   }
 
   const pausesOverCacheTtl = pauses.filter((p) => p > pricing.cacheTtlMs).length

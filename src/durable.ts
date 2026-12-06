@@ -96,6 +96,8 @@
  * declarar `replay`, para que Pi nunca la repita sola. También debe estacionarse en el permiso, como `gatedTool`.
  * El simulador pide una herramienta por ronda; con varias llamadas por ronda, cada llamada pediría su propio permiso.
  */
+import type { Agent as AgentSpec, StepContext as SchedulerStep, StepResult } from "./scheduler.ts";
+export type { Agent as AgentSpec, StepResult } from "./scheduler.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { AssistantMessage, Message, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
@@ -246,8 +248,6 @@ export type SimSpec = {
 	waits?: { afterStep: number; key: string; timeoutMs?: number }[];
 	external?: number[];
 };
-
-export type AgentSpec = { provider: string; modelId: string; prompt: string };
 
 /** Instrucciones de los agentes reales: una herramienta por turno, para que cada ronda sea un solo paso. */
 const AGENT_INSTRUCTIONS =
@@ -872,25 +872,9 @@ export class PiDurableAdapter {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
-export type StepContext = {
-	id: string;
-	priority: string;
-	step: number;
-	steps: number;
-	deadline: number | null;
-	signal: AbortSignal;
-	stepMs?: number;
-	waitAfterStep?: number | null;
-	/** Plazo de la espera en ms (temporizador durable de Pi); `null` o ausente = solo señal. */
-	waitMs?: number | null;
-	/** Agente real; sin él, el simulado. */
-	agent?: AgentSpec | null;
-};
-/**
- * `finished`: el agente respondió antes de agotar sus pasos. `limited`: límite de uso del proveedor; el paso no
- * cuenta, la ejecución libera el cupo y despierta con `(id, step - 1)` para repetirlo.
- */
-export type StepResult = "completed" | "waiting" | "failed" | "finished" | "limited";
+type OptionalSettings = "stepMs" | "waitAfterStep" | "waitMs" | "agent";
+export type StepContext = Omit<SchedulerStep, OptionalSettings | "priority"> &
+	Partial<Pick<SchedulerStep, OptionalSettings>> & { priority: string };
 
 /** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
 export type WakeHandler = (id: string, step: number) => boolean;
