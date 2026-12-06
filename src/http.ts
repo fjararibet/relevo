@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import type {Credenciales} from './modelos.ts';
+import {authorized, knownHost, knownOrigin, loginPage, sessionCookie, type Access} from './access.ts';
 
 export interface Batch {
   quantity: number;
@@ -73,7 +74,8 @@ function integer(value: unknown, name: string, min: number, max: number): number
   return value;
 }
 
-export function createHttp(controls: Controls) {
+/** Sin `access`, el servidor acepta solo solicitudes locales y no pide clave. */
+export function createHttp(controls: Controls, access: Access = {host: '127.0.0.1', origins: new Set()}) {
   return createServer(async (req, res) => {
     function json(status: number, data: unknown) {
       res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
@@ -81,6 +83,19 @@ export function createHttp(controls: Controls) {
     }
     try {
       const route = req.url?.split('?')[0] ?? '';
+      if (!knownHost(access, req)) throw new RequestError(403, 'Host desconocido.');
+      if (req.method === 'POST' && !knownOrigin(access, req)) throw new RequestError(403, 'Origen desconocido.');
+      if (access.token && req.method === 'POST' && route === '/api/login') {
+        const cookie = sessionCookie(access, req, (await jsonObject(req, 4096)).token);
+        if (!cookie) throw new RequestError(401, 'Clave incorrecta.');
+        res.setHeader('Set-Cookie', cookie);
+        return json(200, {ok:true});
+      }
+      if (!authorized(access, req)) {
+        if (req.method !== 'GET' || route.startsWith('/api/')) throw new RequestError(401, 'Falta la clave de acceso.');
+        res.writeHead(401, {'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
+        return res.end(loginPage);
+      }
       if (req.method === 'GET') {
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
@@ -104,8 +119,6 @@ export function createHttp(controls: Controls) {
         }
       }
       if (req.method === 'POST') {
-        const origin = req.headers.origin;
-        if (origin && origin !== 'http://' + req.headers.host) throw new RequestError(403, 'Origen desconocido.');
         const input = await jsonObject(req, route === '/api/runs' ? 1024 * 1024 : 65536);
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if(chat){const {text,key}=input;if(typeof text!=="string"||!text.trim()||text.length>8000||typeof key!=="string"||!/^[-a-zA-Z0-9]{8,80}$/.test(key))throw new RequestError(400,"Indicación o clave inválida.");

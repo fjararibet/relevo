@@ -1,3 +1,4 @@
+import {isLoopback, loadAccess} from './access.ts';
 import {createHostMonitor} from './resources.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
@@ -10,6 +11,7 @@ import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
+const access = loadAccess();
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
@@ -63,10 +65,13 @@ const server = createHttp({
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
-});
-server.listen(port, process.env.HOST || '0.0.0.0', () => {
+}, access);
+server.listen(port, access.host, () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
+  if (!isLoopback(access.host) && !access.token) {
+    console.warn('Aviso: el servidor escucha en ' + access.host + ' sin ACCESS_TOKEN. Cualquiera en la red puede usarlo.');
+  }
 });
 let stopping = false;
 async function stop() {
