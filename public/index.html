@@ -35,6 +35,26 @@
       </form>
     </section>
 
+    <section class="card" aria-labelledby="policy-title">
+      <h2 id="policy-title">Política de scheduling</h2>
+      <form id="policy-form">
+        <div class="fields">
+          <label>Selección de prioridad<select name="mode"><option value="strict">Estricta</option><option value="weighted">Ponderada por paso</option></select></label>
+          <label>Orden dentro de la prioridad<select name="order"><option value="fifo">Por llegada</option><option value="deadline">Por vencimiento</option></select></label>
+          <label>Pasos por turno (0 = sin rotación)<input name="quantum" type="number" min="0" max="100" required></label>
+          <label>Cupos exclusivos para urgentes<input name="reserved" type="number" min="0" max="64" required></label>
+          <label>Peso urgente<input name="urgentWeight" type="number" min="1" max="1000" required></label>
+          <label>Peso de fondo<input name="backgroundWeight" type="number" min="1" max="1000" required></label>
+        </div>
+        <button type="submit">Aplicar política</button><p class="feedback" role="status"></p>
+      </form>
+      <details><summary>Comparar políticas con la misma carga</summary>
+        <p>6 agentes de fondo de 4 pasos. A los 200 ms llegan 4 urgentes de un paso. Cada paso dura 450 ms.</p>
+        <button id="scenario" type="button">Ejecutar escenario</button>
+        <p id="scenario-status" role="status"></p><ol id="scenario-results"></ol>
+      </details>
+    </section>
+
     <div class="grid">
       <section class="card" aria-labelledby="batch-title">
         <h2 id="batch-title">Nuevo lote</h2>

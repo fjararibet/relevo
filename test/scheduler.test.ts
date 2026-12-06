@@ -195,3 +195,105 @@ test('un plazo vencido durante el cierre cancela la espera y reconcilia el paso 
   assert.deepEqual(s.snapshot().queue.background, [next])
   assert.equal(s.snapshot().occupied, 0)
 })
+
+test('rotación con quantum 1 y 2, con prioridad urgente en el punto seguro', async t => {
+  for (const quantum of [1, 2]) {
+    const { runtime, calls } = controlled()
+    const s = new Scheduler(':memory:', 0, runtime)
+    t.after(() => s.close())
+    s.setPolicy({ ...s.snapshot().policy, quantum })
+    const [a, b, c] = s.batch({ ...batch, quantity: 3, steps: 3 })
+    s.setLimit(1)
+    await delay(0)
+    const [u] = s.batch({ ...batch, priority: 'urgent', steps: 1 })
+    const expected = quantum === 1 ? [a, u, b, c, a, b, c, a, b, c] : [a, u, b, b, c, c, a, a, b, c]
+    for (const [i, id] of expected.entries()) {
+      assert.equal(calls[i].context.id, id)
+      calls[i].finish('completed')
+      await delay(0)
+    }
+    assert.equal(s.snapshot().occupied, 0)
+  }
+})
+
+test('el reparto cuenta cada paso, incluso si lo conserva la misma ejecución', async t => {
+  const { runtime, calls } = controlled()
+  const s = new Scheduler(':memory:', 0, runtime)
+  t.after(() => s.close())
+  s.setPolicy({ ...s.snapshot().policy, mode: 'weighted' })
+  const [b] = s.batch({ ...batch, steps: 3 })
+  const [u] = s.batch({ ...batch, priority: 'urgent', steps: 9 })
+  s.setLimit(1)
+  await delay(0)
+  for (const [i, id] of [u,u,u,u,b,u,u,u,u,b,u,b].entries()) {
+    assert.equal(calls[i].context.id, id)
+    calls[i].finish('completed')
+    await delay(0)
+  }
+  assert.equal(s.snapshot().occupied, 0)
+})
+
+test('persisten el reparto y su posición entre admisiones concurrentes y reaperturas', async t => {
+  const path = database(t)
+  const { runtime, calls } = controlled()
+  let s = new Scheduler(path, 0, runtime)
+  t.after(() => s.close())
+  const policy = { ...s.snapshot().policy, mode: 'weighted' as const, urgentWeight: 2 }
+  s.setPolicy(policy)
+  const bg = s.batch({ ...batch, steps: 1, quantity: 2 })
+  const urgent = s.batch({ ...batch, priority: 'urgent', steps: 1, quantity: 3 })
+  s.setLimit(2)
+  await delay(0)
+  assert.deepEqual(calls.map(c => c.context.id), urgent.slice(0, 2))
+  s.setLimit(0)
+  for (const c of calls) c.finish('completed')
+  await delay(0)
+  s.close()
+  s = new Scheduler(path, 0, runtime)
+  assert.deepEqual(s.snapshot().policy, policy)
+  s.setLimit(1)
+  await delay(0)
+  assert.equal(calls[2].context.id, bg[0])
+})
+
+test('reserva dinámica protege el cupo urgente y respeta pasos activos', async t => {
+  const { runtime, calls } = controlled()
+  const s = new Scheduler(':memory:', 2, runtime)
+  t.after(() => s.close())
+  const ids = s.batch({ ...batch, quantity: 3 })
+  s.setPolicy({ ...s.snapshot().policy, reserved: 1 })
+  await delay(0)
+  assert.equal(calls.length, 2)
+  calls[0].finish('completed')
+  await delay(0)
+  assert.equal(s.snapshot().occupied, 1)
+  assert.equal(calls.length, 2)
+  const [urgent] = s.batch({ ...batch, priority: 'urgent', steps: 1 })
+  await delay(0)
+  assert.deepEqual(calls.map(c => c.context.id), [ids[0], ids[1], urgent])
+  s.setLimit(1)
+  calls[1].finish('completed')
+  calls[2].finish('completed')
+  await delay(0)
+  assert.equal(s.snapshot().occupied, 0)
+  s.setPolicy({ ...s.snapshot().policy, reserved: 0 })
+  await delay(0)
+  assert.equal(s.snapshot().occupied, 1)
+})
+
+test('vencimiento precede a quantum dentro de una clase y mantiene los trabajos sin plazo al final', async t => {
+  const { runtime, calls } = controlled()
+  const s = new Scheduler(':memory:', 1, runtime)
+  t.after(() => s.close())
+  s.setPolicy({ ...s.snapshot().policy, order: 'deadline', quantum: 1 })
+  const [a] = s.batch({ ...batch, deadlineMs: 60000 })
+  const [b] = s.batch({ ...batch, steps: 1 })
+  const [c] = s.batch({ ...batch, deadlineMs: 30000 })
+  await delay(0)
+  assert.deepEqual(s.snapshot().queue.background, [c, b])
+  for (const [i, id] of [a,c,c,a,b].entries()) {
+    assert.equal(calls[i].context.id, id)
+    calls[i].finish('completed')
+    await delay(0)
+  }
+})

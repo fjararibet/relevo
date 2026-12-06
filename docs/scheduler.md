@@ -11,13 +11,15 @@ scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
 // El historial mostrará los pasos fondo/1, urgente/1 y fondo/2.
 ```
 
+Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Políticas de scheduling](politicas-de-scheduling.md).
+
 ## API para la página local
 
 - `batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs? })` devuelve los ID en orden de entrada. Las prioridades son `urgent` y `background`. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.
 - El simulador tarda `stepMs` por paso (por defecto, 1.000 ms). Con `waitAfterStep: 1`, guarda el primer paso y queda en espera durable. Ambos parámetros corresponden al simulador. Un adaptador externo controla la duración y comunica sus propias esperas.
 - `wake(id, expectedStep?)` devuelve `true` al consumir una espera vigente. Una señal o un temporizador durable deben llamar a este método al despertar la ejecución. Con el número de paso, una señal duplicada o tardía solo puede despertar su espera original. La ejecución vuelve al final de su cola. Si esperaba después del último paso, termina al despertar.
 - `setLimit(n)` guarda el nuevo límite. Cero pausa las admisiones. Al reducirlo, los pasos activos conservan sus cupos hasta llegar al punto seguro. Por eso `occupied` puede superar temporalmente el nuevo límite y `available` vale cero.
-- `snapshot()` devuelve `limit`, `occupied`, `available`, `queue`, `events` y `runs`. Las dos listas de `queue` están en orden FIFO. Los estados son `queued`, `running`, `cancelling`, `waiting`, `finished`, `failed` y `cancelled`. En los estados activos, `step` identifica el paso autorizado, numerado desde 1. En los demás, indica el último paso confirmado, o cero antes del primero.
+- `snapshot()` devuelve `limit`, `occupied`, `available`, `queue`, `events`, `runs` y `policy`. Las dos listas de `queue` usan el orden configurado dentro de cada prioridad. Los estados son `queued`, `running`, `cancelling`, `waiting`, `finished`, `failed` y `cancelled`. En los estados activos, `step` identifica el paso autorizado, numerado desde 1. En los demás, indica el último paso confirmado, o cero antes del primero.
 - Cada evento contiene `seq`, `id`, `type`, `step` y `time` (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo `seq` supere el último mostrado. `step_start` registra la autorización, `yield` la cesión y `resume` la readmisión para el siguiente paso. `wait`, `wake`, `cancel_requested` y los eventos terminales registran los demás cambios de actividad.
 - `close()` cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. `initialLimit` inicializa una base nueva. Las reaperturas recuperan su límite guardado.
 

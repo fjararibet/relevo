@@ -23,6 +23,8 @@ const labels = new Map(Object.entries({
 
 let state;
 let limitEdited = false;
+let policyEdited = false;
+const policyForm = byId("policy-form");
 let pollTimer;
 let polling = false;
 let refreshPending = false;
@@ -89,6 +91,9 @@ function renderState(snapshot) {
   byId("occupied").textContent = state.occupied;
   byId("available").textContent = state.available;
   if (!limitEdited) byId("limit").value = state.limit;
+  if (!policyEdited) {
+    for (const [name, value] of Object.entries(state.policy)) policyForm.elements[name].value = value;
+  }
   for (const priority of Object.keys(priorities)) renderQueue(priority, state.queue[priority]);
   renderPage("events");
   renderPage("runs");
@@ -104,7 +109,7 @@ async function request(path, data) {
     const message = detail?.error ?? detail?.message;
     throw new Error(typeof message === "string" ? message : "Error HTTP " + response.status);
   }
-  if (data === undefined) return response.json();
+  return response.json();
 }
 
 function connection(online) {
@@ -192,3 +197,85 @@ for (const view of ["events", "runs"]) {
 }
 
 refresh();
+
+policyForm.addEventListener("input", () => { policyEdited = true; });
+bindForm("policy-form", "policy", fields => ({
+  mode: fields.get("mode"), order: fields.get("order"), quantum: Number(fields.get("quantum")),
+  reserved: Number(fields.get("reserved")), urgentWeight: Number(fields.get("urgentWeight")),
+  backgroundWeight: Number(fields.get("backgroundWeight")),
+}), () => {
+  policyEdited = false;
+  return "Política actualizada.";
+});
+
+function scenarioMetrics(events, background, urgent) {
+  const queued = new Map();
+  const waits = [];
+  const checkpoints = new Map();
+  let maxWait = 0;
+  const start = events.find(e => background.has(e.id) && e.type === "queued").time;
+  for (const e of events) {
+    if (!background.has(e.id) && !urgent.has(e.id)) continue;
+    if (["queued", "yield", "wake"].includes(e.type)) queued.set(e.id, e.time);
+    if (e.type === "step_start" && queued.has(e.id)) {
+      const elapsed = e.time - queued.get(e.id);
+      if (urgent.has(e.id)) waits.push(elapsed);
+      else maxWait = Math.max(maxWait, elapsed);
+      queued.delete(e.id);
+    }
+    if (background.has(e.id) && e.time <= start + 3000) {
+      if (e.type === "step_start") checkpoints.set(e.id, e.step - 1);
+      if (["yield", "finished"].includes(e.type)) checkpoints.set(e.id, e.step);
+    }
+  }
+  waits.sort((a, b) => a - b);
+  const steps = [...checkpoints.values()].reduce((a, b) => a + b, 0);
+  return "P95 de espera urgente " + waits[Math.ceil(waits.length * 0.95) - 1] +
+    " ms · Máxima espera de fondo " + maxWait + " ms · Pasos de fondo en 3 s " + steps;
+}
+
+byId("scenario").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const status = byId("scenario-status");
+  button.disabled = true;
+  try {
+    const initial = await request("state");
+    if (initial.runs.some(r => !["finished", "cancelled", "failed"].includes(r.status)))
+      throw new Error("Espera a que terminen las ejecuciones existentes.");
+    if (initial.limit <= initial.policy.reserved)
+      throw new Error("Deja al menos un cupo para el fondo.");
+    const key = JSON.stringify([initial.limit, initial.policy]);
+    const previous = new Set(initial.runs.map(r => r.id));
+    status.textContent = "Ejecutando escenario…";
+    const submit = (quantity, priority, steps, deadlineMs) =>
+      request("batches", {quantity, priority, steps, deadlineMs, stepMs: 450}).then(batch => batch.ids);
+    const background = new Set(await submit(6, "background", 4, 60000));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const urgent = new Set([...await submit(2, "urgent", 1, 60000), ...await submit(2, "urgent", 1, 30000)]);
+    const deadline = Date.now() + 65000;
+    while (Date.now() < deadline) {
+      const current = await request("state");
+      if (JSON.stringify([current.limit, current.policy]) !== key ||
+          current.runs.some(r => !previous.has(r.id) && !background.has(r.id) && !urgent.has(r.id)))
+        throw new Error("La carga o la política cambió durante la prueba.");
+      const runs = current.runs.filter(r => background.has(r.id) || urgent.has(r.id));
+      if (runs.some(r => ["cancelled", "failed"].includes(r.status))) throw new Error("Una ejecución no completó el escenario.");
+      if (runs.every(r => r.status === "finished")) {
+        const item = document.createElement("li");
+        const p = current.policy;
+        const mode = p.mode === "strict" ? "Estricta" : "Pesos " + p.urgentWeight + ":" + p.backgroundWeight;
+        item.textContent = [mode, current.limit + " cupos", p.reserved + " reservados", "rotación " + p.quantum,
+          p.order === "fifo" ? "FIFO" : "vencimiento", scenarioMetrics(current.events, background, urgent)].join(" · ");
+        byId("scenario-results").prepend(item);
+        status.textContent = "Escenario completado.";
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error("Venció el plazo del escenario.");
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});

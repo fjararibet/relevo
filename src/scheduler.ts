@@ -4,6 +4,19 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 export type Priority = 'urgent' | 'background'
 
+export interface SchedulingPolicy {
+  mode: 'strict' | 'weighted'
+  quantum: number
+  urgentWeight: number
+  backgroundWeight: number
+  reserved: number
+  order: 'fifo' | 'deadline'
+}
+
+export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze({
+  mode: 'strict', quantum: 0, urgentWeight: 4, backgroundWeight: 1, reserved: 0, order: 'fifo',
+})
+
 export interface BatchOptions {
   quantity: number
   priority: Priority
@@ -43,6 +56,7 @@ export interface Snapshot {
 }
 
 interface Run {
+  turnSteps: number
   id: string
   priority: Priority
   status: string
@@ -65,6 +79,7 @@ const active = "status IN ('running', 'cancelling')"
 const expirable = "status IN ('queued', 'running', 'waiting') AND deadline IS NOT NULL"
 
 export class Scheduler {
+  private policy: SchedulingPolicy = { ...defaultPolicy }
   private db: DatabaseSync
   private statements = new Map<string, StatementSync>()
   private runtime?: SchedulerRuntime
@@ -83,6 +98,9 @@ export class Scheduler {
         CREATE TABLE IF NOT EXISTS settings (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL, adapter TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS scheduling_policy (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL, cursor INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS runs (
           id TEXT PRIMARY KEY, priority TEXT NOT NULL, status TEXT NOT NULL,
           checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER,
@@ -95,6 +113,8 @@ export class Scheduler {
           seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
         );
       `)
+      this.sql('INSERT OR IGNORE INTO scheduling_policy VALUES (1, ?, 0)').run(JSON.stringify(defaultPolicy))
+      this.policy = JSON.parse(String(this.sql('SELECT config FROM scheduling_policy').get()!.config))
       const columns = this.sql('PRAGMA table_info(runs)').all().map(row => row.name)
       if (!columns.includes('waitMs')) this.db.exec('ALTER TABLE runs ADD COLUMN waitMs INTEGER')
       if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
@@ -148,6 +168,25 @@ export class Scheduler {
     this.dispatch()
   }
 
+  setPolicy(policy: SchedulingPolicy): void {
+    if (policy.mode !== 'strict' && policy.mode !== 'weighted') throw new RangeError('Modo inválido')
+    if (policy.order !== 'fifo' && policy.order !== 'deadline') throw new RangeError('Orden inválido')
+    integer('quantum', policy.quantum, 0)
+    integer('reserved', policy.reserved, 0)
+    integer('urgentWeight', policy.urgentWeight, 1, 1000)
+    integer('backgroundWeight', policy.backgroundWeight, 1, 1000)
+    const reset = policy.mode !== this.policy.mode || policy.urgentWeight !== this.policy.urgentWeight ||
+      policy.backgroundWeight !== this.policy.backgroundWeight
+    this.sql('UPDATE scheduling_policy SET config = ?, cursor = CASE WHEN ? THEN 0 ELSE cursor END')
+      .run(JSON.stringify(policy), Number(reset))
+    this.policy = { ...policy }
+    this.dispatch()
+  }
+
+  private queueOrder() {
+    return this.policy.order === 'deadline' ? 'deadline IS NULL, deadline, queueSeq' : 'queueSeq'
+  }
+
   wake(id: string, expectedStep?: number): boolean {
     const woke = this.transaction(() => {
       const run = this.sql("SELECT * FROM runs WHERE id = ? AND status = 'waiting'").get(id) as unknown as Run | undefined
@@ -167,14 +206,14 @@ export class Scheduler {
     return this.sql("SELECT status FROM runs WHERE id = ?").get(id)?.status
   }
 
-  snapshot(): Snapshot {
+  snapshot(): Snapshot & { policy: SchedulingPolicy } {
     const { limit, occupied } = this.capacity()
     const queue: Snapshot['queue'] = { urgent: [], background: [] }
-    for (const row of this.sql("SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY priority DESC, queueSeq").iterate()) {
+    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY priority DESC, ${this.queueOrder()}`).iterate()) {
       queue[row.priority as Priority].push(row.id as string)
     }
     return {
-      limit, occupied, available: Math.max(0, limit - occupied), queue,
+      policy: { ...this.policy }, limit, occupied, available: Math.max(0, limit - occupied), queue,
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
       runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
@@ -243,7 +282,37 @@ export class Scheduler {
     })
   }
 
-  private start(run: Run, fromQueue: boolean) {
+  // Evaluate the next grant with the current step's slot provisionally released.
+  private choose(current?: Run): { run: Run, weighted: boolean } | undefined {
+    const { limit, occupied } = this.capacity()
+    if (occupied - Number(!!current) >= limit) return
+    const now = Date.now()
+    const candidate = (priority: Priority): Run | undefined => {
+      const head = this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority = ?
+        AND (deadline IS NULL OR deadline > ?) ORDER BY ${this.queueOrder()} LIMIT 1`).get(priority, now) as unknown as Run | undefined
+      if (!current || current.priority !== priority) return head
+      if (!head) return current
+      if (this.policy.order === 'deadline' && current.deadline !== head.deadline) {
+        return (current.deadline ?? Infinity) < (head.deadline ?? Infinity) ? current : head
+      }
+      return this.policy.quantum && current.turnSteps >= this.policy.quantum ? head : current
+    }
+    const urgent = candidate('urgent')
+    const backgroundActive = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority = 'background'`).get()!.n)
+    const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < limit - this.policy.reserved
+    const background = backgroundAllowed ? candidate('background') : undefined
+    if (urgent && background && this.policy.mode === 'weighted') {
+      const cursor = Number(this.sql('SELECT cursor FROM scheduling_policy').get()!.cursor)
+      return { run: cursor < this.policy.urgentWeight ? urgent : background, weighted: true }
+    }
+    const run = urgent ?? background
+    return run && { run, weighted: false }
+  }
+
+  private start(run: Run, fromQueue: boolean, weighted: boolean) {
+    if (weighted) this.sql('UPDATE scheduling_policy SET cursor = (cursor + 1) % ?')
+      .run(this.policy.urgentWeight + this.policy.backgroundWeight)
+    run.turnSteps = fromQueue ? 1 : run.turnSteps + 1
     this.sql("UPDATE runs SET status = 'running', queueSeq = NULL WHERE id = ?").run(run.id)
     if (fromQueue && run.checkpoint > 0) this.event(run.id, 'resume', run.checkpoint + 1)
     this.event(run.id, 'step_start', run.checkpoint + 1)
@@ -259,17 +328,12 @@ export class Scheduler {
     if (this.closed) return
     if (!this.recovering.size) {
       const admitted = this.transaction(() => {
-        const { limit, occupied } = this.capacity()
         const started: Run[] = []
-        while (occupied + started.length < limit) {
-          const run = this.sql("SELECT * FROM runs WHERE status = 'queued' ORDER BY priority DESC, queueSeq LIMIT 1").get() as unknown as Run | undefined
-          if (!run) break
-          if (this.expired(run)) {
-            this.end(run, 'cancelled')
-            continue
-          }
-          this.start(run, true)
-          started.push(run)
+        for (;;) {
+          const next = this.choose()
+          if (!next) break
+          this.start(next.run, true, next.weighted)
+          started.push(next.run)
         }
         return started
       })
@@ -365,11 +429,10 @@ export class Scheduler {
       } else if (run.checkpoint === run.steps) {
         this.end(run, 'finished')
       } else {
-        const { limit, occupied } = this.capacity()
-        const urgent = run.priority === 'background' && this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND priority = 'urgent' AND (deadline IS NULL OR deadline > ?) LIMIT 1").get(Date.now())
-        if (recovery || occupied > limit || urgent) this.enqueue(run, 'yield')
+        const next = recovery ? undefined : this.choose(run)
+        if (next?.run !== run) this.enqueue(run, 'yield')
         else {
-          this.start(run, false)
+          this.start(run, false, next.weighted)
           return true
         }
       }

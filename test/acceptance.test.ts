@@ -136,7 +136,7 @@ test('El panel muestra al urgente entre los dos pasos de fondo', {timeout:60000}
       page.waitForResponse(r => r.url().endsWith('/api/limit') && r.ok()),
       page.locator('#limit-form button').click()
     ]);
-    await page.locator('details summary').click();
+    await page.locator('#batch-form summary').click();
     async function launch(priority: string, steps: number, ms: number) {
       await page.locator('[name=priority]').selectOption(priority);
       await page.locator('[name=steps]').fill(String(steps));
@@ -210,6 +210,37 @@ test('Un paso interrumpido se reconcilia antes de completar el lote', async () =
     assert.deepEqual(state.runs.map(r => [r.id,r.step]), ids.map((id: string) => [id,2]));
     assert.equal(state.available, 1);
   } finally {
+    await app.stop();
+    await rm(directory, {recursive:true, force:true});
+  }
+});
+
+test('el panel aplica la política y mide un escenario completo', {timeout:60000}, async () => {
+  const {chromium} = await import('playwright');
+  const directory = await mkdtemp(join(tmpdir(), 'waffle-policy-'));
+  const app = await boot(directory);
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(app.url);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[name=quantum]')?.value === '0');
+    await page.locator('[name=mode]').selectOption('weighted');
+    await page.locator('[name=order]').selectOption('deadline');
+    await page.locator('[name=quantum]').fill('1');
+    await page.locator('[name=reserved]').fill('1');
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/policy') && r.ok()),
+      page.locator('#policy-form button').click(),
+    ]);
+    await page.getByText('Comparar políticas con la misma carga').click();
+    await page.locator('#scenario').click();
+    await page.locator('#scenario-results li').waitFor({timeout:45000});
+    const line = await page.locator('#scenario-results li').textContent();
+    assert.match(line!, /Pesos 4:1.*vencimiento.*P95 de espera urgente \d+ ms.*Pasos de fondo en 3 s \d+/);
+    assert.equal((await app.state()).runs.filter(r => r.status === 'finished').length, 10);
+  } finally {
+    await browser?.close();
     await app.stop();
     await rm(directory, {recursive:true, force:true});
   }

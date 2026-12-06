@@ -1,3 +1,4 @@
+import type {SchedulingPolicy} from './scheduler.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -14,6 +15,7 @@ export interface Batch {
 
 export interface Controls {
   state(): unknown;
+  setPolicy(policy: SchedulingPolicy): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[];
   wake(id: string): Promise<boolean>;
@@ -78,6 +80,19 @@ export function createHttp(controls: Controls) {
         const input = await jsonObject(req);
         if (route === '/api/limit') {
           controls.setLimit(integer(input.limit, 'limit', 1, 64));
+          return json(200, {ok:true});
+        }
+        if (route === '/api/policy') {
+          const {mode, order} = input;
+          if (mode !== 'strict' && mode !== 'weighted') throw new RequestError(400, 'Modo inválido.');
+          if (order !== 'fifo' && order !== 'deadline') throw new RequestError(400, 'Orden inválido.');
+          controls.setPolicy({
+            mode, order,
+            quantum: integer(input.quantum, 'quantum', 0, 100),
+            reserved: integer(input.reserved, 'reserved', 0, 64),
+            urgentWeight: integer(input.urgentWeight, 'urgentWeight', 1, 1000),
+            backgroundWeight: integer(input.backgroundWeight, 'backgroundWeight', 1, 1000),
+          });
           return json(200, {ok:true});
         }
         if (route === '/api/wake') {

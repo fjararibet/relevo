@@ -26,6 +26,7 @@ await runtime.connect((id, step) => {
 });
 const server = createHttp({
   state: () => scheduler.snapshot(),
+  setPolicy: policy => scheduler.setPolicy(policy),
   setLimit: n => scheduler.setLimit(n),
   batch: input => scheduler.batch(input),
   wake: async id => (await runtime.signal(id)) === 'delivered'
