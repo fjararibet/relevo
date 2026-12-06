@@ -110,7 +110,14 @@ export function seguirSesion(ctx, path, dir, active, pause) {
           connected = await stat(join(dir, "control")).then(info => info.isSocket(), () => false);
         }
         error = "";
-      } catch (cause) { error = clean(cause.message); }
+      } catch (cause) {
+        if (cause.code === "ENOENT" && !stopped) {
+          ctx.ui.notify("El historial del agente se retiró de /resume.", "info");
+          done(false);
+          return;
+        }
+        error = clean(cause.message);
+      }
       if (!stopped) { tui.requestRender(); timer = setTimeout(refresh, 250); }
     }
     void refresh();
