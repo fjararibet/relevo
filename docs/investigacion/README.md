@@ -10,6 +10,8 @@ La definición vigente del MVP es [`REQUISITOS.md`](../../REQUISITOS.md), en la 
 |---|---|---|
 | [`DECISIONES.md`](DECISIONES.md) | Resultado de la investigación: qué hace pi durable de verdad, competencia, modelos, qué es un slot, impacto con fuentes, encaje como devtool, respuestas para el jurado | Primero. Es el resumen |
 | [`STACK.md`](STACK.md) | Lenguaje, frameworks y tecnologías por componente, con respaldo y versión; 14 pruebas que correr antes de construir; lo que quedó sin verificar | Antes de escribir código |
+| [`PIVOTES.md`](PIVOTES.md) | A qué público apuntar: dónde hay demanda, dónde sirve lo construido, qué frases del pitch quedaron viejas. Corrige partes de `DECISIONES.md` | Antes de preparar el pitch |
+| [`PANTALLAS.md`](PANTALLAS.md) | Qué vistas debe tener el producto, qué datos faltan en el servidor y el recorte para el demo | Antes de tocar el panel |
 | [`IDEA.md`](IDEA.md) | La idea y el diseño técnico, actualizados con la investigación; guion del demo y pitch | Para el pitch y el demo |
 | [`HACKATHON.md`](HACKATHON.md) | Reglas, rúbrica, premios y herramientas de la hackathon | Referencia |
 | [`INVESTIGACION.md`](INVESTIGACION.md) | El plan de investigación original | Solo para entender por qué se investigó cada cosa |
