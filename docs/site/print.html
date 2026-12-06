@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6c448e87.js";
+            window.path_to_searchindex_js = "searchindex-25d55e73.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
-<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
+<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y el runner guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
 <p>Guarda el <a href="#runner-de-la-aplicación">runner de ejemplo</a> como <code>mi-runner.ts</code> en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:</p>
 <pre><code class="language-sh">npm ci
@@ -208,8 +208,8 @@ RUNNER_MODULE=./mi-runner.ts npm start
 </tbody>
 </table>
 </div>
-<p>El proceso escucha en <code>0.0.0.0</code>. La API incluye operaciones de configuración y credenciales y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
-<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> para retomar el trabajo tras un reinicio. El servidor reconcilia los pasos interrumpidos antes de conceder nuevos permisos. Las credenciales locales de proveedores se almacenan por separado en <code>credenciales.json</code>.</p>
+<p>El proceso escucha en <code>0.0.0.0</code>. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
+<p>Conserva <code>queue.sqlite</code> y el almacenamiento durable del runner para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="referencia-http"><a class="header" href="#referencia-http">Referencia HTTP</a></h1>
 <p>Los ejemplos usan el servicio local en <code>http://127.0.0.1:3000</code>. Cada POST recibe un objeto JSON con <code>Content-Type: application/json</code>. Las respuestas de la API son JSON.</p>
@@ -241,7 +241,7 @@ RUNNER_MODULE=./mi-runner.ts npm start
 <tr><th>Método y ruta</th><th>Respuesta o acción</th></tr>
 </thead>
 <tbody>
-<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. ID desconocido o de lote devuelve 404.</td></tr>
+<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
 <tr><td><code>GET /api/state</code></td><td>Snapshot global con <code>runs</code>, <code>queue</code>, <code>events</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>policy</code> y <code>resources</code>. El historial completo se ordena por <code>seq</code>.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
 </tbody>
@@ -262,45 +262,12 @@ RUNNER_MODULE=./mi-runner.ts npm start
 </table>
 </div>
 <p>Las tres rutas devuelven <code>200</code> con <code>{"ok":true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
-<h2 id="lotes-del-panel"><a class="header" href="#lotes-del-panel">Lotes del panel</a></h2>
-<p><code>POST /api/batches</code> devuelve <code>201</code> con <code>{"ids":["…"]}</code>. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Campo</th><th>Valores</th></tr>
-</thead>
-<tbody>
-<tr><td><code>quantity</code>, <code>steps</code></td><td>Obligatorios. De 1 a 1.000 ejecuciones y de 1 a 100 pasos. Con un modelo real, los pasos fijan un máximo.</td></tr>
-<tr><td><code>priority</code></td><td>Obligatorio. <code>urgent</code> o <code>background</code>.</td></tr>
-<tr><td><code>stepMs</code></td><td>Duración simulada de 1 a 60.000 ms. Por defecto 1.500 ms por HTTP.</td></tr>
-<tr><td><code>deadlineMs</code></td><td>Plazo opcional desde el envío, de 1 a 86.400.000 ms.</td></tr>
-<tr><td><code>waitAfterStep</code>, <code>waitMs</code></td><td>Paso de espera de 1 a <code>steps</code>. Añadir <code>waitMs</code> de 1 a 86.400.000 programa el despertar del simulador.</td></tr>
-<tr><td><code>model</code>, <code>prompt</code></td><td>Para un agente real, referencia <code>proveedor/modelo</code> con credencial disponible e instrucción de hasta 20.000 caracteres.</td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="proveedores-y-credenciales"><a class="header" href="#proveedores-y-credenciales">Proveedores y credenciales</a></h2>
-<p><code>GET /api/credentials</code> devuelve <code>proveedores</code> y <code>login</code>. Cada proveedor incluye su ID, nombre, tipo de credencial, suscripción y modelos disponibles. Durante OAuth, consulta <code>login.estado</code>, <code>eventos</code> y <code>pregunta</code> para continuar el flujo.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Ruta POST</th><th>Cuerpo</th><th>Acción</th></tr>
-</thead>
-<tbody>
-<tr><td><code>/api/credentials/key</code></td><td><code>{ "provider": "…", "key": "…" }</code></td><td>Guardar una clave de hasta 4.096 caracteres.</td></tr>
-<tr><td><code>/api/credentials/login</code></td><td><code>{ "provider": "…" }</code></td><td>Iniciar OAuth en un proveedor compatible. Solo hay un flujo simultáneo.</td></tr>
-<tr><td><code>/api/credentials/answer</code></td><td><code>{ "value": "…" }</code></td><td>Responder la pregunta pendiente.</td></tr>
-<tr><td><code>/api/credentials/cancel</code></td><td><code>{}</code></td><td>Cancelar el flujo actual.</td></tr>
-<tr><td><code>/api/credentials/logout</code></td><td><code>{ "provider": "…" }</code></td><td>Cerrar la sesión del proveedor.</td></tr>
-</tbody>
-</table>
-</div>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
 <p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
-<p>Para configurar rotación, pesos, reserva y orden por vencimiento, ver <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
+<p>Para configurar rotación, capacidad y orden por vencimiento, ver <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
 <h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
 <p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
 <pre><code class="language-json">{
@@ -316,7 +283,7 @@ RUNNER_MODULE=./mi-runner.ts npm start
 </code></pre>
 <ul>
 <li>La respuesta <code>201</code> contiene <code>{"id":"…"}</code> y una cabecera <code>Location</code> con la URL de consulta. <code>GET /api/runs/:id</code> devuelve el estado y la prioridad. Al finalizar incluye <code>output</code> o, en caso de fallo, <code>error</code>.</li>
-<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 0 y el de fondo como 100, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.</li>
+<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto.</li>
 <li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
 <li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
 </ul>
@@ -351,48 +318,23 @@ export default {
 </code></pre>
 <p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="#referencia-http">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
 <p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
-<h2 id="lotes-del-panel-y-controles-del-núcleo"><a class="header" href="#lotes-del-panel-y-controles-del-núcleo">Lotes del panel y controles del núcleo</a></h2>
+<h2 id="espera-capacidad-y-recuperación"><a class="header" href="#espera-capacidad-y-recuperación">Espera, capacidad y recuperación</a></h2>
 <ul>
-<li><code>batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs?, agent? })</code> devuelve los ID en orden de entrada. Las prioridades son <code>urgent</code> y <code>background</code>. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.</li>
-<li><code>agent: { provider, modelId, prompt }</code> ejecuta un agente real con un modelo de pi-ai (requiere runtime externo). En ese caso <code>steps</code> es el máximo de pasos: si el modelo responde antes, la ejecución termina. <code>snapshot().runs[].model</code> muestra <code>proveedor/modelo</code>.</li>
-<li>El simulador tarda <code>stepMs</code> por paso (por defecto, 1.000 ms). Con <code>waitAfterStep: 1</code>, guarda el primer paso y queda en espera durable. Ambos parámetros corresponden al simulador. Un adaptador externo controla la duración y comunica sus propias esperas.</li>
-<li><code>wake(id, expectedStep?)</code> devuelve <code>true</code> al consumir una espera vigente. Una señal o un temporizador durable deben llamar a este método al despertar la ejecución. Con el número de paso, una señal duplicada o tardía solo puede despertar su espera original. La ejecución vuelve al final de su cola. Si esperaba después del último paso, termina al despertar.</li>
-<li><code>setLimit(n)</code> guarda el nuevo límite. Cero pausa las admisiones. Al reducirlo, los pasos activos conservan sus cupos hasta llegar al punto seguro. Por eso <code>occupied</code> puede superar temporalmente el nuevo límite y <code>available</code> vale cero.</li>
-<li><code>snapshot()</code> devuelve <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>queue</code>, <code>events</code>, <code>runs</code>, <code>policy</code> y <code>resources</code>. La cola incluye <code>urgent</code>, <code>background</code> y, cuando hay solicitudes de aplicación en cola, <code>application</code>. Los estados son <code>queued</code>, <code>running</code>, <code>cancelling</code>, <code>waiting</code>, <code>finished</code>, <code>failed</code> y <code>cancelled</code>. En los estados activos, <code>step</code> identifica el paso autorizado, numerado desde 1. En los demás, indica el último paso confirmado, o cero antes del primero.</li>
-<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo <code>seq</code> supere el último mostrado. <code>step_start</code> registra la autorización, <code>yield</code> la cesión y <code>resume</code> la readmisión para el siguiente paso. <code>wait</code>, <code>wake</code>, <code>limit</code> (límite de uso del proveedor), <code>cancel_requested</code> y los eventos terminales registran los demás cambios de actividad.</li>
-<li><code>close()</code> cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. <code>initialLimit</code> inicializa una base nueva. Las reaperturas recuperan su límite guardado.</li>
+<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+<li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro.</li>
+<li><code>snapshot()</code> incluye el límite configurado, los cupos ocupados y disponibles, la cola, las ejecuciones, el historial y la configuración de política y recursos.</li>
+<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
+<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler llama a <code>recover</code> para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
 </ul>
-<h2 id="adaptador-de-lotes-del-panel"><a class="header" href="#adaptador-de-lotes-del-panel">Adaptador de lotes del panel</a></h2>
-<p>Para conectar Pi Durable, se pasa un tercer argumento al constructor que implementa <code>SchedulerRuntime</code>. Sus métodos reciben <code>{ id, priority, step, steps, deadline, agent, signal }</code>. La pareja <code>(id, step)</code> identifica la misma operación a través de reinicios. <code>deadline</code> es una fecha absoluta en milisegundos Unix o <code>null</code>.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Callback</th><th>Obligación del adaptador</th></tr>
-</thead>
-<tbody>
-<tr><td><code>runStep(context)</code></td><td>Ejecutar solo el paso autorizado. Vincular <code>signal</code> a la cancelación de la operación real. Resolver la promesa cuando el runtime haya guardado el progreso y toda actividad del paso haya cesado o esté en espera durable.</td></tr>
-<tr><td><code>recoverStep(context)</code></td><td>Consultar el estado durable de esa autorización. Si la operación sigue activa, observarla hasta que alcance un punto seguro y atender la cancelación, incluso si la señal llega ya abortada. Resolver con el resultado observado.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Ambos callbacks devuelven <code>'completed'</code> para confirmar un paso, <code>'waiting'</code> para confirmar el paso y liberar el cupo hasta una señal, <code>'finished'</code> cuando el agente respondió antes de su último paso, <code>'limited'</code> ante un límite de uso del proveedor (el paso no cuenta, el cupo se libera y la ejecución espera un <code>wake(id, checkpoint)</code> para repetirlo), o <code>'failed'</code> para terminar con fallo después de que la actividad haya cesado. Al vencer un plazo, el scheduler solicita la cancelación mediante <code>AbortSignal</code>. Mantiene el cupo hasta recibir el acuse del adaptador. Si el paso cesó sin checkpoint, el adaptador devuelve <code>'failed'</code> y el scheduler registra <code>cancelled</code>.</p>
-<p>Solo <code>recoverStep</code> puede devolver <code>'retry'</code>. Debe hacerlo únicamente cuando el intento anterior haya cesado y el runtime pueda demostrar que es seguro repetir la operación. El scheduler conserva el checkpoint anterior y vuelve a encolar el mismo paso. Las admisiones quedan suspendidas durante la reconciliación de todas las autorizaciones interrumpidas. Un error de transporte que impida conocer el resultado debe rechazar la promesa. El historial registra <code>runtime_error</code> o <code>recovery_error</code> y conserva el cupo. Al restablecer el acceso al runtime, cerrar y reabrir el scheduler permite volver a consultar el estado.</p>
-<p>El adaptador debe conservar sus señales y temporizadores pendientes en almacenamiento durable. Si una señal llega antes de que el scheduler registre la espera, puede entregarla de nuevo con <code>wake(id, step)</code> después del checkpoint. Las bases creadas con un adaptador externo requieren un adaptador externo al reabrirse.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="políticas-de-scheduling"><a class="header" href="#políticas-de-scheduling">Políticas de scheduling</a></h1>
-<p>Las políticas se aplican al autorizar el primer paso de una ejecución y al llegar a cada punto seguro. Un turno ponderado equivale a autorizar un paso. Los pasos en curso mantienen su cupo hasta terminar o entrar en espera durable.</p>
+<p>Las políticas se aplican al autorizar el primer paso de una ejecución y al llegar a cada punto seguro. Entre las ejecuciones listas, la de menor prioridad numérica recibe el siguiente cupo. Los pasos en curso mantienen su cupo hasta terminar o entrar en espera durable.</p>
 <h2 id="rotación-por-pasos"><a class="header" href="#rotación-por-pasos">Rotación por pasos</a></h2>
-<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando hay otra lista de la misma clase y con el mismo orden de preferencia. Al alcanzar el límite, la ejecución pasa al final de su cola. Si es la única candidata, continúa. Con un cupo, tres agentes listos y quantum 1, el orden es A1, B1, C1, A2, B2, C2. Con quantum 2, A puede empezar sus dos primeros pasos seguidos. El valor 0 desactiva la rotación. Una readmisión empieza un turno nuevo.</p>
-<h2 id="reparto-ponderado-entre-prioridades"><a class="header" href="#reparto-ponderado-entre-prioridades">Reparto ponderado entre prioridades</a></h2>
-<p><code>mode: "strict"</code> da preferencia a las urgentes. En modo <code>weighted</code>, si ambas clases pueden recibir el cupo, el scheduler concede <code>urgentWeight</code> pasos urgentes y después <code>backgroundWeight</code> de fondo por ciclo. Con pesos 4 y 1, el quinto paso corresponde al fondo. Con varios cupos se cuentan las autorizaciones en su orden global, incluso cuando una ejecución conserva su cupo para otro paso.</p>
-<p>Cuando solo una clase es elegible, recibe el cupo y el ciclo conserva su posición. SQLite guarda el cursor junto con la autorización del paso. Cambiar de modo o de pesos inicia un ciclo nuevo. Los pesos miden pasos. La fracción de tiempo depende de la duración de cada uno.</p>
-<h2 id="reserva-para-urgentes"><a class="header" href="#reserva-para-urgentes">Reserva para urgentes</a></h2>
-<p><code>reserved</code> es la cantidad de cupos exclusivos para urgentes. Con 8 cupos y reserva 1 pueden correr hasta 7 ejecuciones de fondo. Las urgentes pueden ocupar cualquiera de los 8. Una reserva disponible permanece libre si solo hay fondo en cola.</p>
-<p>Al aumentar la reserva o reducir el límite global, los pasos de fondo ya autorizados pueden terminar. Si la reserva iguala o supera el límite, el fondo permanece en cola hasta que haya capacidad compartida. El contador «Disponibles» incluye los cupos exclusivos que están libres.</p>
+<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando hay otra lista de la misma prioridad y con el mismo orden de preferencia. Al alcanzar el límite, la ejecución pasa al final de su cola. Si es la única candidata, continúa. Con un cupo, tres agentes listos y quantum 1, el orden es A1, B1, C1, A2, B2, C2. Con quantum 2, A puede empezar sus dos primeros pasos seguidos. El valor 0 desactiva la rotación. Una readmisión empieza un turno nuevo.</p>
 <h2 id="orden-por-vencimiento"><a class="header" href="#orden-por-vencimiento">Orden por vencimiento</a></h2>
-<p><code>order: "deadline"</code> selecciona dentro de la clase el plazo absoluto más próximo. Los trabajos sin plazo van al final. Ante el mismo vencimiento, se usa el orden de cola y se aplica la rotación configurada. Un trabajo que llega con vencimiento anterior puede desplazar al actual en el siguiente punto seguro. La cancelación al vencer sigue vigente, incluso durante la espera en cola. <code>fifo</code> mantiene el orden de llegada para elegir entre trabajos encolados.</p>
+<p><code>order: "deadline"</code> selecciona entre ejecuciones de igual prioridad el plazo absoluto más próximo. Los trabajos sin plazo van al final. Ante el mismo vencimiento, se usa el orden de cola y se aplica la rotación configurada. Un trabajo que llega con vencimiento anterior puede desplazar al actual en el siguiente punto seguro. La cancelación al vencer sigue vigente, incluso durante la espera en cola. <code>fifo</code> mantiene el orden de llegada para elegir entre trabajos encolados.</p>
 <h2 id="configuración-y-combinación"><a class="header" href="#configuración-y-combinación">Configuración y combinación</a></h2>
-<p>En el panel, usar <strong>Política de scheduling</strong> y <strong>Aplicar política</strong>. El núcleo expone <code>scheduler.setPolicy(policy)</code>. La API acepta la configuración completa mediante <code>POST /api/policy</code> y la devuelve en <code>GET /api/state</code>, campo <code>policy</code>. Las bases existentes adoptan los valores siguientes al abrirse. Los cambios se conservan tras reiniciar.</p>
+<p>El núcleo expone <code>scheduler.setPolicy(policy)</code>. La API acepta la configuración completa mediante <code>POST /api/policy</code> y la devuelve en <code>GET /api/state</code>, campo <code>policy</code>. Las bases existentes adoptan los valores siguientes al abrirse. Los cambios se conservan tras reiniciar.</p>
 <pre><code class="language-json">{
   "mode": "strict",
   "quantum": 0,
@@ -402,16 +344,7 @@ export default {
   "order": "fifo"
 }
 </code></pre>
-<p>El panel y HTTP admiten quantum de 0 a 100, reserva de 0 a 64 y pesos de 1 a 1.000. Primero se comprueba la capacidad global y reservada, luego se elige la clase y finalmente se resuelve el orden dentro de ella. Por ejemplo, si todos los cupos libres están reservados, un turno ponderado de fondo espera hasta la próxima oportunidad compartida.</p>
-<h2 id="comparar-dos-configuraciones"><a class="header" href="#comparar-dos-configuraciones">Comparar dos configuraciones</a></h2>
-<p>Con el scheduler inactivo y al menos un cupo compartido, abrir <strong>Comparar políticas con la misma carga</strong>. El botón lanza seis agentes de fondo de cuatro pasos. Tras encolar ese lote, el navegador espera 200 ms y envía dos urgentes con plazo de 60 s y otros dos con plazo de 30 s. Los urgentes tienen un paso y la duración configurada es de 450 ms por paso. Cada prueba ejecuta trabajo real del modelo de demostración con los cupos del panel.</p>
-<p>Al terminar se añade una fila con la configuración y tres mediciones del historial de esa tanda.</p>
-<ul>
-<li><strong>Espera urgente p95</strong> desde la entrada en cola hasta la primera autorización de cada urgente, usando el rango más próximo por exceso. Con cuatro observaciones coincide con el máximo.</li>
-<li><strong>Máxima espera de fondo</strong> entre entrar o volver a la cola y obtener el siguiente cupo.</li>
-<li><strong>Pasos de fondo en 3 s</strong> confirmados durante los tres primeros segundos desde que entra el primer agente del escenario.</li>
-</ul>
-<p>Aplicar otra política y repetir en la misma pestaña para comparar filas. La carga y sus intervalos solicitados son fijos. Los tiempos observados incluyen la latencia del navegador, el servidor y Pi Durable. La comparación se interrumpe si detecta otros trabajos o cambios de configuración durante la tanda.</p>
+<p>Para las ejecuciones enviadas a <code>/api/runs</code>, la prioridad numérica decide primero. <code>order</code> resuelve empates y <code>quantum</code> regula la rotación entre ejecuciones igualmente elegibles. Por HTTP, <code>quantum</code> admite de 0 a 100. El contrato de política completa también exige <code>mode</code> (<code>strict</code> o <code>weighted</code>), <code>reserved</code> (0 a 64) y ambos pesos (1 a 1.000). Puedes conservar sus valores por defecto para la cola de aplicación.</p>
 <h2 id="reanudar-antes-de-perder-el-caché"><a class="header" href="#reanudar-antes-de-perder-el-caché">Reanudar antes de perder el caché</a></h2>
 <p>Con <code>order: "cache"</code>, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. El runner puede devolver <code>{ state: "ready", cacheExpiresAt }</code> o incluir el mismo campo en <code>waiting</code>. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.</p>
 <p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
@@ -422,7 +355,7 @@ export default {
 <p><code>maxSlots</code> actualiza el mismo techo que <code>setLimit</code>; omitirlo conserva el techo actual. Los objetivos son opcionales e independientes. Omitir uno lo desactiva. Enviar <code>{}</code> desactiva ambos. SQLite conserva la configuración al reiniciar. Por defecto rige solo el techo de cupos.</p>
 <p>Con control de CPU, se empieza con un cupo o con los ya ocupados. Cada dos segundos se calcula el uso agregado de todos los núcleos a partir de sus contadores de tiempo. Se suaviza cada lectura con la anterior. Por encima del objetivo se reduce un cupo por muestra, hasta cero. Con trabajo en cola y uso por debajo del 95 % del objetivo se recupera un cupo por muestra, hasta el techo. Desde cero se puede volver a uno en cuanto el uso cae al objetivo.</p>
 <p>Si la memoria disponible baja del mínimo, se suspenden los permisos nuevos en la siguiente muestra, incluidos los de continuación. Los pasos en curso conservan su cupo hasta un punto seguro. Para reanudar se exige un margen adicional del 10 % del mínimo. Se usa MemAvailable de Linux cuando está disponible y la estimación de memoria libre del sistema en otras plataformas. Son objetivos de admisión: un paso activo puede consumir más memoria entre muestras.</p>
-<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos, el techo configurado, el límite efectivo, la CPU suavizada, la memoria disponible en MiB y el indicador <code>memoryPaused</code>. Una medición desactivada o aún pendiente aparece como <code>null</code>. La prioridad, el caché y las reservas siguen decidiendo a quién dar los cupos efectivos.</p>
+<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos, el techo configurado, el límite efectivo, la CPU suavizada, la memoria disponible en MiB y el indicador <code>memoryPaused</code>. Una medición desactivada o aún pendiente aparece como <code>null</code>. La política de scheduling decide qué ejecuciones reciben los cupos efectivos.</p>
 
                     </main>
 

@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6c448e87.js";
+            window.path_to_searchindex_js = "searchindex-25d55e73.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -181,7 +181,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
-<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
+<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y el runner guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
 <p>Guarda el <a href="scheduler.html#runner-de-la-aplicación">runner de ejemplo</a> como <code>mi-runner.ts</code> en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:</p>
 <pre><code class="language-sh">npm ci
@@ -210,8 +210,8 @@ RUNNER_MODULE=./mi-runner.ts npm start
 </tbody>
 </table>
 </div>
-<p>El proceso escucha en <code>0.0.0.0</code>. La API incluye operaciones de configuración y credenciales y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
-<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> para retomar el trabajo tras un reinicio. El servidor reconcilia los pasos interrumpidos antes de conceder nuevos permisos. Las credenciales locales de proveedores se almacenan por separado en <code>credenciales.json</code>.</p>
+<p>El proceso escucha en <code>0.0.0.0</code>. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
+<p>Conserva <code>queue.sqlite</code> y el almacenamiento durable del runner para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
 
                     </main>
 

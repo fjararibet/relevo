@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6c448e87.js";
+            window.path_to_searchindex_js = "searchindex-25d55e73.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
-<p>Para configurar rotación, pesos, reserva y orden por vencimiento, ver <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<p>Para configurar rotación, capacidad y orden por vencimiento, ver <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
 <h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
 <p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
 <pre><code class="language-json">{
@@ -198,7 +198,7 @@
 </code></pre>
 <ul>
 <li>La respuesta <code>201</code> contiene <code>{"id":"…"}</code> y una cabecera <code>Location</code> con la URL de consulta. <code>GET /api/runs/:id</code> devuelve el estado y la prioridad. Al finalizar incluye <code>output</code> o, en caso de fallo, <code>error</code>.</li>
-<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 0 y el de fondo como 100, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.</li>
+<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto.</li>
 <li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
 <li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
 </ul>
@@ -233,33 +233,14 @@ export default {
 </code></pre>
 <p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="api.html">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
 <p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
-<h2 id="lotes-del-panel-y-controles-del-núcleo"><a class="header" href="#lotes-del-panel-y-controles-del-núcleo">Lotes del panel y controles del núcleo</a></h2>
+<h2 id="espera-capacidad-y-recuperación"><a class="header" href="#espera-capacidad-y-recuperación">Espera, capacidad y recuperación</a></h2>
 <ul>
-<li><code>batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs?, agent? })</code> devuelve los ID en orden de entrada. Las prioridades son <code>urgent</code> y <code>background</code>. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.</li>
-<li><code>agent: { provider, modelId, prompt }</code> ejecuta un agente real con un modelo de pi-ai (requiere runtime externo). En ese caso <code>steps</code> es el máximo de pasos: si el modelo responde antes, la ejecución termina. <code>snapshot().runs[].model</code> muestra <code>proveedor/modelo</code>.</li>
-<li>El simulador tarda <code>stepMs</code> por paso (por defecto, 1.000 ms). Con <code>waitAfterStep: 1</code>, guarda el primer paso y queda en espera durable. Ambos parámetros corresponden al simulador. Un adaptador externo controla la duración y comunica sus propias esperas.</li>
-<li><code>wake(id, expectedStep?)</code> devuelve <code>true</code> al consumir una espera vigente. Una señal o un temporizador durable deben llamar a este método al despertar la ejecución. Con el número de paso, una señal duplicada o tardía solo puede despertar su espera original. La ejecución vuelve al final de su cola. Si esperaba después del último paso, termina al despertar.</li>
-<li><code>setLimit(n)</code> guarda el nuevo límite. Cero pausa las admisiones. Al reducirlo, los pasos activos conservan sus cupos hasta llegar al punto seguro. Por eso <code>occupied</code> puede superar temporalmente el nuevo límite y <code>available</code> vale cero.</li>
-<li><code>snapshot()</code> devuelve <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>queue</code>, <code>events</code>, <code>runs</code>, <code>policy</code> y <code>resources</code>. La cola incluye <code>urgent</code>, <code>background</code> y, cuando hay solicitudes de aplicación en cola, <code>application</code>. Los estados son <code>queued</code>, <code>running</code>, <code>cancelling</code>, <code>waiting</code>, <code>finished</code>, <code>failed</code> y <code>cancelled</code>. En los estados activos, <code>step</code> identifica el paso autorizado, numerado desde 1. En los demás, indica el último paso confirmado, o cero antes del primero.</li>
-<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo <code>seq</code> supere el último mostrado. <code>step_start</code> registra la autorización, <code>yield</code> la cesión y <code>resume</code> la readmisión para el siguiente paso. <code>wait</code>, <code>wake</code>, <code>limit</code> (límite de uso del proveedor), <code>cancel_requested</code> y los eventos terminales registran los demás cambios de actividad.</li>
-<li><code>close()</code> cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. <code>initialLimit</code> inicializa una base nueva. Las reaperturas recuperan su límite guardado.</li>
+<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+<li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro.</li>
+<li><code>snapshot()</code> incluye el límite configurado, los cupos ocupados y disponibles, la cola, las ejecuciones, el historial y la configuración de política y recursos.</li>
+<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
+<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler llama a <code>recover</code> para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
 </ul>
-<h2 id="adaptador-de-lotes-del-panel"><a class="header" href="#adaptador-de-lotes-del-panel">Adaptador de lotes del panel</a></h2>
-<p>Para conectar Pi Durable, se pasa un tercer argumento al constructor que implementa <code>SchedulerRuntime</code>. Sus métodos reciben <code>{ id, priority, step, steps, deadline, agent, signal }</code>. La pareja <code>(id, step)</code> identifica la misma operación a través de reinicios. <code>deadline</code> es una fecha absoluta en milisegundos Unix o <code>null</code>.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Callback</th><th>Obligación del adaptador</th></tr>
-</thead>
-<tbody>
-<tr><td><code>runStep(context)</code></td><td>Ejecutar solo el paso autorizado. Vincular <code>signal</code> a la cancelación de la operación real. Resolver la promesa cuando el runtime haya guardado el progreso y toda actividad del paso haya cesado o esté en espera durable.</td></tr>
-<tr><td><code>recoverStep(context)</code></td><td>Consultar el estado durable de esa autorización. Si la operación sigue activa, observarla hasta que alcance un punto seguro y atender la cancelación, incluso si la señal llega ya abortada. Resolver con el resultado observado.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Ambos callbacks devuelven <code>'completed'</code> para confirmar un paso, <code>'waiting'</code> para confirmar el paso y liberar el cupo hasta una señal, <code>'finished'</code> cuando el agente respondió antes de su último paso, <code>'limited'</code> ante un límite de uso del proveedor (el paso no cuenta, el cupo se libera y la ejecución espera un <code>wake(id, checkpoint)</code> para repetirlo), o <code>'failed'</code> para terminar con fallo después de que la actividad haya cesado. Al vencer un plazo, el scheduler solicita la cancelación mediante <code>AbortSignal</code>. Mantiene el cupo hasta recibir el acuse del adaptador. Si el paso cesó sin checkpoint, el adaptador devuelve <code>'failed'</code> y el scheduler registra <code>cancelled</code>.</p>
-<p>Solo <code>recoverStep</code> puede devolver <code>'retry'</code>. Debe hacerlo únicamente cuando el intento anterior haya cesado y el runtime pueda demostrar que es seguro repetir la operación. El scheduler conserva el checkpoint anterior y vuelve a encolar el mismo paso. Las admisiones quedan suspendidas durante la reconciliación de todas las autorizaciones interrumpidas. Un error de transporte que impida conocer el resultado debe rechazar la promesa. El historial registra <code>runtime_error</code> o <code>recovery_error</code> y conserva el cupo. Al restablecer el acceso al runtime, cerrar y reabrir el scheduler permite volver a consultar el estado.</p>
-<p>El adaptador debe conservar sus señales y temporizadores pendientes en almacenamiento durable. Si una señal llega antes de que el scheduler registre la espera, puede entregarla de nuevo con <code>wake(id, step)</code> después del checkpoint. Las bases creadas con un adaptador externo requieren un adaptador externo al reabrirse.</p>
 
                     </main>
 

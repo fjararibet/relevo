@@ -26,7 +26,7 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 
 | Método y ruta | Respuesta o acción |
 | --- | --- |
-| `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. ID desconocido o de lote devuelve 404. |
+| `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. Si el ID no identifica una ejecución de aplicación, devuelve 404. |
 | `GET /api/state` | Snapshot global con `runs`, `queue`, `events`, `limit`, `occupied`, `available`, `policy` y `resources`. El historial completo se ordena por `seq`. |
 | `POST /api/wake` | Recibe `{"id":"…"}`. Devuelve `{"ok":true}` si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409. |
 
@@ -41,31 +41,6 @@ Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cance
 | `/api/policy` | Política completa: `mode`, `order`, `quantum`, `reserved`, `urgentWeight` y `backgroundWeight`. |
 
 Las tres rutas devuelven `200` con `{"ok":true}`. La configuración persiste en SQLite. Consulta los valores y ejemplos en [Políticas de scheduling](politicas-de-scheduling.md).
-
-## Lotes del panel
-
-`POST /api/batches` devuelve `201` con `{"ids":["…"]}`. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.
-
-| Campo | Valores |
-| --- | --- |
-| `quantity`, `steps` | Obligatorios. De 1 a 1.000 ejecuciones y de 1 a 100 pasos. Con un modelo real, los pasos fijan un máximo. |
-| `priority` | Obligatorio. `urgent` o `background`. |
-| `stepMs` | Duración simulada de 1 a 60.000 ms. Por defecto 1.500 ms por HTTP. |
-| `deadlineMs` | Plazo opcional desde el envío, de 1 a 86.400.000 ms. |
-| `waitAfterStep`, `waitMs` | Paso de espera de 1 a `steps`. Añadir `waitMs` de 1 a 86.400.000 programa el despertar del simulador. |
-| `model`, `prompt` | Para un agente real, referencia `proveedor/modelo` con credencial disponible e instrucción de hasta 20.000 caracteres. |
-
-## Proveedores y credenciales
-
-`GET /api/credentials` devuelve `proveedores` y `login`. Cada proveedor incluye su ID, nombre, tipo de credencial, suscripción y modelos disponibles. Durante OAuth, consulta `login.estado`, `eventos` y `pregunta` para continuar el flujo.
-
-| Ruta POST | Cuerpo | Acción |
-| --- | --- | --- |
-| `/api/credentials/key` | `{ "provider": "…", "key": "…" }` | Guardar una clave de hasta 4.096 caracteres. |
-| `/api/credentials/login` | `{ "provider": "…" }` | Iniciar OAuth en un proveedor compatible. Solo hay un flujo simultáneo. |
-| `/api/credentials/answer` | `{ "value": "…" }` | Responder la pregunta pendiente. |
-| `/api/credentials/cancel` | `{}` | Cancelar el flujo actual. |
-| `/api/credentials/logout` | `{ "provider": "…" }` | Cerrar la sesión del proveedor. |
 
 ## Errores
 

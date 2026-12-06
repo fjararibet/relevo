@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6c448e87.js";
+            window.path_to_searchindex_js = "searchindex-25d55e73.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -210,7 +210,7 @@
 <tr><th>Método y ruta</th><th>Respuesta o acción</th></tr>
 </thead>
 <tbody>
-<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. ID desconocido o de lote devuelve 404.</td></tr>
+<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
 <tr><td><code>GET /api/state</code></td><td>Snapshot global con <code>runs</code>, <code>queue</code>, <code>events</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>policy</code> y <code>resources</code>. El historial completo se ordena por <code>seq</code>.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
 </tbody>
@@ -231,39 +231,6 @@
 </table>
 </div>
 <p>Las tres rutas devuelven <code>200</code> con <code>{"ok":true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
-<h2 id="lotes-del-panel"><a class="header" href="#lotes-del-panel">Lotes del panel</a></h2>
-<p><code>POST /api/batches</code> devuelve <code>201</code> con <code>{"ids":["…"]}</code>. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Campo</th><th>Valores</th></tr>
-</thead>
-<tbody>
-<tr><td><code>quantity</code>, <code>steps</code></td><td>Obligatorios. De 1 a 1.000 ejecuciones y de 1 a 100 pasos. Con un modelo real, los pasos fijan un máximo.</td></tr>
-<tr><td><code>priority</code></td><td>Obligatorio. <code>urgent</code> o <code>background</code>.</td></tr>
-<tr><td><code>stepMs</code></td><td>Duración simulada de 1 a 60.000 ms. Por defecto 1.500 ms por HTTP.</td></tr>
-<tr><td><code>deadlineMs</code></td><td>Plazo opcional desde el envío, de 1 a 86.400.000 ms.</td></tr>
-<tr><td><code>waitAfterStep</code>, <code>waitMs</code></td><td>Paso de espera de 1 a <code>steps</code>. Añadir <code>waitMs</code> de 1 a 86.400.000 programa el despertar del simulador.</td></tr>
-<tr><td><code>model</code>, <code>prompt</code></td><td>Para un agente real, referencia <code>proveedor/modelo</code> con credencial disponible e instrucción de hasta 20.000 caracteres.</td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="proveedores-y-credenciales"><a class="header" href="#proveedores-y-credenciales">Proveedores y credenciales</a></h2>
-<p><code>GET /api/credentials</code> devuelve <code>proveedores</code> y <code>login</code>. Cada proveedor incluye su ID, nombre, tipo de credencial, suscripción y modelos disponibles. Durante OAuth, consulta <code>login.estado</code>, <code>eventos</code> y <code>pregunta</code> para continuar el flujo.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Ruta POST</th><th>Cuerpo</th><th>Acción</th></tr>
-</thead>
-<tbody>
-<tr><td><code>/api/credentials/key</code></td><td><code>{ "provider": "…", "key": "…" }</code></td><td>Guardar una clave de hasta 4.096 caracteres.</td></tr>
-<tr><td><code>/api/credentials/login</code></td><td><code>{ "provider": "…" }</code></td><td>Iniciar OAuth en un proveedor compatible. Solo hay un flujo simultáneo.</td></tr>
-<tr><td><code>/api/credentials/answer</code></td><td><code>{ "value": "…" }</code></td><td>Responder la pregunta pendiente.</td></tr>
-<tr><td><code>/api/credentials/cancel</code></td><td><code>{}</code></td><td>Cancelar el flujo actual.</td></tr>
-<tr><td><code>/api/credentials/logout</code></td><td><code>{ "provider": "…" }</code></td><td>Cerrar la sesión del proveedor.</td></tr>
-</tbody>
-</table>
-</div>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
 <p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 
