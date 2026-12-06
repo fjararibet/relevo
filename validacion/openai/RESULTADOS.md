@@ -1,5 +1,12 @@
 # Preempción cooperativa con GPT-6.2 Astra
 
+## Resumen de resultados
+
+- **Política recomendada.** Con ocho cupos y 60 urgentes por hora, pausar al terminar un paso y retomar primero el fondo pendiente redujo la espera p95 de las urgentes de 178,10 a 6,12 s. La producción de fondo pasó de 53,4 a 53,3 tareas/h. Se mantiene la recomendación de operar sin cupos reservados.
+- **Costo frente a Anthropic.** Al priorizar la retoma por caché, ambos proveedores dieron 5,59 s de espera p95 y 53,2 tareas de fondo/h bajo las mismas latencias simuladas. El costo por tarea de fondo terminada pasó de USD 0,7480 con Opus a USD 1,6034 con Astra. El sobrecosto por caché cayó de 0,037 % a 0 %.
+- **Keep-alive.** Con la cobertura de 30 minutos de Astra, los pings dejaron igual el sobrecosto en 15 de 16 escenarios. Solo lo redujeron con cuatro cupos y carga alta, de 0,294 % a 0,193 %. Conviene dejarlos desactivados por defecto.
+- **Medición local y alcance.** En Pi Durable 1.8.0, con modelo simulado, 1.000 agentes y diez rondas previas, pausar tomó 0,79 ms y retomar 1,47 ms en p95. El gasto de API fue USD 0. Al faltar una clave de API, la latencia real de Astra, los tokens cacheados tras la pausa y la continuidad de la conversación quedaron pendientes de medición. El simulador conserva la mediana supuesta de 10 s por llamada.
+
 ## Tarifas y retención verificadas el 5 de diciembre de 2026
 
 USD por millón de tokens, API Standard, contexto corto. Las columnas de escritura indican el precio total de un token escrito. Cada token de entrada se factura una sola vez.
