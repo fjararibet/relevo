@@ -1,6 +1,19 @@
 {
   "name": "relevo-pi",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Panel de Relevo para Pi: turnos simultáneos, CPU objetivo y memoria mínima",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fjararibet/relevo.git",
+    "directory": "extensions"
+  },
+  "homepage": "https://github.com/fjararibet/relevo#readme",
+  "keywords": ["pi-package", "relevo"],
+  "files": ["relevo.js", "turnos.js", "threads.js", "en-vivo.js", "pi-live.py", "CHANGELOG.md"],
+  "peerDependencies": {
+    "@earendil-works/pi-tui": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
   "pi": { "extensions": ["./relevo.js"] }
 }

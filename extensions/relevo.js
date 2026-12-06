@@ -122,8 +122,7 @@ export default function relevo(pi) {
         if (!path || path === ctx.sessionManager.getSessionFile()) return;
         try { await access(path); }
         catch { return ctx.ui.notify("El historial ya no está disponible en este equipo.", "warning"); }
-        const result = await ctx.switchSession(path);
-        if (result.cancelled) ctx.ui.notify("Cambio de sesión cancelado.", "info");
+        await ctx.switchSession(path);
       }
       catch (error) { ctx.ui.notify("Relevo: " + error.message, "error"); }
     },
