@@ -37,9 +37,13 @@ Consulta [cómo integrar un lanzador, qué ocurre entre equipos y las historias 
 
 ## Panel Relevo en Pi
 
-Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
+Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instálalo desde npm con `pi install npm:relevo-pi`; durante el desarrollo puedes instalar el directorio local con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
 
 Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Cada TUI de Pi con la extensión cargada pide un cupo antes de cada turno. Si está en cola, muestra «Relevo · esperando cupo». Esc cancela la espera. La respuesta y las herramientas siguen en el chat; al terminar el turno, el cupo queda libre. Consulta la [guía para probarlo con dos terminales](docs/producto/EXTENSION-PI.md#probar-con-dos-terminales).
+
+Desde la TUI, `/relevo threads` abre el monitor del scheduler. También puedes elegir **Ver threads** en `/relevo`. La lista se actualiza cada dos segundos. Pulsa Tab para ver quién está en ejecución, esperando cupo, inactivo o pausado. Escribe para buscar dentro del filtro. Selecciona una fila con las flechas. Pulsa Ctrl+O para abrir su conversación en esta TUI o Enter para ver los detalles. Desde la ficha, Enter también abre la sesión si hay historial local. Los hijos de la skill muestran el nombre guardado en Pi cuando está disponible en este equipo.
+
+Usa `/resume` para ver en vivo la respuesta y la actividad de herramientas de un agente en curso y enviarle una corrección con Enter. Ctrl+C interrumpe el turno y permite continuar en el mismo chat. [Agentes en segundo plano](docs/producto/EXTENSION-PI.md#agentes-en-segundo-plano).
 
 ## Agentes con modelos reales
 

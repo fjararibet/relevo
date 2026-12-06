@@ -37,3 +37,18 @@ La extensión utiliza la [API de sesiones externas](../chapters/api.md#sesiones-
 2. Envía un mensaje en una de las TUI. El estado muestra «Relevo · esperando cupo» y el mensaje espera en el chat.
 3. Desde la otra TUI sube el máximo a uno. La primera muestra «Relevo · cupo activo» y recibe la respuesta en el chat. Al terminar, el servidor recupera el cupo.
 4. Repite la espera y pulsa Esc antes de devolver la capacidad. Comprueba que la solicitud sale de la cola. Al terminar, restablece los ajustes originales.
+
+## Agentes en segundo plano
+
+Desde el directorio de trabajo, envía el encargo al lanzador de Pi.
+
+```sh
+ruta=/ruta/al/repositorio/extensions/pi-live.py
+printf '%s\n' 'Investiga una línea de trabajo y resume su avance.' | "$ruta" spawn "$(uuidgen)"
+```
+
+El lanzador devuelve un ID `pi-live-…`. Pi ejecuta el encargo en segundo plano con el perfil y las herramientas del usuario, guarda el historial y libera el cupo al terminar. Para trabajar por rondas, añade `--continuo`. Cada ronda vuelve a solicitar un cupo. `"$ruta" pause ID` deja terminar la ronda en curso y `"$ruta" status ID` devuelve el estado y la última respuesta guardada.
+
+En `/relevo threads`, pulsa Tab para alternar entre **Todos**, **En ejecución**, **Esperando cupo**, **Inactivos** y **Pausados**. La búsqueda por nombre o ID se combina con el filtro elegido. «Esperando cupo» muestra a quienes ya solicitaron su próximo turno. «Inactivos» muestra sesiones a la espera de nuevas instrucciones.
+
+Abre `/resume` y busca el nombre del encargo. Pulsa Tab en el selector de Pi para incluir otros directorios. Si el agente está trabajando, entras directamente a su conversación y ves el texto y las herramientas en curso. Escribe y pulsa Enter para enviar una indicación al mismo proceso mediante el steer de Pi. El agente la incorpora en el siguiente punto en que Pi procesa mensajes. Ctrl+C interrumpe el trabajo actual y te devuelve la conversación para seguir escribiendo, con el borrador que tenías. Esc te devuelve al chat de origen y deja al agente trabajando. Ctrl+P pausa las rondas futuras. Los procesos iniciados con versiones anteriores conservan su vista de lectura. Si el agente termina mientras lo observas, Pi abre automáticamente la conversación para escribir. Ctrl+O desde el monitor abre el mismo historial.

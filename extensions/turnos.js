@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 
 // Una instancia de la extensión por sesión de Pi. Ningún prompt ni credencial del modelo sale hacia Relevo.
-export function coordinarTurnos(pi, api) {
+export function coordinarTurnos(pi, api, onStatus) {
   let session;
   let current;
   let closing = false;
@@ -21,12 +21,15 @@ export function coordinarTurnos(pi, api) {
       }
     }
     // Registrar primero en espera permite recuperar el número antes de solicitar capacidad.
-    session = await api("sessions", { client: "pi", label: ("Pi · " + basename(ctx.cwd)).slice(0, 120) });
+    const id = ctx.sessionManager.getSessionId();
+    const suffix = id.length <= 110 ? " · #" + id : "";
+    const label = ("Pi · " + basename(ctx.cwd)).slice(0, 120 - suffix.length) + suffix;
+    session = await api("sessions", { client: "pi", label });
     signal.throwIfAborted();
     return api(path(session.id, "turn"), { turn: session.turn });
   }
 
-  async function finish(slot, ctx) {
+  async function finish(slot, ctx, outcome) {
     clearTimeout(slot.pulse);
     try {
       if (!session) return;
@@ -42,7 +45,7 @@ export function coordinarTurnos(pi, api) {
           if (!active(error.view)) throw error;
         }
       }
-      session = await api(path(id, "release"), { turn, next: closing ? "done" : "idle" });
+      session = await api(path(id, "release"), { turn, ...(outcome ?? { next: closing ? "done" : "idle" }) });
     } catch (error) {
       session = undefined;
       if (!closing) warn(ctx, error);
@@ -66,8 +69,9 @@ export function coordinarTurnos(pi, api) {
     }, view.heartbeatMs);
   }
 
-  pi.on("turn_start", async (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
+  const worker = ctx => ctx.mode === "print" && onStatus && ctx.sessionManager.getSessionId() === process.env.RELEVO_LIVE_ID;
+  let workerFailure;
+  async function admit(ctx) {
     if (closing) { ctx.abort(); return; }
     const slot = { stop: new AbortController(), granted: false };
     current = slot;
@@ -76,6 +80,7 @@ export function coordinarTurnos(pi, api) {
       signal.throwIfAborted();
       let view = await request(ctx, signal);
       const turn = session.turn;
+      if (view.status === "queued") await onStatus?.(ctx, "queued");
       while (view.status === "queued" && view.turn === turn) {
         ctx.ui.setStatus("relevo", "Relevo · esperando cupo");
         view = await api("sessions/" + view.id + "?wait=10000", undefined, { signal, timeout: 15000 });
@@ -87,20 +92,38 @@ export function coordinarTurnos(pi, api) {
       slot.granted = true;
       ctx.ui.setStatus("relevo", "Relevo · cupo activo");
       keepAlive(slot, ctx, view);
+      await onStatus?.(ctx, "running");
     } catch (error) {
       // Pi registra los errores de extensiones y continúa. Abortar explícitamente impide enviar el prompt.
       if (!signal.aborted) { ctx.abort(); warn(ctx, error); }
     }
+  }
+  pi.on("turn_start", async (_event, ctx) => {
+    if (worker(ctx)) return endTurn(ctx);
+    if (ctx.mode === "tui") await admit(ctx);
+  });
+  // Pi ya guardó el encargo cuando prepara el contexto para el modelo. Así un
+  // hijo en su primera espera aparece en /resume antes de recibir el primer cupo.
+  pi.on("context", async (_event, ctx) => {
+    if (worker(ctx) && !current) await admit(ctx);
   });
 
-  async function endTurn(_event, ctx) {
+  async function endTurn(ctx, outcome) {
     const slot = current;
     if (!slot) return;
     current = undefined;
-    await finish(slot, ctx);
+    await finish(slot, ctx, outcome);
   }
-  pi.on("turn_end", endTurn);
-  pi.on("agent_end", endTurn);
+  pi.on("turn_end", async (event, ctx) => {
+    if (!worker(ctx)) return endTurn(ctx);
+    workerFailure = event.outcome === "completed" ? undefined : event.message.errorMessage || event.outcome;
+  });
+  pi.on("agent_end", (_event, ctx) => worker(ctx) ? undefined : endTurn(ctx));
+  pi.on("agent_settled", (event, ctx) => {
+    if (!worker(ctx)) return;
+    const error = workerFailure || (event.aborted ? "Turno interrumpido" : undefined);
+    return endTurn(ctx, error ? {next: "failed", error} : {next: "done"});
+  });
   pi.on("session_shutdown", async (_event, ctx) => {
     closing = true;
     if (current) {

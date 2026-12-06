@@ -159,6 +159,27 @@ if [ "$(echo "$session" | jq -r '.status == "running" and .turn == 1')" = true ]
 fi
 ```
 
+### Cliente npm para sesiones externas
+
+Con Node.js 20 o posterior, instala `relevo-ai` con `npm install relevo-ai`.
+El cliente usa `RELEVO_URL` (por defecto `http://127.0.0.1:3000`) y envía
+`RELEVO_TOKEN` como credencial Bearer cuando está configurada.
+
+```sh
+npx relevo-ai run --client script --label "Procesar lote" -- node lote.js
+```
+
+Desde JavaScript, abre una sesión con `await openSession({client: 'script'})`.
+Llama a `await withTurn(session, fn)` por cada unidad de trabajo. El ayudante
+espera en la cola y mantiene el latido hasta que termina `fn(signal)`.
+El trabajo debe atender la señal para detenerse si pierde el permiso.
+Cierra la sesión con `await cancel(session)` en un bloque `finally`.
+
+Para controlar el protocolo directamente, `waitTurn(session)` solicita el turno
+y espera con GET largo. Mientras se ejecuta el trabajo, llama a
+`heartbeat(session)` cada `heartbeatMs` y comprueba que el permiso sigue vigente.
+`release(session, next)` devuelve el cupo y actualiza `session.view`.
+
 ## Estado global
 
 `GET /api/state` devuelve un snapshot con estos campos:

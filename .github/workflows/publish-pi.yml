@@ -1,0 +1,42 @@
+name: Publicar relevo-pi
+# Publica cuando cambia la versión en extensions/package.json y esa versión aún no está en npm.
+on:
+  push:
+    branches: [main]
+    paths: ["extensions/package.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publicar-relevo-pi
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extensions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - name: Comprobar si la versión ya está publicada
+        id: version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "relevo-pi@$version" version >/dev/null 2>&1; then
+            echo "relevo-pi@$version ya está en npm; no hay nada que publicar."
+            echo "publicar=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publicar=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.publicar == 'true'
+        run: npm publish --access public
