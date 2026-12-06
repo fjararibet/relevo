@@ -10,7 +10,59 @@ export function coordinarTurnos(pi, api, onStatus) {
   const active = view => view.status === "running" || view.status === "cancelling";
   const warn = (ctx, error) => ctx.ui.notify("Relevo: " + error.message, "error");
 
+  const priorityEntry = "relevo-priority";
+  const savedPriority = ctx => ctx.sessionManager.getEntries()
+    .findLast(e => e.type === "custom" && e.customType === priorityEntry)?.data ?? 50;
+  // Serializar el registro y los cambios evita perder una edición durante el primer turno.
+  let pending = Promise.resolve();
+  let replaceSession;
+  function inOrder(action) {
+    const result = pending.then(action);
+    pending = result.catch(() => {});
+    return result;
+  }
+
+  pi.registerCommand("priority", {
+    description: "Elegir la prioridad de este chat en Relevo (0–100)",
+    async handler(args, ctx) {
+      if (ctx.mode !== "tui") return;
+      let raw = args.trim();
+      if (!raw) {
+        raw = await ctx.ui.input("Prioridad del chat · 0 más urgente, 100 menos urgente", String(savedPriority(ctx)));
+        if (raw === undefined) return;
+      }
+      raw = raw.trim();
+      if (!/^\d{1,3}$/.test(raw) || Number(raw) > 100) {
+        return ctx.ui.notify("Elige un número entero entre 0 y 100.", "warning");
+      }
+      const priority = Number(raw);
+      try {
+        await inOrder(async () => {
+          if (session) {
+            const id = session.id;
+            try {
+              await api("runs/" + id + "/priority", { priority });
+              replaceSession = undefined;
+            } catch (error) {
+              // Los servidores anteriores sólo aceptan la prioridad al registrar la sesión.
+              if (error.status !== 404 && error.status !== 409) throw error;
+              replaceSession = id;
+            }
+          }
+          pi.appendEntry(priorityEntry, priority);
+          ctx.ui.notify("Prioridad " + priority + (replaceSession ? " desde el próximo turno." : " para este chat."), "info");
+        });
+      } catch (error) { warn(ctx, error); }
+    },
+  });
+
   async function request(ctx, signal) {
+    if (session && replaceSession === session.id) {
+      try { await api(path(session.id, "cancel"), {}); }
+      catch (error) { if (error.status !== 404 && !(error.status === 409 && ["cancelled", "finished", "failed"].includes(error.view?.status))) throw error; }
+      session = undefined;
+      replaceSession = undefined;
+    }
     if (session) {
       try {
         return await api(path(session.id, "turn"), { turn: session.turn });
@@ -24,7 +76,7 @@ export function coordinarTurnos(pi, api, onStatus) {
     const id = ctx.sessionManager.getSessionId();
     const suffix = id.length <= 110 ? " · #" + id : "";
     const label = ("Pi · " + basename(ctx.cwd)).slice(0, 120 - suffix.length) + suffix;
-    session = await api("sessions", { client: "pi", label });
+    session = await api("sessions", { client: "pi", label, priority: savedPriority(ctx) });
     signal.throwIfAborted();
     return api(path(session.id, "turn"), { turn: session.turn });
   }
@@ -78,7 +130,7 @@ export function coordinarTurnos(pi, api, onStatus) {
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, slot.stop.signal]) : slot.stop.signal;
     try {
       signal.throwIfAborted();
-      let view = await request(ctx, signal);
+      let view = await inOrder(() => request(ctx, signal));
       const turn = session.turn;
       if (view.status === "queued") await onStatus?.(ctx, "queued");
       while (view.status === "queued" && view.turn === turn) {
