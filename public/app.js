@@ -199,7 +199,6 @@ for (const view of ["events", "runs"]) {
 // Modelos y credenciales
 // ---------------------------------------------------------------------------------------------------------------
 
-const credentialLabels = { api_key: "API key", oauth: "Sesión de suscripción", env: "Variable de entorno" };
 let credentialTimer;
 let credentialsLoaded = false;
 
@@ -225,41 +224,46 @@ async function credentialAction(path, data, feedback) {
   }
 }
 
-function providerRow(provider) {
+const credentialLabels = { api_key: "API key", oauth: "Suscripción", env: "Variable de entorno" };
+
+function providerCard(provider) {
   const feedback = byId("models-feedback");
-  const keyInput = element("input", {
-    type: "password", name: "key", autocomplete: "off", required: true,
-    placeholder: provider.credencial === "api_key" ? "Reemplazar clave" : "Pegar clave",
-  });
+  const connected = provider.credencial !== null;
+  const chip = element("span", { className: "chip" + (connected ? " ok" : ""), textContent: connected ? "Conectado · " + credentialLabels[provider.credencial] : "Sin credencial" });
+  const actions = element("div", { className: "provider-actions" });
+
+  const keyInput = element("input", { type: "password", name: "key", autocomplete: "off", required: true, placeholder: "Pegar API key" });
   keyInput.setAttribute("aria-label", "API key de " + provider.nombre);
-  const keyForm = element("form", {}, [element("div", { className: "inline" }, [keyInput, element("button", { type: "submit", textContent: "Guardar" })])]);
+  const keyForm = element("form", { hidden: true }, [element("div", { className: "inline" }, [keyInput, element("button", { type: "submit", textContent: "Guardar" })])]);
+  const keyButton = element("button", { type: "button", textContent: provider.credencial === "api_key" ? "Cambiar API key" : "Agregar API key" });
+  keyButton.addEventListener("click", () => {
+    keyButton.hidden = true;
+    keyForm.hidden = false;
+    keyInput.focus();
+  });
   keyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (await credentialAction("key", { provider: provider.id, key: keyInput.value }, feedback)) keyInput.value = "";
   });
-  let subscription;
-  if (provider.suscripcion === "permitida") {
-    subscription = element("button", { type: "button", textContent: "Iniciar sesión" });
-    subscription.addEventListener("click", () => credentialAction("login", { provider: provider.id }, feedback));
-  } else if (provider.suscripcion === "prohibida") {
-    subscription = element("span", { className: "muted", textContent: "No permitida", title: "El proveedor no permite usar la suscripción en herramientas de terceros." });
-  } else {
-    subscription = element("span", { className: "muted", textContent: "—" });
+  actions.append(keyButton, keyForm);
+
+  if (provider.suscripcion === "permitida" && provider.credencial !== "oauth") {
+    const login = element("button", { type: "button", textContent: "Iniciar sesión" });
+    login.addEventListener("click", () => credentialAction("login", { provider: provider.id }, feedback));
+    actions.append(login);
   }
-  const status = [credentialLabels[provider.credencial] ?? "Sin credencial"];
   if (provider.credencial === "api_key" || provider.credencial === "oauth") {
-    const logout = element("button", { type: "button", textContent: "Quitar" });
+    const logout = element("button", { type: "button", className: "quiet", textContent: "Quitar credencial" });
     logout.addEventListener("click", () => credentialAction("logout", { provider: provider.id }, feedback));
-    status.push(" ", logout);
+    actions.append(logout);
   }
-  const row = document.createElement("tr");
-  row.append(
-    element("td", { textContent: provider.nombre }),
-    element("td", {}, status),
-    element("td", {}, [keyForm]),
-    element("td", {}, [subscription]),
-  );
-  return row;
+  const card = element("article", { className: "provider" + (connected ? " connected" : "") }, [
+    element("div", { className: "provider-name", textContent: provider.nombre }), chip, actions,
+  ]);
+  if (provider.suscripcion === "prohibida") {
+    card.append(element("p", { className: "note", textContent: "Solo API key: el proveedor no permite usar la suscripción en herramientas de terceros." }));
+  }
+  return card;
 }
 
 function renderModels(providers) {
@@ -281,6 +285,8 @@ function renderLogin(login) {
   panel.hidden = !login;
   if (!login) return;
   const running = login.estado === "en_curso";
+  panel.classList.toggle("done", login.estado === "listo");
+  panel.classList.toggle("failed", login.estado === "error");
   byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + login.proveedor;
   const items = login.eventos.map((event) => {
     if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), event.instructions ? ". " + event.instructions : ""]);
@@ -314,7 +320,7 @@ async function refreshCredentials() {
     const data = await request("credentials");
     credentialsLoaded = true;
     if (renderChanged("providers", data.proveedores)) {
-      byId("providers-body").replaceChildren(...data.proveedores.map(providerRow));
+      byId("providers").replaceChildren(...data.proveedores.map(providerCard));
       renderModels(data.proveedores);
     }
     if (renderChanged("login", data.login)) renderLogin(data.login);

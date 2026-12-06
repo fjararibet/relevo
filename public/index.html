@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#153e35">
+  <meta name="theme-color" content="#161227">
   <title>Panel de agentes · Pi Durable</title>
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
@@ -19,7 +19,7 @@
     <h1>Panel de agentes</h1>
     <section class="capacity" aria-labelledby="capacity-title">
       <div>
-        <h2 id="capacity-title">Capacidad</h2>
+        <p class="eyebrow" id="capacity-title">Capacidad</p>
         <div class="metrics">
           <div><strong id="occupied">—</strong><span>Ocupados</span></div>
           <div><strong id="available">—</strong><span>Disponibles</span></div>
@@ -74,11 +74,12 @@
     </div>
 
     <section class="card models" aria-labelledby="models-title">
-      <h2 id="models-title">Modelos y credenciales</h2>
-      <p class="note">Las credenciales se guardan en <code>DATA_DIR/credenciales.json</code> (permisos 0600), fuera del repositorio y de las bases durables. Esta página solo ve si existen y de qué tipo son.</p>
-      <div class="table-wrap">
-        <table aria-label="Proveedores"><thead><tr><th>Proveedor</th><th>Credencial</th><th>API key</th><th>Suscripción</th></tr></thead><tbody id="providers-body"></tbody></table>
-      </div>
+      <header>
+        <p class="eyebrow">Agentes reales</p>
+        <h2 id="models-title">Modelos y credenciales</h2>
+        <p>Se guardan en <code>DATA_DIR/credenciales.json</code>, fuera del repositorio y de las bases durables. La página solo sabe si existen y de qué tipo son.</p>
+      </header>
+      <div class="providers" id="providers"></div>
       <div id="login-panel" class="login" hidden aria-live="polite">
         <h3 id="login-title"></h3>
         <ul id="login-events"></ul>
