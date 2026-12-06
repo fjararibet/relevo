@@ -93,10 +93,10 @@ Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para e
 
 | Documento | Qué responde |
 |---|---|
-| [`REQUISITOS.md`](REQUISITOS.md) | **Qué construimos.** Definiciones, requisitos y criterios de aceptación del MVP |
+| [`docs/producto/PRODUCTO.md`](docs/producto/PRODUCTO.md) | **Qué es y qué hace hoy.** Definiciones, lo que hace el producto y cómo se comprobó |
 | [`docs/`](docs/chapters/index.md) | **Cómo se usa.** Guía de inicio, referencia HTTP, políticas y API del scheduler. Se publica como sitio en `docs/site/` |
 | [`docs/producto/IDEA.md`](docs/producto/IDEA.md) | **Qué es y cómo se presenta.** Propuesta, uso desde otra aplicación, demo, pitch y siguientes pasos |
-| [`docs/producto/DECISIONES.md`](docs/producto/DECISIONES.md) | **Por qué es así.** Cada decisión de diseño con su razón, validaciones, competencia, riesgos y respuestas para el jurado |
+| [`docs/producto/BACKLOG.md`](docs/producto/BACKLOG.md) | **Qué falta.** Lo pendiente, con la decisión tomada sobre cada punto |
 | [`validacion/`](validacion/) | Simulador de políticas (`sim.py`) y benchmark de Pi Durable, con sus resultados |
 
 ## Monitor local de Ciruela

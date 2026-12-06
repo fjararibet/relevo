@@ -15,7 +15,7 @@ import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission }
  *
  * ## Modelo de ejecución
  *
- * Una **ejecución** es una conversación de Pi Durable. Como dice REQUISITOS.md, un **paso** es una llamada al modelo o
+ * Una **ejecución** es una conversación de Pi Durable. Un **paso** es una llamada al modelo o
  * una ronda de herramientas. Los pasos impares son llamadas y los pares, rondas. Cada paso necesita su propio
  * **permiso** (`grant`), así que el modelo nunca encadena una ronda sin otro permiso:
  *
@@ -231,7 +231,7 @@ export type AdapterOptions = {
 /**
  * Guion de un agente de prueba. El mismo `SimSpec` produce siempre las mismas llamadas, argumentos y duraciones.
  *
- * Pasos (1-based), según REQUISITOS.md: los impares son llamadas al modelo y los pares, rondas de herramientas.
+ * Pasos (1-based): los impares son llamadas al modelo y los pares, rondas de herramientas.
  * - `steps`: pasos totales. Si `steps` es impar, la última llamada al modelo responde texto. Si es par, la ejecución
  *   termina al cerrar la última ronda de herramientas, sin otra llamada al modelo.
  * - `seed`: semilla de las duraciones.

@@ -1,6 +1,6 @@
 /**
  * Clasifica el error de un modelo: `true` si se resuelve esperando (límite de uso, 429, saturación o fallo pasajero
- * del proveedor). El scheduler lo trata como espera durable y no como fallo (REQUISITOS.md, requisito 8).
+ * del proveedor). El scheduler lo trata como espera durable y no como fallo.
  */
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
