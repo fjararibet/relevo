@@ -91,9 +91,10 @@ strong { font-weight: 800; }
 @keyframes vuelta { 0%, 100% { opacity: 0; } 4%, 96% { opacity: 1; } }
 a { pointer-events: auto; color: var(--burdeos); text-decoration-thickness: 6px; text-underline-offset: 14px; }
 
-#demo { padding: 0 0 80px; }
-#demo video { display: block; width: 100%; height: 100%; object-fit: contain; }
-#demo.en video { pointer-events: auto; }
+#demo { padding: 0; }
+#demo video { display: block; width: 100%; height: 100%; object-fit: cover; }
+#demo.en video { animation: none; }
+#demo.en ~ :is(.marca, .reloj, .notas-panel) { display: none; }
 
 /* Portada y final: solo el nombre. La marca de la esquina sobra. */
 .portada h1 { margin-top: 300px; font-size: 300px; line-height: 1; }

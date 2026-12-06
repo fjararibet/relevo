@@ -40,7 +40,7 @@ En la mesa habla una persona y otra maneja el teclado.
 | Qué | Cómo |
 |---|---|
 | Deck | `npm start` y abrir `http://localhost:3000/pitch.html`. También funciona abierto como archivo o desde un sitio estático: el deck ya no habla con el scheduler. |
-| Demo real | El video empieza al entrar a la escena 7. Los controles permiten pausarlo o repetirlo. |
+| Demo real | El video empieza al entrar a la escena 7. Espacio pausa o reanuda el video. |
 | Equipo | Tecla **A**: los nombres aparecen en el cierre. |
 | Avanzar | **→** muestra lo siguiente y después pasa de escena. **←** retrocede. También sirve tocar la pantalla. En el final, **→** ya no avanza. |
 | Ir a una escena | Teclas **1** a **9**. La **1** es la portada y la **9** el final, las dos solo con el nombre. La **0** (qué sigue) es un anexo para las preguntas. |

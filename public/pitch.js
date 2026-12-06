@@ -48,7 +48,7 @@
   function alEntrar(escena) {
     if (escena.id === "demo") {
       videoDemo.currentTime = 0;
-      videoDemo.play().catch(() => {}); // Los controles permiten iniciarlo si el navegador bloquea la reproducción.
+      videoDemo.play().catch(() => {}); // Espacio permite iniciarlo si el navegador bloquea la reproducción.
     }
     for (const cifra of escena.querySelectorAll("[data-cuenta]")) contar(cifra, 0, Number(cifra.dataset.cuenta), 1100);
     for (const otra of escenas) otra.classList.remove("gira");
@@ -117,7 +117,14 @@
     if (evento.target.closest?.("input, dialog")) return;
     if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
     const tecla = evento.key.toLowerCase();
-    if (evento.target === videoDemo && [" ", "enter"].includes(tecla)) return;
+    if (tecla === " " && escenas[actual].id === "demo") {
+      evento.preventDefault();
+      if (!evento.repeat) {
+        if (videoDemo.paused) videoDemo.play().catch(() => {});
+        else videoDemo.pause();
+      }
+      return;
+    }
     if (["arrowright", "pagedown"].includes(tecla)) { evento.preventDefault(); adelante(); }
     else if (["arrowleft", "pageup"].includes(tecla)) { evento.preventDefault(); atras(); }
     else if (tecla === " " || tecla === "enter") { evento.preventDefault(); if (!evento.repeat) accion(); }
@@ -134,7 +141,7 @@
 
   // Sin teclado: tocar la derecha avanza y la izquierda retrocede.
   lienzo.addEventListener("click", evento => {
-    if (evento.target.closest("dialog, button, a, input, video")) return;
+    if (evento.target.closest("dialog, button, a, input")) return;
     if (evento.clientX > innerWidth * 0.3) adelante();
     else atras();
   });
