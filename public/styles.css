@@ -224,6 +224,7 @@ td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 td:first-child, #events-body td:nth-child(3) { font-family: ui-monospace, monospace; font-size: .82rem; color: var(--label); }
 .empty { padding: 18px 12px 0; }
 .pager { margin-top: 14px; gap: 12px; justify-content: flex-end; font-size: .85rem; color: var(--muted); }
+.older { margin: 10px 0 0; text-align: right; font-size: .85rem; color: var(--muted); }
 #wake-form { margin: 18px 0; max-width: 430px; }
 [hidden] { display: none !important; }
 

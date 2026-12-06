@@ -147,6 +147,10 @@ Con `preempt: false`, una ejecución conserva su cupo hasta terminar o entrar en
 
 Una [pausa manual](api.md#consultar-y-despertar) tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.
 
+La prioridad de una ejecución se puede [cambiar](api.md#cancelar-y-cambiar-la-prioridad) mientras no haya terminado. La comparación usa siempre la prioridad vigente: una ejecución en cola recién promovida desplaza en el siguiente punto seguro de la que tiene el cupo, y una ejecución en curso a la que se le baja la prioridad cede en su siguiente punto seguro si en la cola hay otra mejor.
+
+Durante un [drenado](api.md#drenar-antes-de-reiniciar) no se entrega ningún paso: cada ejecución en curso cede al terminar el suyo, sin comparación y sin contar como desplazamiento.
+
 Dos cesiones no dependen de `preempt`. Una ejecución cede en su punto seguro si [sobran ejecuciones activas](#cuando-sobran-ejecuciones-activas) y no está entre las más urgentes, o si una [reserva](#5-reservas) ya no le permite ocupar su cupo.
 
 ### Rotación
@@ -169,6 +173,7 @@ Con un cupo, tres ejecuciones listas de igual prioridad y `quantum: 1`, el orden
 | Ceder ante una ejecución en cola de menor prioridad. | Rotar por `quantum`. |
 | Ceder ante una ejecución en cola con mejor valor en un criterio de `order`. | Ceder por un recorte de cupos o por una reserva. |
 | Ceder el turno a otro tramo en reparto ponderado. | Entrar en espera o repetir un paso tras un reinicio. |
+| | Ceder por un drenado. |
 
 Ejemplo con un cupo y `maxPreemptions: 1`: una ejecución de prioridad 100 con tres pasos cede ante la primera de prioridad 0 que llega. Cuando llega una segunda, conserva el cupo hasta terminar y la segunda espera.
 
@@ -187,11 +192,12 @@ No todas las vueltas a la cola siguen `resume`:
 | --- | --- |
 | Desplazada por otra ejecución | Según `resume`. |
 | Cede por un recorte de cupos o por una reserva | Según `resume`. |
-| Cede tras reconciliar un paso interrumpido por un reinicio | Según `resume`. |
+| Cede tras reconciliar un paso interrumpido por un reinicio o por un error de Pi Durable | Según `resume`. |
+| Cede por un drenado | Siempre su lugar original. |
 | Rota por `quantum` | Siempre al final. |
 | Despierta de una espera | Siempre al final. |
 | Se reanuda tras una pausa manual | Siempre al final. |
-| Repite un paso interrumpido por un reinicio | Siempre su lugar original. |
+| Repite un paso interrumpido por un reinicio o por un error de Pi Durable | Siempre su lugar original. |
 
 Ejemplo con un cupo: A y B tienen prioridad 100 y A corre el primero de sus dos pasos. Llega U con prioridad 0. Con `original`, el orden es A1, U1, A2, B1. Con `tail`, es A1, U1, B1, A2.
 
