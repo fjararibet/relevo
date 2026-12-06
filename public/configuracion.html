@@ -32,6 +32,14 @@ a { color: #d4c5ee; }
 .note { font-size: 13px; }
 .empty { padding: 28px 0; color: #c4c3c8; }
 .chip { display: inline-block; padding: 4px 8px; background: #35353b; border-radius: 5px; font-size: 12px; }
+.chip.warn { background: #4b3c25; color: #f5d9a8; }
+.tool-group + .tool-group { margin-top: 16px; }
+.tool-group h3 { margin: 0 0 6px; font-size: 14px; }
+.tool-list { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
+.tool-list dt { font-family: ui-monospace, SFMono-Regular, monospace; overflow-wrap: anywhere; }
+.tool-list dd { margin: 0; color: #c6c5cb; overflow-wrap: anywhere; }
+#tools code { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .tool-list { grid-template-columns: 1fr; } .tool-list dd { margin-bottom: 6px; } }
 .flash { color: #d6c3fd; margin: 0; overflow-wrap: anywhere; }
 .flash:empty { display: none; }
 .flash.error { color: #f3a6ad; }
@@ -281,6 +289,12 @@ legend small { margin-right: 4px; color: #ceb8fa; }
       <h2 id="providers-title">Proveedores</h2>
       <p class="note">Conecta las cuentas con las que los agentes llaman a un modelo real. Las credenciales quedan en esta máquina, fuera del repositorio, y al lanzar una ejecución solo se ofrecen los modelos que cada cuenta puede usar.</p>
       <div id="providers"></div>
+    </section>
+
+    <section class="card" id="herramientas" aria-labelledby="tools-title">
+      <h2 id="tools-title">Herramientas de los agentes</h2>
+      <p class="note">Lo que un agente puede hacer además de responder. Las habilita quien instala el scheduler, en un archivo de esta máquina. Aquí solo se consultan.</p>
+      <div id="tools" aria-live="polite"><p class="note">Consultando…</p></div>
     </section>
     </div>
 
@@ -577,6 +591,57 @@ document.addEventListener("DOMContentLoaded", () => {
   // Otra pestaña o una ejecución pueden haber cambiado el estado (por ejemplo, un modelo rechazado): se relee al volver.
   window.addEventListener("focus", providers.refresh);
   window.addEventListener("online", providers.refresh);
+
+  // --- Herramientas ---------------------------------------------------------------------------------------------
+
+  // Los nombres y descripciones de un servidor MCP vienen de fuera: se escriben como texto, nunca como HTML.
+  function node(tag, text, className) {
+    const element = document.createElement(tag);
+    if (text !== undefined) element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  }
+
+  function toolGroup(title, tools, status) {
+    const group = node("div", undefined, "tool-group");
+    const heading = node("h3", title);
+    if (status) heading.append(" ", node("span", status.text, "chip" + (status.warn ? " warn" : "")));
+    group.append(heading);
+    if (status?.detail) group.append(node("p", status.detail, "note"));
+    if (tools.length) {
+      const list = node("dl", undefined, "tool-list");
+      for (const tool of tools) list.append(node("dt", tool.name), node("dd", tool.description));
+      group.append(list);
+    }
+    return group;
+  }
+
+  async function loadTools() {
+    const box = $("tools");
+    let data;
+    try {
+      data = await api("/api/tools");
+    } catch (error) {
+      box.replaceChildren(node("p", "No se pudieron consultar las herramientas: " + error.message, "note"));
+      return;
+    }
+    const from = (source) => data.tools.filter((tool) => tool.source === source);
+    const groups = [toolGroup("Del scheduler", from("scheduler"))];
+    if (from("pi").length) groups.push(toolGroup("De Pi Durable", from("pi")));
+    for (const server of data.servers) {
+      groups.push(toolGroup("Servidor MCP " + server.name, from("mcp:" + server.name), server.connected
+        ? { text: "Conectado" }
+        : { text: "Sin conexión", warn: true, detail: server.error ?? "El servidor no respondió al arrancar." }));
+    }
+    const where = node("p", undefined, "note");
+    const opened = data.tools.length > 1 || data.servers.length > 0;
+    where.append(opened ? "Se configuran en " : "No hay más herramientas habilitadas. Para abrir archivos, comandos o servidores MCP, crea ",
+      node("code", data.config), opened ? " y rigen tras reiniciar el servicio. Cada ejecución que las usa trabaja en su propia carpeta dentro de " : " y reinicia el servicio.");
+    if (opened) where.append(node("code", data.workspaces), ".");
+    box.replaceChildren(...groups, where);
+  }
+  loadTools();
+  window.addEventListener("focus", loadTools);
 
   window.addEventListener("online", sync);
   render();

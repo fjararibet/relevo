@@ -35,6 +35,14 @@ const builtIn = {
   }}),
 } satisfies Record<string, () => unknown>;
 
+/** Descripción para las personas. Al modelo le llega la de Pi Durable, en inglés. */
+const builtInSummary: Record<keyof typeof builtIn, string> = {
+  read: 'Lee archivos de texto e imágenes.',
+  write: 'Crea un archivo o reemplaza su contenido.',
+  edit: 'Modifica partes de un archivo.',
+  bash: 'Ejecuta comandos en la máquina del scheduler, con el usuario del servicio.',
+};
+
 export type BuiltInTool = keyof typeof builtIn;
 
 export interface ToolsConfig {
@@ -144,7 +152,7 @@ export async function openToolbox(config: ToolsConfig): Promise<Toolbox> {
   for (const name of config.tools) {
     const tool = builtIn[name]() as ToolRegistration;
     registrations.push(tool);
-    catalog.push({name: tool.name, description: firstLine(tool.description), source: 'pi'});
+    catalog.push({name: tool.name, description: builtInSummary[name], source: 'pi'});
   }
   const connections = Object.entries(config.mcpServers).map(([name, server]) => new McpConnection(name, server));
   await Promise.all(connections.map(connection => connection.open()));
