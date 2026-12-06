@@ -173,3 +173,5 @@ En una instancia de ejemplo (`SAMPLE_FLEET=1`), abre `/ciruela.html` y seleccion
 - **Preparar reunión** inicia tareas simuladas y muestra los controles del host. Elige el objetivo de CPU y el mínimo de RAM disponible, y pulsa **Aplicar límites**. **Terminar reunión y restaurar recursos** recupera los valores anteriores y deja terminar las tareas pendientes.
 
 Los dos primeros ejemplos restauran la política anterior al acabar, salvo que se haya cambiado entretanto. En el tercero el host mide la presión real del equipo. Los objetivos regulan cuántos pasos admite el scheduler. No imponen cuotas de CPU o memoria al proceso del sistema operativo.
+
+**Reiniciar demo** detiene los trabajos del ejemplo seleccionado, descarta su solicitud pendiente y recupera los límites anteriores si había una reunión en curso. El historial sigue disponible en «Todos los estados».

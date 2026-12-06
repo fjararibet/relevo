@@ -50,6 +50,24 @@ export function scenarios(scheduler:Scheduler, changed:()=>void) {
     scheduler.setResourceTargets(scene.before);scene.restored=true;changed()
   }
   function start(kind:unknown,priority?:unknown,ticket?:unknown){
+    if(kind==='reset'){
+      const s=scene
+      if(!s)return
+      // Desactivar la reposición de trabajo antes de cancelar o restaurar los cupos.
+      const restoreLimits=s.active&&s.kind==='meeting'&&!s.restored
+      s.active=false
+      const owned=new Set(s.background)
+      if(s.incident)owned.add(s.incident)
+      const state=scheduler.snapshot()
+      const live=state.runs.filter(r=>owned.has(r.id)&&!['finished','failed','cancelled'].includes(r.status))
+      // Vaciar primero la cola evita conceder pasos innecesarios al liberar un cupo.
+      live.sort((a,b)=>Number(a.status==='running')-Number(b.status==='running'))
+      for(const r of live)scheduler.cancel(r.id)
+      if(restoreLimits)scheduler.setResourceTargets(s.before)
+      scene=null;finish()
+      if(state.draining&&!state.queue.some(r=>!owned.has(r.id))&&!state.runs.some(r=>!owned.has(r.id)&&['running','cancelling'].includes(r.status)))scheduler.setDrain(false)
+      return
+    }
     if(kind==='assign'){
       const s=scene
       if(!s?.active||!s.pendingIncident||s.pendingIncident!==ticket||!s.request)throw Error('Esta solicitud ya no espera prioridad.')
@@ -75,5 +93,12 @@ export function scenarios(scheduler:Scheduler, changed:()=>void) {
       schedule();changed()
     }catch(err){finish();throw err}
   }
-  return {start,schedule,state:()=>scene,close(){if(scene?.active&&scene.kind==='meeting'&&!scene.restored)restore();finish()}}
+  // Una solicitud sin admitir puede sobrevivir a una actualización del servidor.
+  function recoverInbox(s:Scene){
+    if(!s?.active||s.kind!=='incident'||!s.pendingIncident||!s.request||s.incident||!Array.isArray(s.background))return
+    if(!s.background.length||!s.background.every(id=>scheduler.status(id)==='finished'))return
+    original=scheduler.getPolicy();applied=recipes.find(p=>p.id==='resume-first')!.policy
+    scene=s;scheduler.setPolicy(applied);changed()
+  }
+  return {start,schedule,recoverInbox,state:()=>scene,close(){if(scene?.active&&scene.kind==='meeting'&&!scene.restored)restore();finish()}}
 }

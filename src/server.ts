@@ -25,7 +25,7 @@ await mkdir(directory, {recursive:true});
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const observeHost = createHostMonitor();
 let demo:ReturnType<typeof scenarios>|undefined;
-const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state()}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
+const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state(),canResetDemo:true}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
 // Quien mira el estado se entera de cada cambio sin preguntar. El scheduler y las credenciales se crean después.
 const avisos: Avisos = new Avisos({state, host: () => ({host: observeHost(), resources: scheduler.resources()})});
 const ended = new Set(['finished', 'failed', 'cancelled']);
@@ -78,7 +78,12 @@ if (process.env.SAMPLE_FLEET === '1') {
       agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
   }
 }
-if(process.env.SAMPLE_FLEET==='1')demo=scenarios(scheduler,()=>avisos.changed());
+const demoInbox=join(directory,'demo-pendiente.json');
+if(process.env.SAMPLE_FLEET==='1'){
+  demo=scenarios(scheduler,()=>avisos.changed());
+  const inbox=await readFile(demoInbox,'utf8').catch((err:NodeJS.ErrnoException)=>{if(err.code!=='ENOENT')throw err;return null});
+  if(inbox){demo.recoverInbox(JSON.parse(inbox));await rm(demoInbox)}
+}
 const server = createHttp({
   scenario:demo?.start,
   sessions: scheduler,
@@ -135,6 +140,8 @@ async function stop() {
   stopping = true;
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
   // Disconnect clients before disposing of the scheduler they read.
+  const pendingDemo=demo?.state();
+  if(pendingDemo?.pendingIncident)await writeFile(demoInbox,JSON.stringify(pendingDemo),{mode:0o600});
   demo?.close();
   avisos.close();
   scheduler.closeWaits();
