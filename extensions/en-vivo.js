@@ -1,3 +1,4 @@
+import { recibirControl } from "./control-vivo.js";
 import { publicarActividad, seguirSesion } from "./vista-viva.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { basename, join } from "node:path";
@@ -11,6 +12,15 @@ const launcher = fileURLToPath(new URL("./pi-live.py", import.meta.url));
 const jobId = /^pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function iniciarSesionViva(pi) {
+  // El cambio de sesión crea otra instancia de la extensión en este proceso.
+  const draftKey = Symbol.for("relevo.pi.borrador");
+  pi.on("session_start", (_event, ctx) => {
+    const draft = process[draftKey];
+    if (draft && ctx.mode === "tui" && ctx.sessionManager.getSessionFile() === draft.path) {
+      ctx.ui.setEditorText(draft.text);
+      delete process[draftKey];
+    }
+  });
   // Pi abre el JSONL elegido una vez que su escritor de fondo ha terminado.
   pi.on("session_before_switch", async (event, ctx) => {
     if (ctx.mode !== "tui" || event.reason !== "resume" || !event.targetSessionFile) return;
@@ -28,7 +38,10 @@ export function iniciarSesionViva(pi) {
       if (!await active()) return;
       const finished = await seguirSesion(ctx, event.targetSessionFile, join(getAgentDir(), "relevo-jobs", "live", id),
         active, () => exec("python3", [launcher, "pause", id]));
-      if (finished) return;
+      if (finished) {
+        if (finished.text) process[draftKey] = { path: event.targetSessionFile, text: finished.text };
+        return;
+      }
     } catch (error) { ctx.ui.notify(error.message, "error"); }
     return { cancel: true };
   });
@@ -37,6 +50,7 @@ export function iniciarSesionViva(pi) {
   const dir = process.env.RELEVO_LIVE_DIR;
   if (!jobId.test(id) || !dir) return;
   const owns = ctx => ctx.mode === "print" && ctx.sessionManager.getSessionId() === id;
+  recibirControl(pi, dir, owns);
   publicarActividad(pi, dir, owns);
   const marker = join(dir, "continuo");
   let last = {};

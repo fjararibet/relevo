@@ -1,6 +1,7 @@
+import { enviarControl } from "./control-vivo.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, wrapTextWithAnsi, truncateToWidth } from "@earendil-works/pi-tui";
-import { readFile, stat } from "node:fs/promises";
+import { Editor, Key, matchesKey, wrapTextWithAnsi, truncateToWidth } from "@earendil-works/pi-tui";
+import { readFile, readlink, stat } from "node:fs/promises";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -66,6 +67,27 @@ export function seguirSesion(ctx, path, dir, active, pause) {
   return ctx.ui.custom((tui, theme, keys, done) => {
     let stopped = false, timer, size = -1, history = "", activity = "", status = "", error = "";
     let nextCheck = 0, offset = 0, paused = false;
+    const color = name => text => theme.fg(name, text);
+    const input = new Editor(tui, {
+      borderColor: color("borderMuted"),
+      selectList: { selectedPrefix: color("accent"), selectedText: color("accent"), description: color("muted"),
+        scrollInfo: color("dim"), noMatch: color("dim") },
+    });
+    let connected = false, sending = false, notice = "";
+    async function send(action, text) {
+      if (sending) return;
+      sending = true;
+      try {
+        await enviarControl(dir, action, text);
+        if (action === "steer") input.addToHistory(text);
+        notice = action === "steer" ? "Instrucción enviada a Pi" : "Interrupción solicitada";
+      } catch (cause) {
+        if (action === "steer") input.setText(text);
+        notice = "Sin confirmación de Pi · " + clean(cause.message);
+      }
+      finally { sending = false; if (!stopped) tui.requestRender(); }
+    }
+    input.onSubmit = text => { if (text.trim()) void send("steer", text); };
     async function refresh() {
       try {
         const info = await stat(path);
@@ -82,7 +104,8 @@ export function seguirSesion(ctx, path, dir, active, pause) {
         status = state?.status === "queued" ? "Esperando cupo" : "En vivo";
         if (Date.now() >= nextCheck) {
           nextCheck = Date.now() + 1500;
-          if (!await active() && !stopped) { done(true); return; }
+          if (!await active() && !stopped && !sending) { done({ text: input.getExpandedText() }); return; }
+          connected = await readlink(join(dir, "control")).then(() => true, () => false);
         }
         error = "";
       } catch (cause) { error = clean(cause.message); }
@@ -91,23 +114,33 @@ export function seguirSesion(ctx, path, dir, active, pause) {
     void refresh();
     return {
       render(width) {
-        const height = Math.max(1, tui.terminal.rows - 7);
+        const editor = connected ? input.render(width) : [];
+        const height = Math.max(1, tui.terminal.rows - 7 - editor.length);
         const body = wrapTextWithAnsi([history, activity].filter(Boolean).join("\n\n"), Math.max(1, width));
         offset = Math.min(offset, Math.max(0, body.length - height));
         const end = body.length - offset;
         return [theme.fg("accent", "Relevo · " + (status || "En vivo")),
           ...body.slice(Math.max(0, end - height), end),
-          truncateToWidth(error || (paused ? "Rondas pausadas · Esc Volver" : "↑↓ Desplazar · p Pausar después de la ronda · Esc Volver"), width)];
+          ...editor,
+          truncateToWidth(error || notice || (paused ? "Rondas pausadas" : ""), width),
+          truncateToWidth(connected ? "Enter Enviar · Ctrl+C Interrumpir · Ctrl+P Pausar rondas · Esc Volver" :
+            "↑↓ Desplazar · p Pausar rondas · Esc Volver", width)];
       },
+      get focused() { return input.focused; },
+      set focused(value) { input.focused = value; },
       handleInput(key) {
+        if (sending) return;
+        if (connected && matchesKey(key, Key.ctrl("c"))) { void send("abort"); return; }
         if (keys.matches(key, "tui.select.cancel")) return done(false);
-        if (matchesKey(key, Key.up)) offset++;
-        if (matchesKey(key, Key.down)) offset = Math.max(0, offset - 1);
-        if (key === "p" && !paused) void pause().then(() => { paused = true; tui.requestRender(); })
-          .catch(cause => ctx.ui.notify(cause.message, "error"));
+        if (matchesKey(key, Key.pageUp) || (!connected && matchesKey(key, Key.up))) offset += connected ? 8 : 1;
+        else if (matchesKey(key, Key.pageDown) || (!connected && matchesKey(key, Key.down))) offset = Math.max(0, offset - (connected ? 8 : 1));
+        else if ((connected ? matchesKey(key, Key.ctrl("p")) : key === "p") && !paused) {
+          void pause().then(() => { paused = true; notice = "Rondas pausadas"; tui.requestRender(); })
+            .catch(cause => ctx.ui.notify(cause.message, "error"));
+        } else if (connected) { notice = ""; input.handleInput(key); }
         tui.requestRender();
       },
-      invalidate() {},
+      invalidate() { input.invalidate(); },
       dispose() { stopped = true; clearTimeout(timer); },
     };
   });
