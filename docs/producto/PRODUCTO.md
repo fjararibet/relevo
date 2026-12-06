@@ -43,7 +43,7 @@ Reparte turnos entre agentes de IA en una sola máquina: lo urgente pasa primero
 
 Interfaces:
 
-- **Ciruela** (`/ciruela.html`): la vista «Flota», con las ejecuciones en vivo y sus controles, y la vista «Configuración», con la política, los proveedores y las herramientas.
+- **Relevo** (`/relevo.html`): la vista «Flota», con las ejecuciones en vivo y sus controles, y la vista «Configuración», con la política, los proveedores y las herramientas.
 - **Panel anterior** (`/`): lanzar lotes, historial y un escenario de prueba.
 - **Salas de demo** (`/presentar.html`, `/presentar-pi.html`).
 - **Panel en Pi** (`extensions/relevo.js`): ajusta los cupos y los objetivos de la máquina desde la terminal de Pi.

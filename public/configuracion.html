@@ -7,7 +7,7 @@
 <script src="/tema.js"></script>
 <link rel="stylesheet" href="/tema.css">
 <style>
-/* Base de Ciruela (ciruela.html): mismos colores, tipografías, tarjetas y botones. */
+/* Base de Relevo (relevo.html): mismos colores, tipografías, tarjetas y botones. */
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -253,8 +253,16 @@ main {max-width:1440px}
 }
 @media(min-width:1000px){.groups .order{width:min(66%,660px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px}.groups .order button{width:29px}.groups .order li{gap:5px}}
 #resources-form,#resources-wait{grid-column:1/-1}
-.cpu-control{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.cpu-control label{font-weight:600}.cpu-control input{padding:0;flex:1;min-width:100px;accent-color:var(--tema-accent, #cdb8fc)}.cpu-control output{width:85px;text-align:right;font-variant-numeric:tabular-nums}
-@media(min-width:800px){#resources-form{display:flex;flex-wrap:wrap;align-items:center;border-top:1px solid var(--tema-line, #404146);padding-top:12px;margin-top:6px}.cpu-control{flex:1}.hostPanel #host-options{width:100%;order:2}.fields{grid-template-columns:repeat(3,1fr)}}
+#resources-form{border-top:1px solid var(--tema-line,#404146);padding-top:14px}
+.limitSliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.limitSliders>div{display:grid;grid-template-columns:1fr auto;align-content:start;align-items:baseline;gap:5px 8px}
+.limitSliders label{font-weight:600}.limitSliders output{font-variant-numeric:tabular-nums}
+.limitSliders input,.limitSliders small{grid-column:1/-1}.limitSliders input{width:100%;margin:0;padding:0;min-height:28px;accent-color:#4889cc}
+#ram-target{accent-color:#a076c9}#slots-target{accent-color:#399374}
+.limitSliders small{font:13px/1.4 system-ui;letter-spacing:normal}
+.slotFloor{margin:12px 0}.slotFloor summary{cursor:pointer}.slotFloor label{margin-top:8px}.slotFloor input{max-width:7em}
+@media(max-width:760px){.limitSliders{grid-template-columns:1fr;gap:14px}}
+@media(min-width:800px){.fields{grid-template-columns:repeat(3,1fr)}}
 .rulesShortcut {display:none}
 @media(max-width:700px){.rulesShortcut {display:inline-block;margin-top:6px;padding-block:4px}.rules {scroll-margin-top:12px}}
 </style>
@@ -267,7 +275,7 @@ main {max-width:1440px}
   <header>
     <div class="brand"><span class="logo" aria-hidden="true">≋</span> Relevo</div>
     <nav class="tabs" aria-label="Vistas de Relevo">
-      <a href="/ciruela.html">Flota</a>
+      <a href="/relevo.html">Flota</a>
       <a href="/configuracion.html" aria-current="page">Configuración</a>
     </nav>
     <div class="liveActions"><button type="button" data-cambiar-tema aria-pressed="false">☼ Modo claro</button></div>
@@ -280,7 +288,7 @@ main {max-width:1440px}
   <p id="connection-note" role="status" hidden></p>
 
       <section class="hostPanel" aria-labelledby="resources-title">
-        <div class="hosthead"><h2 id="resources-title">Host local</h2><button type="button" id="host-toggle" aria-expanded="false" aria-controls="host-options">Editar límites</button></div>
+        <div class="hosthead"><h2 id="resources-title">Host local</h2></div>
         <div class="readings">
           <div><small>CUPOS OCUPADOS</small><h3 id="occupied">—</h3></div>
           <div><small>EFECTIVOS / TECHO</small><h3 id="effective">—</h3></div>
@@ -290,22 +298,20 @@ main {max-width:1440px}
         <p class="note" id="limit-reason" role="status"></p>
         <p class="empty" id="resources-wait">Esperando conexión.</p>
         <form id="resources-form" hidden>
-          <div class="cpu-control"><label for="cpu-target">Objetivo de CPU del equipo</label>
-            <input id="cpu-target" name="targetCpuPercent" type="range" min="1" max="101" step="1" value="101" title="De 1 a 100 %. El extremo derecho desactiva el objetivo.">
-            <output for="cpu-target" id="cpu-readout">Sin objetivo</output>
-          </div><div id="host-options" hidden>
-          <div class="fields">
-            <label>Techo de cupos (0 pausa las admisiones)
-              <input name="maxSlots" type="number" min="0" max="64" step="1" required>
-            </label>
-            <label>Mínimo de cupos garantizados
-              <input name="minSlots" type="number" min="0" max="64" step="1" required>
-            </label>
-            <label>Memoria mínima disponible (MiB)
-              <input name="minAvailableMemoryMiB" type="number" min="1" step="1" placeholder="Sin objetivo">
-            </label>
+          <div class="limitSliders">
+            <div><label for="slots-target">Máximo de cupos</label><output for="slots-target" id="slots-readout"></output>
+              <input id="slots-target" name="maxSlots" type="range" min="0" max="64" step="1" aria-describedby="slots-help">
+              <small id="slots-help">Con 0 se pausa la admisión de nuevos pasos.</small></div>
+            <div><label for="cpu-target">Objetivo de CPU</label><output for="cpu-target" id="cpu-readout"></output>
+              <input id="cpu-target" name="targetCpuPercent" type="range" min="1" max="101" step="1" aria-describedby="cpu-help">
+              <small id="cpu-help">Del 1 al 100 %. Al extremo derecho se desactiva.</small></div>
+            <div><label for="ram-target">RAM mínima libre</label><output for="ram-target" id="ram-readout"></output>
+              <input id="ram-target" name="minAvailableMemoryMiB" type="range" min="0" max="16384" step="1" aria-describedby="ram-help">
+              <small id="ram-help">Con menos memoria libre se reducen los cupos. Con 0 se desactiva.</small></div>
           </div>
-          <p class="note">Un objetivo vacío queda desactivado. Con algún objetivo activo, el límite efectivo se mueve entre el mínimo garantizado y el techo.</p></div>
+          <details class="slotFloor"><summary>Mínimo de cupos garantizados</summary>
+            <label>Cupos garantizados con un objetivo activo <input name="minSlots" type="number" min="0" max="64" step="1" required></label>
+          </details>
           <div class="actions">
             <button type="submit" class="primary">Aplicar recursos</button>
             <button type="button" class="link" data-discard hidden>Descartar cambios</button>
@@ -419,12 +425,6 @@ document.addEventListener("DOMContentLoaded", () => {
     b.onclick = () => selectGroup(i); ruleNav.append(b);
   });
   selectGroup(0);
-  $("host-toggle").onclick = () => {
-    const panel = $("host-options");
-    panel.hidden = !panel.hidden;
-    $("host-toggle").setAttribute("aria-expanded", String(!panel.hidden));
-    $("host-toggle").textContent = panel.hidden ? "Editar límites" : "Ocultar límites";
-  };
   const num = (n) => Number(n).toLocaleString("es-CL", { maximumFractionDigits: 1 });
   const queueShown = 200;
 
@@ -443,13 +443,19 @@ document.addEventListener("DOMContentLoaded", () => {
   }, true);
   const editor = PolicyEditor.create(forms.policy.form, { onEdit: () => markEdited(forms.policy) });
   function showTarget(){
-    const slider = $("cpu-target");
-    const label = slider.value === "101" ? "Sin objetivo" : slider.value + " %";
-    $("cpu-readout").value = label;
-    slider.setAttribute("aria-valuetext", label);
+    const fields = forms.resources.form.elements;
+    const ram = Number(fields.minAvailableMemoryMiB.value);
+    const labels = {
+      slots: fields.maxSlots.value + (fields.maxSlots.value === "1" ? " cupo" : " cupos"),
+      cpu: fields.targetCpuPercent.value === "101" ? "Sin objetivo" : fields.targetCpuPercent.value + " %",
+      ram: ram === 0 ? "Sin objetivo" : ram % 1024 === 0 ? num(ram / 1024) + " GiB" : num(ram) + " MiB",
+    };
+    for (const [key, label] of Object.entries(labels)) {
+      $(key + "-readout").value = label;
+      $(key + "-target").setAttribute("aria-valuetext", label);
+    }
   }
-  $("cpu-target").addEventListener("input", showTarget);
-  forms.resources.form.addEventListener("input", () => markEdited(forms.resources));
+  forms.resources.form.addEventListener("input", () => { showTarget(); markEdited(forms.resources); });
 
   if (location.port === "3019") $("eyebrow").textContent = "Flota de ejemplo · Datos ficticios";
 
@@ -524,8 +530,12 @@ document.addEventListener("DOMContentLoaded", () => {
       maxSlots: resources.maxSlots,
       minSlots: resources.minSlots ?? 0,
       targetCpuPercent: resources.targetCpuPercent ?? 101,
-      minAvailableMemoryMiB: resources.minAvailableMemoryMiB ?? "",
+      minAvailableMemoryMiB: resources.minAvailableMemoryMiB ?? 0,
     };
+    if (!forms.resources.edited) {
+      $("ram-target").max = Math.max(1, Math.round(host?.totalMemoryMiB || 16384), values.minAvailableMemoryMiB);
+      $("slots-target").max = Math.max(64, values.maxSlots);
+    }
     if (!forms.resources.edited && changed("resources", values)) {
       for (const [name, value] of Object.entries(values)) forms.resources.form.elements[name].value = value;
       showTarget();
@@ -664,9 +674,8 @@ document.addEventListener("DOMContentLoaded", () => {
   bindForm("resources", "/api/resources", () => {
     const fields = forms.resources.form.elements;
     const data = { maxSlots: Number(fields.maxSlots.value), minSlots: Number(fields.minSlots.value) };
-    for (const name of ["targetCpuPercent", "minAvailableMemoryMiB"]) {
-      if (fields[name].value !== "" && !(name === "targetCpuPercent" && fields[name].value === "101")) data[name] = Number(fields[name].value);
-    }
+    if (fields.targetCpuPercent.value !== "101") data.targetCpuPercent = Number(fields.targetCpuPercent.value);
+    if (Number(fields.minAvailableMemoryMiB.value) > 0) data.minAvailableMemoryMiB = Number(fields.minAvailableMemoryMiB.value);
     return data;
   }, "Recursos aplicados.", "No se aplicaron los recursos: ");
 
