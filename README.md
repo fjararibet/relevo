@@ -50,7 +50,7 @@ RELEVO_URL=http://127.0.0.1:3018 npx relevo-ai run --client ejemplo --label "Tra
 
 El cliente pide un turno, espera el permiso, ejecuta el comando y devuelve el cupo al terminar. Para cooperar entre pasos, una aplicación puede dividir su trabajo en turnos con `withTurn`. Si usas Pi, instala la extensión con `pi install npm:relevo-pi`, configura `RELEVO_URL` en esa terminal y abre `/relevo` dentro del chat. Cada turno pide su propio cupo. [SDK y CLI](packages/client/README.md) · [Referencia HTTP](docs/chapters/api.md) · [Extensión para Pi](docs/producto/EXTENSION-PI.md)
 
-Con la extensión del repositorio, el comando `/demo` de Pi lanza diez agentes que compiten por CPU y RAM con una carga local reproducible. La tanda corre en bucle sin scheduler. Abre `/resume` para observar los ciclos y usa `/kill` para detener los agentes. [Operar la demo de Pi](docs/operacion.md#panel-relevo-en-pi)
+Con la extensión del repositorio, el comando `/demo` de Pi lanza diez agentes que compiten por CPU y RAM con una carga local reproducible. La tanda parte con diez cupos y sin objetivos de CPU ni RAM. Abre `/relevo` para ajustar la memoria disponible mínima mientras corre. Abre `/resume` para observar los ciclos y usa `/kill` para detener los agentes. [Operar la demo de Pi](docs/operacion.md#panel-relevo-en-pi)
 
 ## Documentación
 
