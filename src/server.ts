@@ -1,4 +1,5 @@
 import {isLoopback, loadAccess} from './access.ts';
+import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
 import {exampleTitle, samples} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
@@ -48,7 +49,16 @@ const workspaces = join(directory, 'workspaces');
 const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models, tools: toolbox.registrations, workspaceRoot: workspaces});
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
-const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime, {retentionMs: retentionDays * 86_400_000});
+const observeHost = createHostMonitor();
+const state = () => ({...scheduler.snapshot(), host: observeHost()});
+// Quien mira el estado se entera de cada cambio sin preguntar. El scheduler se crea después y avisa desde su constructor.
+const avisos: Avisos = new Avisos({
+  state,
+  host: () => ({host: observeHost(), resources: scheduler.resources()}),
+  run: id => scheduler.getRun(id),
+});
+const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
+  {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed()});
 for (const {execId} of adapter.recovered) {
   if (scheduler.status(execId) === 'cancelled') await runtime.cancelParked(execId);
 }
@@ -65,7 +75,6 @@ if (process.env.SAMPLE_FLEET === '1') {
       agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
   }
 }
-const observeHost = createHostMonitor();
 const server = createHttp({
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
@@ -81,7 +90,9 @@ const server = createHttp({
   eventsBefore: page => scheduler.eventsBefore(page),
   chat: id => adapter.chat(id),
   steer: (id, text, key) => adapter.steer(id, text, key),
-  state: () => ({...scheduler.snapshot(), host: observeHost()}),
+  state,
+  watch: res => avisos.watch(res),
+  follow: (id, res) => avisos.follow(id, res),
   policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
@@ -114,7 +125,8 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
-  // Disconnect polling clients before disposing of the scheduler they read.
+  // Disconnect clients before disposing of the scheduler they read.
+  avisos.close();
   server.closeAllConnections();
   await closed;
   scheduler.close({abortActive:false});

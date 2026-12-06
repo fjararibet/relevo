@@ -3,7 +3,7 @@ import { SLOT_PHASES, type PiDurableRuntime, type AgentSpec } from './durable.ts
 import { HostCapacity, type Resource, type ResourceConfig, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { parseSubmission, SubmissionConflict, type RunRecord, type RunStatus, type Submission, type Outcome } from './runs.ts'
+import { parseSubmission, SubmissionConflict, type RunRecord, type RunStatus, type RunUsage, type Submission, type Outcome } from './runs.ts'
 import { bandRanges, defaultPolicy, parsePolicy, type SchedulingPolicy } from './policy.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
@@ -58,6 +58,8 @@ export interface RunSummary {
   cancelReason: CancelReason | null
   /** Milisegundos Unix en que terminó, o `null` si sigue viva. */
   endedAt: number | null
+  /** Consumo acumulado del modelo, o `null` si no lo hay: un agente simulado o una ejecución que aún no da un paso. */
+  usage: RunUsage | null
 }
 
 /** Ejecuciones terminadas y eventos que `snapshot()` incluye como máximo. El resto se pagina. */
@@ -77,13 +79,9 @@ export interface Snapshot {
   unconfirmed: { id: string, attempts: number, retryAt: number }[]
   /** Ejecuciones listas, en el orden en que la política las elegiría. */
   queue: { id: string, priority: number }[]
-  resources: ResourceTargets & {
-    maxSlots: number
-    effectiveLimit: number
-    cpuPercent: number | null
-    availableMemoryMiB: number | null
-    limitedBy: Resource | null
-  }
+  resources: Resources
+  /** Costo en dólares de todas las ejecuciones que el historial conserva, también las que `runs` no trae. */
+  cost: number
   /** Los eventos más recientes, hasta `stateEventLimit`, por `seq` ascendente. */
   events: EventRecord[]
   /** Todas las ejecuciones no terminadas y las terminadas más recientes, hasta `stateRunLimit`, por `seq`. */
@@ -95,9 +93,23 @@ export interface Snapshot {
   }
 }
 
+/** Límites de cupos y lecturas de la máquina con que el scheduler decide las admisiones. */
+export type Resources = ResourceTargets & {
+  maxSlots: number
+  effectiveLimit: number
+  cpuPercent: number | null
+  availableMemoryMiB: number | null
+  limitedBy: Resource | null
+}
+
 export interface SchedulerOptions {
   /** Plazo tras el que se borran las ejecuciones terminadas y sus eventos. Sin él, o con 0, no se borra nada. */
   retentionMs?: number
+  /**
+   * Avisa que cambió algo de lo que entrega `snapshot()`. Puede llamarse varias veces por un mismo cambio y dentro de
+   * una transacción abierta: quien escucha debe leer el estado después, no durante la llamada.
+   */
+  onChange?: () => void
 }
 
 /** Por qué la ejecución con cupo lo pierde ante otra: la desplazan o le toca rotar. */
@@ -132,12 +144,17 @@ const retryBaseMs = 1000
 const retryMaxMs = 60_000
 /** Ejecuciones terminadas que la retención borra por transacción, para no retener el proceso. */
 const purgeBatch = 500
-const runColumns = `seq, id, status, priority, manualHold, cancelReason, endedAt, checkpoint + (${active}) AS step,
+const runColumns = `seq, id, status, priority, manualHold, cancelReason, endedAt, usage, checkpoint + (${active}) AS step,
   CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
   substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
     CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
   coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
     submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model`
+
+/** Filas leídas con `runColumns`: decodifica el consumo y descarta el cursor interno. */
+function summaries(rows: Record<string, unknown>[]): RunSummary[] {
+  return rows.map(({ endSeq, usage, ...run }) => ({ ...run, usage: usage === null ? null : JSON.parse(String(usage)) })) as RunSummary[]
+}
 
 export class Scheduler {
   private policy: SchedulingPolicy = { ...defaultPolicy }
@@ -158,6 +175,7 @@ export class Scheduler {
   private retries = new Map<string, { retryAt: number, timer: ReturnType<typeof setTimeout>, run: () => void }>()
   private draining = false
   private readonly retentionMs: number
+  private readonly changed: () => void
   private purgeTimer?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setTimeout>
   private host = new HostCapacity({}, 0)
@@ -166,9 +184,10 @@ export class Scheduler {
 
   constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime, options: SchedulerOptions = {}) {
     integer('initialLimit', initialLimit, 0)
-    const { retentionMs = 0 } = options
+    const { retentionMs = 0, onChange = () => {} } = options
     if (!Number.isFinite(retentionMs) || retentionMs < 0) throw new RangeError('retentionMs must not be negative')
     this.retentionMs = retentionMs
+    this.changed = onChange
     this.runtime = runtime
     this.db = new DatabaseSync(dbPath)
     try {
@@ -190,7 +209,7 @@ export class Scheduler {
           preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
           waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
           cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0,
-          cancelReason TEXT, endedAt INTEGER, endSeq INTEGER
+          cancelReason TEXT, endedAt INTEGER, endSeq INTEGER, usage TEXT
         );
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL,
@@ -198,7 +217,7 @@ export class Scheduler {
         );
       `)
       try {
-        this.db.exec('SELECT draining FROM settings LIMIT 0; SELECT endSeq FROM runs LIMIT 0; SELECT detail FROM events LIMIT 0')
+        this.db.exec('SELECT draining FROM settings LIMIT 0; SELECT endSeq, usage FROM runs LIMIT 0; SELECT detail FROM events LIMIT 0')
       } catch {
         throw new Error('queue.sqlite tiene un esquema anterior y no hay migraciones. Inicia el servicio con un DATA_DIR nuevo.')
       }
@@ -285,13 +304,13 @@ export class Scheduler {
   }
 
   getRun(id: string): RunRecord | undefined {
-    const row = this.sql('SELECT status, priority, result FROM runs WHERE id = ? AND submission IS NOT NULL').get(id)
+    const row = this.sql('SELECT status, priority, result, usage FROM runs WHERE id = ? AND submission IS NOT NULL').get(id)
     if (!row) return undefined
     const status = runStatus(row.status)
-    const priority = Number(row.priority)
-    if (status === 'finished') return { id, status, priority, output: JSON.parse(String(row.result)).output }
-    if (status === 'failed') return { id, status, priority, error: JSON.parse(String(row.result)).error }
-    return { id, status, priority }
+    const common = { id, priority: Number(row.priority), ...(row.usage === null ? {} : { usage: JSON.parse(String(row.usage)) as RunUsage }) }
+    if (status === 'finished') return { ...common, status, output: JSON.parse(String(row.result)).output }
+    if (status === 'failed') return { ...common, status, error: JSON.parse(String(row.result)).error }
+    return { ...common, status }
   }
 
   setLimit(n: number): void {
@@ -327,9 +346,12 @@ export class Scheduler {
     this.resourceTimer = setInterval(() => {
       const { limit, occupied } = this.capacity()
       const before = this.host.effectiveLimit(limit)
+      const cause = this.host.limitedBy
       const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND manualHold = 0 LIMIT 1").get()
       this.host.sample(limit, occupied, queued)
-      if (this.host.effectiveLimit(limit) > before) this.dispatch()
+      const after = this.host.effectiveLimit(limit)
+      if (after > before) this.dispatch()
+      else if (after !== before || this.host.limitedBy !== cause) this.changed()
     }, 2000)
   }
 
@@ -444,27 +466,34 @@ export class Scheduler {
     return row && runStatus(row.status)
   }
 
+  /** Límites y lecturas de la máquina. No recorre ejecuciones ni eventos: sirve para refrescarlos seguido. */
+  resources(): Resources {
+    const { limit } = this.capacity()
+    const effectiveLimit = this.host.effectiveLimit(limit)
+    return { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
+      availableMemoryMiB: this.host.availableMemoryMiB, limitedBy: effectiveLimit < limit ? this.host.limitedBy : null }
+  }
+
   snapshot(): Snapshot {
     const { limit, occupied } = this.capacity()
-    const effectiveLimit = this.host.effectiveLimit(limit)
+    const resources = this.resources()
     const order = this.queueOrder(Date.now())
     const finished = this.sql(`SELECT ${runColumns}, endSeq FROM runs WHERE endSeq IS NOT NULL ORDER BY endSeq DESC LIMIT ?`)
       .all(stateRunLimit)
-    const runs = [...this.sql(`SELECT ${runColumns} FROM runs WHERE ${alive}`).all(), ...finished.map(({ endSeq, ...run }) => run)]
-      .sort((a, b) => Number(a.seq) - Number(b.seq)) as unknown as RunSummary[]
+    const runs = summaries([...this.sql(`SELECT ${runColumns} FROM runs WHERE ${alive}`).all(), ...finished])
+      .sort((a, b) => a.seq - b.seq)
     const events = this.eventRows(this.sql('SELECT seq, id, type, step, time, detail FROM events ORDER BY seq DESC LIMIT ?')
       .all(stateEventLimit))
     const omittedRuns = Number(this.sql('SELECT count(*) AS n FROM runs WHERE endSeq IS NOT NULL').get()!.n) - finished.length
     const omittedEvents = Number(this.sql('SELECT count(*) AS n FROM events').get()!.n) - events.length
     return {
-      policy: this.getPolicy(), limit, occupied, available: Math.max(0, effectiveLimit - occupied),
+      policy: this.getPolicy(), limit, occupied, available: Math.max(0, resources.effectiveLimit - occupied),
       draining: this.draining, safeToRestart: this.draining && occupied === 0,
       unconfirmed: [...this.retries].map(([id, { retryAt }]) => ({ id, attempts: this.failures.get(id) ?? 1, retryAt })),
       queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
-      resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
-        availableMemoryMiB: this.host.availableMemoryMiB,
-        limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
+      resources,
+      cost: Number(this.sql("SELECT coalesce(sum(usage ->> '$.cost'), 0) AS cost FROM runs WHERE usage IS NOT NULL").get()!.cost),
       events, runs,
       history: {
         runs: { omitted: omittedRuns, before: omittedRuns ? Number(finished.at(-1)!.endSeq) : null },
@@ -483,7 +512,7 @@ export class Scheduler {
       .all(page.before ?? Number.MAX_SAFE_INTEGER, page.limit + 1)
     const shown = rows.slice(0, page.limit)
     return {
-      runs: shown.map(({ endSeq, ...run }) => run) as unknown as RunSummary[],
+      runs: summaries(shown),
       next: rows.length > page.limit ? Number(shown.at(-1)!.endSeq) : null,
     }
   }
@@ -545,6 +574,7 @@ export class Scheduler {
   }
 
   private event(id: string, type: EventType, step: number, detail?: EventDetail) {
+    this.changed()
     return this.sql('INSERT INTO events(id, type, step, time, detail) VALUES (?, ?, ?, ?, ?)')
       .run(id, type, step, Date.now(), detail ? JSON.stringify(detail) : null).lastInsertRowid
   }
@@ -771,6 +801,8 @@ export class Scheduler {
 
   private dispatch() {
     if (this.closed) return
+    // Toda modificación termina aquí o deja un evento: son los dos puntos desde los que se avisa el cambio.
+    this.changed()
     this.expireDue()
     const wakes = this.sql("SELECT * FROM runs WHERE status = 'waiting' AND wakeAt <= ?").all(Date.now()).map(storedRun)
     if (wakes.length) this.transaction(() => {
@@ -811,6 +843,7 @@ export class Scheduler {
       }
       return old.length
     })
+    if (purged) this.changed()
     // Con un lote completo quedan más por borrar: sigue enseguida, cediendo el proceso entre lotes.
     const wait = purged === purgeBatch ? 20 : Math.min(3_600_000, Math.max(1000, this.retentionMs / 10))
     this.purgeTimer = setTimeout(() => this.purge(), wait)
@@ -896,6 +929,7 @@ export class Scheduler {
       // La prioridad y la pausa pudieron cambiar durante el paso.
       const current = this.sql('SELECT priority, manualHold FROM runs WHERE id = ?').get(run.id)!
       run.priority = Number(current.priority)
+      if (outcome.usage) this.sql('UPDATE runs SET usage = ? WHERE id = ?').run(JSON.stringify(outcome.usage), run.id)
       const checkpointReached = outcome.state !== 'retry' && outcome.state !== 'limited' && outcome.state !== 'failed'
       if (checkpointReached) {
         run.checkpoint++

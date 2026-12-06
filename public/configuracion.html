@@ -192,6 +192,7 @@ legend small { margin-right: 4px; color: #ceb8fa; }
 </style>
 <script defer src="/politica.js"></script>
 <script defer src="/proveedores.js"></script>
+<script defer src="/estado.js"></script>
 </head>
 <body>
 <main>
@@ -352,12 +353,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const $ = (id) => document.getElementById(id);
   const num = (n) => Number(n).toLocaleString("es-CL", { maximumFractionDigits: 1 });
   const queueShown = 200;
-  const pollMs = 1200;
 
   let snap = null;
   let connected = false;
-  let busy = false;
-  let writes = 0; // cambios aplicados: una lectura que empezó antes de uno ya no sirve
   const rendered = new Map();
 
   // Cada formulario recuerda si la persona lo está editando: mientras tanto, el sondeo no lo pisa.
@@ -516,31 +514,37 @@ document.addEventListener("DOMContentLoaded", () => {
     if (first && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
 
-  async function sync() {
-    if (busy) return;
-    busy = true;
-    const started = writes;
-    let stale = false;
-    try {
-      if (!editor.recipes) editor.loadRecipes((await api("/api/policy")).recipes);
-      const state = await api("/api/state");
-      if (!state.policy || !state.resources || !Array.isArray(state.queue) || !Array.isArray(state.runs)) {
-        throw Error("snapshot inválido");
+  // El servidor avisa cada cambio (estado.js): la página no consulta con temporizador.
+  let recipesRequest;
+
+  async function showState(state) {
+    if (!state.policy || !state.resources || !Array.isArray(state.queue) || !Array.isArray(state.runs)) return;
+    snap = state;
+    if (!editor.recipes) {
+      // Las recetas se piden una vez. Si falla, se reintenta con el próximo aviso.
+      recipesRequest ??= api("/api/policy")
+        .then(({ recipes }) => editor.loadRecipes(recipes))
+        .finally(() => { recipesRequest = undefined; });
+      try {
+        await recipesRequest;
+      } catch {
+        return;
       }
-      stale = started !== writes;
-      if (!stale) snap = state;
-      connected = true;
-      $("connection-note").hidden = true;
-    } catch (error) {
-      connected = false;
-      $("connection-note").hidden = false;
-      setText("connection-note", "No se pudo leer el scheduler en " + location.host + " (" + reason(error) + "). Reintentando automáticamente.");
-    } finally {
-      busy = false;
     }
-    if (stale) return sync();
     render();
   }
+
+  function showConnection(online) {
+    connected = online;
+    $("connection-note").hidden = online;
+    if (!online) setText("connection-note", "Se perdió la conexión con el scheduler en " + location.host + ". Reconectando automáticamente.");
+    render();
+  }
+
+  const feed = seguirEstado({ onState: showState, onStatus: showConnection });
+
+  /** Lee el estado una vez, para rellenar los formularios con lo que quedó aplicado. */
+  const sync = () => feed.refresh().catch(() => {});
 
   // --- Envío de los formularios ---------------------------------------------------------------------------------
 
@@ -554,7 +558,6 @@ document.addEventListener("DOMContentLoaded", () => {
       setFlash(entry, "Enviando…");
       try {
         await api(path, payload());
-        writes++;
         release(entry, key);
         setFlash(entry, done);
         await sync();
@@ -643,10 +646,8 @@ document.addEventListener("DOMContentLoaded", () => {
   loadTools();
   window.addEventListener("focus", loadTools);
 
-  window.addEventListener("online", sync);
+  window.addEventListener("online", () => feed.reconnect());
   render();
-  sync();
-  setInterval(sync, pollMs);
 });
 </script>
 </body>

@@ -18,7 +18,7 @@ export interface Submission {
 }
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'cancelling' | 'finished' | 'failed' | 'cancelled'
-export type RunRecord = { id: string, priority: number } & (
+export type RunRecord = { id: string, priority: number, usage?: RunUsage } & (
   | { status: 'finished', output: Json }
   | { status: 'failed', error: string }
   | { status: Exclude<RunStatus, 'finished' | 'failed'> }

@@ -2,7 +2,7 @@ import type {ResourceConfig} from './resources.ts';
 import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
 import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
-import type {IncomingMessage} from 'node:http';
+import type {IncomingMessage, ServerResponse} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import type {Credenciales} from './modelos.ts';
 import {authorized, knownHost, knownOrigin, loginPage, sessionCookie, type Access} from './access.ts';
@@ -50,6 +50,10 @@ export interface Controls {
   finishedRuns(page: {before?: number; limit: number}): unknown;
   eventsBefore(page: {before?: number; limit: number; run?: string}): unknown;
   wake(id: string): Promise<boolean>;
+  /** Deja la respuesta abierta y envía el estado cada vez que cambia. */
+  watch(res: ServerResponse): void;
+  /** Deja la respuesta abierta y envía cada cambio de una ejecución. `false`, sin responder, si no existe. */
+  follow(id: string, res: ServerResponse): boolean;
   credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'olvidarRechazos' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
 
@@ -137,6 +141,12 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
+        if (route === '/api/stream') return controls.watch(res);
+        const events = /^\/api\/runs\/([a-zA-Z0-9_-]+)\/events$/.exec(route);
+        if (events) {
+          if (!controls.follow(events[1], res)) throw new RequestError(404, 'Unknown run');
+          return;
+        }
         if (route === '/api/policy') return json(200, controls.policy());
         if (route === '/api/tools') return json(200, controls.tools());
         if (route === '/api/history/runs') return json(200, controls.finishedRuns(historyPage(req.url!, false)));

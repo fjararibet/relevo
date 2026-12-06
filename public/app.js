@@ -40,9 +40,8 @@ let resourcesEdited = false;
 // El editor de la política vive en `politica.js`, compartido con Ciruela.
 const policyEditor = PolicyEditor.create(byId("policy-form"), { onEdit: () => { policyEdited = true; } });
 const resourcesForm = byId("resources-form");
-let pollTimer;
-let polling = false;
-let refreshPending = false;
+// Quienes esperan un estado que cumpla una condición (ver `waitForState`).
+const stateWaiters = new Set();
 
 function label(value) {
   return labels.get(value.toLowerCase().replaceAll("-", "_")) ?? value;
@@ -188,24 +187,56 @@ function connection(online) {
   indicator.textContent = online ? "En vivo" : "Sin conexión · Reintentando";
 }
 
-async function refresh() {
-  clearTimeout(pollTimer);
-  if (polling) {
-    refreshPending = true;
-    return;
+// El servidor avisa cada cambio (`estado.js`): el panel no consulta con temporizador.
+let latest = null;
+let recipesRequest;
+
+async function showState(snapshot) {
+  latest = snapshot;
+  for (const waiter of stateWaiters) waiter(snapshot);
+  if (!policyEditor.recipes) {
+    // Las recetas se piden una vez. Si falla, se reintenta con el próximo aviso.
+    recipesRequest ??= request("policy")
+      .then(({ recipes }) => policyEditor.loadRecipes(recipes))
+      .finally(() => { recipesRequest = undefined; });
+    try {
+      await recipesRequest;
+    } catch {
+      return;
+    }
   }
-  polling = true;
-  try {
-    if (!policyEditor.recipes) policyEditor.loadRecipes((await request("policy")).recipes);
-    renderState(await request("state"));
-    connection(true);
-  } catch {
-    connection(false);
-  } finally {
-    polling = false;
-    pollTimer = setTimeout(refresh, refreshPending ? 0 : 1000);
-    refreshPending = false;
-  }
+  renderState(latest);
+}
+
+const feed = seguirEstado({ onState: showState, onStatus: connection });
+
+/** Lee el estado una vez, para mostrar de inmediato el efecto de un cambio propio. */
+function refresh() {
+  feed.refresh().catch(() => {});
+}
+
+/**
+ * Resuelve con el primer estado para el que `done` devuelve `true`, contando el más reciente. Rechaza si `done` lanza
+ * o si vence el plazo.
+ */
+function waitForState(done, timeoutMs, timeoutMessage) {
+  return new Promise((resolve, reject) => {
+    const finish = (settle, value) => {
+      clearTimeout(timer);
+      stateWaiters.delete(check);
+      settle(value);
+    };
+    const check = (snapshot) => {
+      try {
+        if (done(snapshot)) finish(resolve, snapshot);
+      } catch (error) {
+        finish(reject, error);
+      }
+    };
+    const timer = setTimeout(() => finish(reject, new Error(timeoutMessage)), timeoutMs);
+    stateWaiters.add(check);
+    if (latest) check(latest);
+  });
 }
 
 function bindForm(formId, path, payload, success) {
@@ -462,8 +493,6 @@ byId("prompt").addEventListener("keydown", (event) => {
   }
 });
 
-refresh();
-
 // ---------------------------------------------------------------------------------------------------------------
 // Política de scheduling: el editor está en `politica.js`; aquí solo se envía y se compara
 // ---------------------------------------------------------------------------------------------------------------
@@ -516,25 +545,20 @@ byId("scenario").addEventListener("click", async event => {
     const background = new Set(await submit(6, "background", 4, 60000));
     await new Promise(resolve => setTimeout(resolve, 200));
     const urgent = new Set([...await submit(2, "urgent", 1, 60000), ...await submit(2, "urgent", 1, 30000)]);
-    const deadline = Date.now() + 65000;
-    while (Date.now() < deadline) {
-      const current = await request("state");
+    const expected = background.size + urgent.size;
+    const current = await waitForState((current) => {
       if (JSON.stringify([current.limit, current.policy]) !== key ||
           current.runs.some(r => !previous.has(r.id) && !background.has(r.id) && !urgent.has(r.id)))
         throw new Error("La carga o la política cambió durante la prueba.");
       const runs = current.runs.filter(r => background.has(r.id) || urgent.has(r.id));
       if (runs.some(r => ["cancelled", "failed"].includes(r.status))) throw new Error("Una ejecución no completó el escenario.");
-      if (runs.every(r => r.status === "finished")) {
-        const item = document.createElement("li");
-        item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
-          scenarioMetrics(current.events, background, urgent)].join(" · ");
-        byId("scenario-results").prepend(item);
-        status.textContent = "Escenario completado.";
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    throw new Error("Venció el plazo del escenario.");
+      return runs.length === expected && runs.every(r => r.status === "finished");
+    }, 65000, "Venció el plazo del escenario.");
+    const item = document.createElement("li");
+    item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
+      scenarioMetrics(current.events, background, urgent)].join(" · ");
+    byId("scenario-results").prepend(item);
+    status.textContent = "Escenario completado.";
   } catch (error) {
     status.textContent = error.message;
   } finally {
