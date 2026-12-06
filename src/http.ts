@@ -106,7 +106,7 @@ export function createHttp(controls: Controls) {
         if (route === '/api/policy') {
           const {mode, order} = input;
           if (mode !== 'strict' && mode !== 'weighted') throw new RequestError(400, 'Modo inválido.');
-          if (order !== 'fifo' && order !== 'deadline') throw new RequestError(400, 'Orden inválido.');
+          if (order !== 'fifo' && order !== 'deadline' && order !== 'cache') throw new RequestError(400, 'Orden inválido.');
           controls.setPolicy({
             mode, order,
             quantum: integer(input.quantum, 'quantum', 0, 100),

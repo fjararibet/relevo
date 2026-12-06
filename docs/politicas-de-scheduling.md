@@ -50,3 +50,9 @@ Al terminar se añade una fila con la configuración y tres mediciones del histo
 - **Pasos de fondo en 3 s** confirmados durante los tres primeros segundos desde que entra el primer agente del escenario.
 
 Aplicar otra política y repetir en la misma pestaña para comparar filas. La carga y sus intervalos solicitados son fijos. Los tiempos observados incluyen la latencia del navegador, el servidor y Pi Durable. La comparación se interrumpe si detecta otros trabajos o cambios de configuración durante la tanda.
+
+## Reanudar antes de perder el caché
+
+Con `order: "cache"`, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. El runner puede devolver `{ state: "ready", cacheExpiresAt }` o incluir el mismo campo en `waiting`. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.
+
+Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.

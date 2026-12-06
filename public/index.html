@@ -40,7 +40,7 @@
       <form id="policy-form">
         <div class="fields">
           <label>Selección de prioridad<select name="mode"><option value="strict">Estricta</option><option value="weighted">Ponderada por paso</option></select></label>
-          <label>Orden dentro de la prioridad<select name="order"><option value="fifo">Por llegada</option><option value="deadline">Por vencimiento</option></select></label>
+          <label>Orden dentro de la prioridad<select name="order"><option value="fifo">Por llegada</option><option value="deadline">Por vencimiento</option><option value="cache">Por vencimiento del caché</option></select></label>
           <label>Pasos por turno (0 = sin rotación)<input name="quantum" type="number" min="0" max="100" required></label>
           <label>Cupos exclusivos para urgentes<input name="reserved" type="number" min="0" max="64" required></label>
           <label>Peso urgente<input name="urgentWeight" type="number" min="1" max="1000" required></label>

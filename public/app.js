@@ -576,7 +576,7 @@ byId("scenario").addEventListener("click", async event => {
         const p = current.policy;
         const mode = p.mode === "strict" ? "Estricta" : "Pesos " + p.urgentWeight + ":" + p.backgroundWeight;
         item.textContent = [mode, current.limit + " cupos", p.reserved + " reservados", "rotación " + p.quantum,
-          p.order === "fifo" ? "FIFO" : "vencimiento", scenarioMetrics(current.events, background, urgent)].join(" · ");
+          ({ fifo: "FIFO", deadline: "vencimiento", cache: "caché" })[p.order], scenarioMetrics(current.events, background, urgent)].join(" · ");
         byId("scenario-results").prepend(item);
         status.textContent = "Escenario completado.";
         return;

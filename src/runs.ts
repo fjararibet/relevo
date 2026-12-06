@@ -3,6 +3,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export interface Submission {
   input: Json
   agent: { [key: string]: Json }
+  /** 0 is most urgent, 100 is least urgent. Defaults to 50. */
   priority?: number
   deadlineAt?: string
 }
@@ -23,7 +24,7 @@ export interface Grant extends Submission {
 }
 
 export type Outcome =
-  | { state: 'ready' | 'waiting' }
+  | { state: 'ready' | 'waiting', cacheExpiresAt?: number }
   | { state: 'completed', output: Json }
   | { state: 'failed', error: string }
 

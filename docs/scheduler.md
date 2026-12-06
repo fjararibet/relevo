@@ -31,7 +31,7 @@ Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Polític
 ```
 
 - La respuesta `201` contiene `{"id":"…"}` y una cabecera `Location` con la URL de consulta. `GET /api/runs/:id` devuelve el estado y la prioridad. Al finalizar incluye `output` o, en caso de fallo, `error`.
-- La prioridad es un entero de 0 a 100, con 50 por defecto. Entre ejecuciones de aplicación elegibles se autoriza la de mayor prioridad en cada punto seguro. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 100 y el de fondo como 0, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.
+- La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 0 y el de fondo como 100, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.
 - `deadlineAt` es un instante opcional con zona horaria, por ejemplo `2026-12-07T18:00:00Z`. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.
 - `Idempotency-Key` es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve `409`.
 

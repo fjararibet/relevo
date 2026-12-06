@@ -12,7 +12,7 @@ export interface SchedulingPolicy {
   urgentWeight: number
   backgroundWeight: number
   reserved: number
-  order: 'fifo' | 'deadline'
+  order: 'fifo' | 'deadline' | 'cache'
 }
 
 export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze({
@@ -71,6 +71,7 @@ export interface Snapshot {
 
 interface Run {
   submission: string | null
+  cacheExpiresAt: number | null
   rank: number | null
   turnSteps: number
   id: string
@@ -139,11 +140,12 @@ export class Scheduler {
       if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
       if (!columns.includes('agent')) this.db.exec('ALTER TABLE runs ADD COLUMN agent TEXT')
       this.db.exec("CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL")
-      for (const [name, type] of [['submission', 'TEXT'], ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT']]) {
+      for (const [name, type] of [['submission', 'TEXT'], ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT'], ['cacheExpiresAt', 'INTEGER']]) {
         if (!columns.includes(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`)
       }
       this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL")
-      this.db.exec("CREATE INDEX IF NOT EXISTS byRank ON runs(priority, rank DESC, queueSeq) WHERE status = 'queued'")
+      this.db.exec("DROP INDEX IF EXISTS byRank")
+      this.db.exec("CREATE INDEX IF NOT EXISTS byAscendingRank ON runs(priority, rank ASC, queueSeq) WHERE status = 'queued'")
       const adapter = runtime ? 'external' : 'simulation'
       this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
       if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
@@ -224,7 +226,7 @@ export class Scheduler {
 
   setPolicy(policy: SchedulingPolicy): void {
     if (policy.mode !== 'strict' && policy.mode !== 'weighted') throw new RangeError('Modo inválido')
-    if (policy.order !== 'fifo' && policy.order !== 'deadline') throw new RangeError('Orden inválido')
+    if (policy.order !== 'fifo' && policy.order !== 'deadline' && policy.order !== 'cache') throw new RangeError('Orden inválido')
     integer('quantum', policy.quantum, 0)
     integer('reserved', policy.reserved, 0)
     integer('urgentWeight', policy.urgentWeight, 1, 1000)
@@ -238,6 +240,7 @@ export class Scheduler {
   }
 
   private queueOrder() {
+    if (this.policy.order === 'cache') return 'CASE WHEN cacheExpiresAt > ? THEN cacheExpiresAt END ASC NULLS LAST, queueSeq'
     return this.policy.order === 'deadline' ? 'deadline IS NULL, deadline, queueSeq' : 'queueSeq'
   }
 
@@ -262,12 +265,13 @@ export class Scheduler {
 
   snapshot(): Snapshot & { policy: SchedulingPolicy } {
     const { limit, occupied } = this.capacity()
+    const cacheClock = this.policy.order === 'cache' ? [Date.now()] : []
     const queue: Snapshot['queue'] = { urgent: [], background: [] }
-    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND rank IS NULL ORDER BY priority DESC, ${this.queueOrder()}`).iterate()) {
+    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND rank IS NULL ORDER BY priority DESC, ${this.queueOrder()}`).iterate(...cacheClock)) {
       queue[row.priority as Priority].push(row.id as string)
     }
     const application = this.sql(`SELECT id FROM runs WHERE status = 'queued' AND priority = 'application'
-      ORDER BY rank DESC, ${this.queueOrder()}`).all()
+      ORDER BY rank ASC, ${this.queueOrder()}`).all(...cacheClock)
     if (application.length) queue.application = application.map(row => String(row.id))
     return {
       policy: { ...this.policy }, limit, occupied, available: Math.max(0, limit - occupied), queue,
@@ -346,12 +350,17 @@ export class Scheduler {
     const { limit, occupied } = this.capacity()
     if (occupied - Number(!!current) >= limit) return
     const now = Date.now()
+    const cacheClock = this.policy.order === 'cache' ? [now] : []
     const candidate = (priority: Priority | 'application'): Run | undefined => {
       const head = this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority = ?
-        AND (deadline IS NULL OR deadline > ?) ORDER BY rank DESC, ${this.queueOrder()} LIMIT 1`).get(priority, now) as unknown as Run | undefined
+        AND (deadline IS NULL OR deadline > ?) ORDER BY rank ASC, ${this.queueOrder()} LIMIT 1`).get(priority, now, ...cacheClock) as unknown as Run | undefined
       if (!current || current.priority !== priority) return head
       if (!head) return current
-      if (current.rank !== head.rank) return current.rank! > head.rank! ? current : head
+      if (current.rank !== head.rank) return current.rank! < head.rank! ? current : head
+      if (this.policy.order === 'cache') {
+        const expiry = (r: Run) => r.cacheExpiresAt !== null && r.cacheExpiresAt > now ? r.cacheExpiresAt : Infinity
+        if (expiry(current) !== expiry(head)) return expiry(current) < expiry(head) ? current : head
+      }
       if (this.policy.order === 'deadline' && current.deadline !== head.deadline) {
         return (current.deadline ?? Infinity) < (head.deadline ?? Infinity) ? current : head
       }
@@ -369,7 +378,7 @@ export class Scheduler {
       run = cursor < this.policy.urgentWeight ? urgent : background
       weighted = true
     }
-    if (app && (!run || app.rank! > (run.priority === 'urgent' ? 100 : 0))) return { run: app, weighted: false }
+    if (app && (!run || app.rank! < (run.priority === 'urgent' ? 0 : 100))) return { run: app, weighted: false }
     return run && { run, weighted }
   }
 
@@ -484,7 +493,9 @@ export class Scheduler {
       const checkpointReached = outcome !== 'retry' && outcome !== 'limited' && outcome.state !== 'failed'
       if (checkpointReached) {
         run.checkpoint++
-        this.sql('UPDATE runs SET checkpoint = ? WHERE id = ?').run(run.checkpoint, run.id)
+        const expiry = outcome.state === 'ready' || outcome.state === 'waiting' ? outcome.cacheExpiresAt : undefined
+        run.cacheExpiresAt = typeof expiry === 'number' && Number.isSafeInteger(expiry) ? expiry : null
+        this.sql('UPDATE runs SET checkpoint = ?, cacheExpiresAt = ? WHERE id = ?').run(run.checkpoint, run.cacheExpiresAt, run.id)
       }
       if (this.expired(run) || cancelled) {
         this.end(run, 'cancelled')
