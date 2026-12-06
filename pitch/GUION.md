@@ -13,11 +13,11 @@ El deck tiene cinco escenas y casi no tiene texto: lo que explica son las animac
 
 Se cuenta en primera persona, como empresa:
 
-> **En mi empresa los agentes acaparan los recursos. Para lanzar más —o para atender algo urgente— hoy hay que escalar verticalmente, matar agentes o esperar. Eso es lo que queremos cambiar.**
+> **En mi empresa los agentes acaparan los recursos. Para lanzar más —o para atender algo urgente— hoy hay que escalar verticalmente, interrumpir agentes o esperar. Eso es lo que queremos cambiar.**
 
 Y la idea en una frase:
 
-> **Hicimos Relevo para que una empresa con sus recursos acaparados por agentes pueda atender lo urgente en segundos, sin escalar la máquina, sin matar a ninguno y sin esperar a que terminen.**
+> **Hicimos Relevo para que una empresa con sus recursos acaparados por agentes pueda atender lo urgente en segundos, sin escalar la máquina, sin interrumpir a ninguno y sin esperar a que terminen.**
 
 ## Reparto del tiempo
 
@@ -64,7 +64,7 @@ Antes de cada juez: **T** para el reloj, tecla **1** (la portada), y el panel ya
 
 - «En mi empresa los agentes acaparan los recursos: llevan horas trabajando y ocupan todo. Llega algo urgente: se cayó pagos. Hoy hay tres salidas.»
 - **→** «Escalar verticalmente: pagar una máquina más grande, que casi siempre sobra. Es lo que hacemos hoy para lanzar más agentes, y es lo que queremos cambiar.»
-- **→** «Matarlos: pierdo el trabajo y los tokens que ya pagué.»
+- **→** «Interrumpirlos: pierdo el trabajo y los tokens que ya pagué.»
 - **→** «O lo urgente hace fila hasta que terminen.»
 
 ### 4 · El relevo, animado (0:40–1:00)
@@ -112,7 +112,7 @@ Lo mismo, con un minuto más para la demo. Notificaciones apagadas y pantalla co
 ## Para que no lo confundan con «otro proyecto de IA»
 
 - **La categoría es scheduler, no agente.** Relevo no hace nada con IA: decide qué agente corre.
-- **El enemigo es el statu quo.** Escalar, matar o esperar. Temporal y LangGraph quedan para las preguntas.
+- **El enemigo es el statu quo.** Escalar, interrumpir o esperar. Temporal y LangGraph quedan para las preguntas.
 - **Solo se dice «Relevo».** Pi Durable y Ciruela no se nombran en los 3 minutos.
 - **Lo que no está construido no va en los 3 minutos.** GPU compartida y cuota de API son el anexo (tecla 0).
 
