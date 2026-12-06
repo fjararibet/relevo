@@ -104,33 +104,39 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
 .cover-art i:nth-child(3) { margin-left: 26%; background: var(--highlight); }
 .cover-art i:nth-child(4) { margin-left: 38%; }
 
-.sequence, .timeline { padding: 0; list-style: none; }
-.sequence {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: clamp(1rem, 4vw, 4rem);
-  margin: clamp(1.5rem, 6vh, 4rem) 0 0;
+.cpu-schedule {
+  width: 100%;
+  max-width: 68rem;
+  margin-top: clamp(1.5rem, 5vh, 3rem);
+  border-spacing: clamp(.2rem, .65vw, .65rem);
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
 }
-.sequence li {
-  position: relative;
-  padding: clamp(.9rem, 2vw, 2rem);
-  border-top: 3px solid var(--accent);
-  border-radius: .55rem;
+.cpu-schedule caption {
+  padding-bottom: .75rem;
+  color: var(--muted);
+  text-align: left;
+}
+.cpu-schedule th { font-size: clamp(.72rem, 1.7vw, 1.3rem); }
+.cpu-schedule th:first-child { width: 23%; text-align: left; }
+.cpu-schedule td {
+  height: clamp(2.2rem, 7vh, 4.5rem);
+  border: 1px solid var(--line);
+  border-radius: .3rem;
   background: var(--surface);
 }
-.sequence li:nth-child(2) { background: var(--highlight); }
-.sequence li + li::before {
-  content: "→" / "";
+.cpu-schedule .running { border-color: var(--accent); background: var(--accent); }
+.sr-only {
   position: absolute;
-  left: calc(clamp(1rem, 4vw, 4rem) / -2);
-  top: 50%;
-  transform: translate(-50%, -50%);
-  color: var(--accent);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.sequence strong { display: block; margin-bottom: .35rem; font-size: clamp(1.4rem, 3vw, 3rem); }
-.sequence p, .timeline span { color: var(--muted); line-height: 1.45; }
-.sequence p { font-size: clamp(1rem, 1.55vw, 1.45rem); }
 
+.timeline { padding: 0; list-style: none; }
+.timeline span { color: var(--muted); line-height: 1.45; }
 .timeline { display: grid; gap: .55rem; margin: 0; }
 .timeline li {
   display: grid;
@@ -159,14 +165,8 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 @media (max-width: 650px) {
-  .cover, .demo, .sequence { grid-template-columns: 1fr; }
+  .cover, .demo { grid-template-columns: 1fr; }
   .cover-art { aspect-ratio: 2 / 1; }
-  .sequence { gap: 1.4rem; }
-  .sequence li + li::before {
-    content: "↓" / "";
-    top: -.8rem;
-    left: 50%;
-  }
 }
 
 @page { size: 13.333in 7.5in; margin: 0; }
