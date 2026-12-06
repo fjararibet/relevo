@@ -266,13 +266,8 @@ for (const view of ["events", "runs"]) {
 // ---------------------------------------------------------------------------------------------------------------
 
 const SIM = { provider: "", nombre: "Simulado", id: "sim-1", label: "sim-1" };
-const credentialLabels = { api_key: "API key", oauth: "Suscripción", env: "Variable de entorno" };
 let providers = [];
-let login = null;
 let selected = SIM;
-let credentialTimer;
-let selectAfterLogin = false;
-let credentialReads = Promise.resolve();
 
 function element(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
@@ -317,24 +312,6 @@ function restoreSelection() {
   else if (isReal()) select(SIM, { focus: false });
 }
 
-async function credentialAction(path, data) {
-  const feedback = byId("menu-feedback");
-  feedback.classList.remove("error");
-  feedback.textContent = "Enviando…";
-  try {
-    await request("credentials/" + path, data);
-    if (path === "login") selectAfterLogin = true;
-    feedback.textContent = "";
-    return true;
-  } catch (error) {
-    feedback.classList.add("error");
-    feedback.textContent = error.message;
-    return false;
-  } finally {
-    refreshCredentials(path === "key" || path === "logout");
-  }
-}
-
 function option(choice) {
   const current = selected.provider === choice.provider && selected.id === choice.id;
   const button = element("button", { type: "button", className: "model-option" + (current ? " current" : "") }, [
@@ -361,122 +338,40 @@ function renderMenu() {
   byId("model-list").replaceChildren(...(groups.length ? groups : ["Ningún modelo coincide."]));
 }
 
-const providerSelect = byId("provider-select");
-const keyForm = byId("provider-key");
-const keyInput = keyForm.querySelector("input");
-
-function renderProvider() {
-  const provider = providers.find(p => p.id === providerSelect.value);
-  const connected = Boolean(provider?.credencial);
-  keyForm.hidden = !provider || connected;
-  byId("provider-login").hidden = !provider || connected || provider.suscripcion !== "permitida";
-  byId("provider-logout").hidden = !connected || provider.credencial === "env";
-  byId("provider-status").textContent = connected ? credentialLabels[provider.credencial]
-    : provider?.suscripcion === "prohibida" ? "Este proveedor admite solo API key." : "";
-}
-
-providerSelect.onchange = () => { keyInput.value = ""; renderProvider(); };
-keyForm.onsubmit = async event => {
-  event.preventDefault();
-  if (await credentialAction("key", { provider: providerSelect.value, key: keyInput.value })) keyInput.value = "";
-};
-byId("provider-login").onclick = () => credentialAction("login", { provider: providerSelect.value });
-byId("provider-logout").onclick = () => credentialAction("logout", { provider: providerSelect.value });
+// La conexión de proveedores (lista con búsqueda, API key, inicio de sesión) vive en `proveedores.js`, compartida con
+// Ciruela. Aquí solo se actualiza el selector de modelos con lo que esa lista informa.
+const providersUi = Proveedores.create(byId("providers"), {
+  onChange: (data) => {
+    providers = data.providers;
+    restoreSelection();
+    renderMenu();
+  },
+  // Tras iniciar sesión, el compositor queda con el primer modelo de esa cuenta.
+  onLoginDone: (provider) => {
+    const model = provider.modelos[0];
+    if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
+  },
+});
 byId("manage-providers").onclick = () => {
   closeMenu();
   byId("providers-dialog").showModal();
-  refreshCredentials();
+  providersUi.refresh();
 };
 byId("providers-close").onclick = () => byId("providers-dialog").close();
-byId("providers-dialog").onclose = () => { keyInput.value = ""; byId("model-button").focus(); };
+byId("providers-dialog").onclose = () => byId("model-button").focus();
 
 function openMenu() {
   byId("model-menu").hidden = false;
   byId("model-button").setAttribute("aria-expanded", "true");
   renderMenu();
   byId("model-search").focus();
-  refreshCredentials();
+  providersUi.refresh();
 }
 
 function closeMenu() {
   byId("model-menu").hidden = true;
   byId("model-button").setAttribute("aria-expanded", "false");
   byId("model-search").value = "";
-}
-
-function link(url, text) {
-  return element("a", { href: url, target: "_blank", rel: "noopener", textContent: text });
-}
-
-function renderLogin() {
-  const panel = byId("login-panel");
-  panel.hidden = !login;
-  if (!login) return;
-  const running = login.estado === "en_curso";
-  const name = providers.find((p) => p.id === login.proveedor)?.nombre ?? login.proveedor;
-  panel.classList.toggle("done", login.estado === "listo");
-  panel.classList.toggle("failed", login.estado === "error");
-  byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + name;
-  const items = login.eventos.map((event) => {
-    if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), " y vuelve aquí al terminar."]);
-    if (event.type === "device_code") {
-      return element("li", {}, ["Ingresa el código ", element("span", { className: "code", textContent: event.userCode }), " en ", link(event.verificationUri, event.verificationUri)]);
-    }
-    return element("li", {}, [event.message, ...(event.links ?? []).flatMap((l) => [" ", link(l.url, l.label ?? l.url)])]);
-  });
-  if (login.error) items.push(element("li", { className: "feedback error", textContent: login.error }));
-  byId("login-events").replaceChildren(...items);
-  const question = login.pregunta;
-  byId("login-answer").hidden = !question;
-  if (question && byId("login-question").textContent !== question.mensaje) {
-    byId("login-question").textContent = question.mensaje;
-    const options = byId("login-options");
-    const value = byId("login-value");
-    options.hidden = question.tipo !== "select";
-    value.hidden = question.tipo === "select";
-    value.type = question.tipo === "secret" ? "password" : "text";
-    value.value = "";
-    options.replaceChildren(...(question.opciones ?? []).map((o) => element("option", { value: o.id, textContent: o.label })));
-  }
-  byId("login-cancel").hidden = !running;
-  byId("login-close").hidden = running;
-}
-
-function refreshCredentials(catalog = true) {
-  // Serializar las lecturas también cuando una acción coincide con el temporizador OAuth.
-  credentialReads = credentialReads.then(async () => {
-    clearTimeout(credentialTimer);
-    try {
-      if (!catalog) {
-        login = await request("credentials/login");
-        catalog = login?.estado === "listo";
-      }
-      if (catalog) {
-        const data = await request("credentials");
-        providers = data.proveedores;
-        login = data.login;
-        const previous = providerSelect.value;
-        providerSelect.replaceChildren(...providers.map(p => element("option", { value: p.id, textContent: p.nombre })));
-        if (providers.some(p => p.id === previous)) providerSelect.value = previous;
-        renderProvider();
-        restoreSelection();
-        renderMenu();
-        if (selectAfterLogin && login?.estado === "listo") {
-          const provider = providers.find(p => p.id === login.proveedor);
-          const model = provider?.modelos[0];
-          if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
-          selectAfterLogin = false;
-        }
-      }
-      if (renderChanged("login", login)) renderLogin();
-    } catch (error) {
-      byId("menu-feedback").textContent = error.message;
-    } finally {
-      if (login?.estado === "error") selectAfterLogin = false;
-      if (login?.estado === "en_curso" || selectAfterLogin) credentialTimer = setTimeout(() => refreshCredentials(false), 1000);
-    }
-  });
-  return credentialReads;
 }
 
 byId("model-button").addEventListener("click", () => (byId("model-menu").hidden ? openMenu() : closeMenu()));
@@ -503,19 +398,6 @@ byId("model-menu").addEventListener("keydown", (event) => {
 document.addEventListener("pointerdown", (event) => {
   if (!byId("model-menu").hidden && !event.target.closest(".picker")) closeMenu();
 });
-
-byId("login-send").addEventListener("click", () => {
-  const options = byId("login-options");
-  credentialAction("answer", { value: options.hidden ? byId("login-value").value : options.value });
-});
-byId("login-value").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    byId("login-send").click();
-  }
-});
-byId("login-cancel").addEventListener("click", () => credentialAction("cancel", {}));
-byId("login-close").addEventListener("click", () => { byId("login-panel").hidden = true; });
 
 // Compositor: etiqueta del botón y atajo de teclado.
 function updateLaunchLabel() {
@@ -609,4 +491,4 @@ byId("scenario").addEventListener("click", async event => {
     button.disabled = false;
   }
 });
-refreshCredentials();
+providersUi.refresh();
