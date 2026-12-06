@@ -1,4 +1,4 @@
-import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission } from './runs.ts';
+import { InvalidSubmission, piAgent, type Grant, type Outcome, type RunUsage, type Submission } from './runs.ts';
 /**
  * Adaptador entre el scheduler (cola y cupos en SQLite, en el servidor) y Pi Durable, más un modelo simulado
  * reproducible para los agentes de prueba.
@@ -113,6 +113,7 @@ import {
 	type AfterToolsDecision,
 	type Conversation,
 	InboxDoc,
+	UsageDoc,
 	GenerationTask,
 	Harness,
 	hook,
@@ -765,6 +766,23 @@ export class PiDurableAdapter {
 		return this.stateOf(conversationId);
 	}
 
+	/** Tokens y costo acumulados de la ejecución, tal como los lleva Pi Durable. Los intentos fallidos también cuentan. */
+	async usage(execId: string): Promise<RunUsage | undefined> {
+		const id = await this.#conversationId(execId);
+		if (id === undefined) return;
+		const state = await this.harness.snapshot(UsageDoc, id, this.#ctx);
+		if (state === undefined) return;
+		const total: RunUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+		for (const usage of [...Object.values(state.models), ...Object.values(state.tools)]) {
+			total.input += usage.input;
+			total.output += usage.output;
+			total.cacheRead += usage.cacheRead;
+			total.cacheWrite += usage.cacheWrite;
+			total.cost += usage.cost.total;
+		}
+		return total;
+	}
+
 	async lastAssistantMessage(execId: string): Promise<AssistantMessage | undefined> {
 		const id = await this.#conversationId(execId);
 		if (id === undefined) return;
@@ -1075,7 +1093,16 @@ export class PiDurableRuntime {
 		return agent;
 	}
 
+	/** Da un paso y, si el agente usa un modelo real, agrega al resultado el consumo acumulado de la ejecución. */
 	async advance(grant: TurnRequest, recovering: boolean): Promise<Outcome> {
+		const outcome = await this.#advance(grant, recovering);
+		const provider = grant.kind === "batch" ? grant.agent?.provider : grant.agent.model.provider;
+		if (provider === undefined || provider === SIM_PROVIDER) return outcome;
+		const usage = await this.adapter.usage(grant.id);
+		return usage ? { ...outcome, usage } : outcome;
+	}
+
+	async #advance(grant: TurnRequest, recovering: boolean): Promise<Outcome> {
 		if (grant.kind === "batch") {
 			const result = recovering ? await this.recoverStep(grant) : await this.runStep(grant);
 			switch (result) {

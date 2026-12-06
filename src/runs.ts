@@ -31,12 +31,25 @@ export interface Grant extends Submission {
   signal: AbortSignal
 }
 
-export type Outcome =
+/**
+ * Consumo acumulado de una ejecución. `cost` es en dólares: lo que informa el proveedor si lo cobra, o el precio de
+ * catálogo del modelo usado. Con una suscripción es una equivalencia, no un cobro.
+ */
+export interface RunUsage {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  cost: number
+}
+
+export type Outcome = (
   | { state: 'retry' }
   | { state: 'limited' }
   | { state: 'ready' | 'waiting', cacheExpiresAt?: number }
   | { state: 'completed', output: Json }
   | { state: 'failed', error: string }
+) & { usage?: RunUsage }
 
 export class InvalidSubmission extends Error {}
 export class SubmissionConflict extends Error {}
