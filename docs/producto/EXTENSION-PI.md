@@ -38,17 +38,17 @@ La extensión utiliza la [API de sesiones externas](../chapters/api.md#sesiones-
 3. Desde la otra TUI sube el máximo a uno. La primera muestra «Relevo · cupo activo» y recibe la respuesta en el chat. Al terminar, el servidor recupera el cupo.
 4. Repite la espera y pulsa Esc antes de devolver la capacidad. Comprueba que la solicitud sale de la cola. Al terminar, restablece los ajustes originales.
 
-## Sesiones interactivas en vivo
+## Agentes en segundo plano
 
-Con Pi y tmux instalados, ejecuta desde el directorio de trabajo:
+Desde el directorio de trabajo, envía el encargo al lanzador de Pi.
 
 ```sh
 ruta=/ruta/al/repositorio/extensions/pi-live.py
 printf '%s\n' 'Investiga una línea de trabajo y resume su avance.' | "$ruta" spawn "$(uuidgen)"
 ```
 
-El lanzador devuelve un ID `pi-live-…`. Cada hijo ejecuta Pi interactivo con el perfil y las herramientas del usuario. En `/relevo threads`, selecciona la fila y pulsa Ctrl+O para entrar a su terminal. También puedes ejecutar `"$ruta" attach ID` desde otra terminal. Escribe o interrumpe el turno con Esc como en cualquier TUI de Pi. Para separarte, pulsa Ctrl+B, suelta las teclas y pulsa d. Al salir con `/quit`, Pi guarda la conversación y el monitor puede abrir su historial.
+El lanzador devuelve un ID `pi-live-…`. Pi ejecuta el encargo en segundo plano con el perfil y las herramientas del usuario, guarda el historial y libera el cupo al terminar. Para trabajar por rondas, añade `--continuo`. Cada ronda vuelve a solicitar un cupo. `"$ruta" pause ID` deja terminar la ronda en curso y `"$ruta" status ID` devuelve el estado y la última respuesta guardada.
 
-Por defecto Pi responde y espera instrucciones sin ocupar un cupo. Si quieres rondas automáticas, añade `--continuo` a `spawn`. Cada ronda usa el modelo, guarda el avance y vuelve a pedir cupo. `"$ruta" pause ID` desactiva la siguiente ronda y deja abierta la TUI. `"$ruta" status ID` muestra su estado local y la última respuesta disponible. Cada TUI abierta mantiene un proceso en memoria, incluso mientras espera.
+En `/relevo threads`, pulsa Tab para alternar entre **Todos**, **En ejecución**, **Esperando cupo**, **Inactivos** y **Pausados**. La búsqueda por nombre o ID se combina con el filtro elegido. «Esperando cupo» muestra a quienes ya solicitaron su próximo turno. «Inactivos» muestra sesiones a la espera de nuevas instrucciones.
 
-Dentro de la TUI viva, `/rondas pausar` desactiva la repetición y `/rondas continuar` la reactiva en la misma conversación.
+Abre `/resume` y busca el nombre del encargo. Pulsa Tab en el selector de Pi para incluir otros directorios. Si el agente está trabajando, **Ver historial guardado** muestra una instantánea del árbol de la conversación, incluidas las herramientas. **Pausar después de esta ronda** permite retomar una tarea continua cuando su proceso termine. Cuando ya terminó, la sesión se abre directamente para escribir. Ctrl+O desde el monitor abre el mismo historial.

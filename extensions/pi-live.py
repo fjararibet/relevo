@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Lanzar o adjuntar una TUI local de Pi con Relevo."""
+"""Lanzar una sesión de Pi en segundo plano con Relevo."""
 import argparse
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryFile
 import re
-import shutil
 import subprocess
 import sys
 import uuid
@@ -16,12 +16,17 @@ ROOT = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent")).ex
 EXTENSION = Path(__file__).resolve().with_name("relevo.js")
 
 
-def tmux(job, *args, **kwargs):
-    return subprocess.run(["tmux", "-L", job, *args], **kwargs)
-
-
-def alive(job):
-    return tmux(job, "has-session", "-t", "=" + job, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+def worker_active(directory, state):
+    path = directory / "worker.lock"
+    if not path.exists():
+        # Los lanzadores anteriores dejaban Pi abierto después de responder.
+        return state.get("status") in ("running", "queued") or (directory / "continuo").exists()
+    with path.open("r") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
 
 
 def launch(key, continuous):
@@ -42,44 +47,43 @@ def launch(key, continuous):
         if not meta.exists():
             (directory / "signature.tmp").write_text(signature)
             (directory / "signature.tmp").replace(meta)
-        initial = directory / "encargo"
         if not (directory / "launched").exists():
-            if not alive(job):
-                initial.write_text(prompt)
+            with (directory / "worker.lock").open("a") as worker:
+                # El hijo hereda este descriptor. El sistema libera el bloqueo incluso si Pi muere.
+                try:
+                    fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return handle("status", job)
                 if continuous:
                     (directory / "continuo").touch()
                 title = "Relevo · " + " ".join(prompt.split())[:75]
-                # Servidor tmux privado por tarea: hereda este perfil, proveedor y entorno.
-                cmd = [shutil.which("pi") or "pi", "-e", str(EXTENSION), "--session-id", job, "--name", title]
+                cmd = ["pi", "-p", "-e", str(EXTENSION), "--session-id", job, "--name", title]
                 if model:
                     cmd.extend(["--model", model])
                 env = dict(os.environ, RELEVO_LIVE_ID=job, RELEVO_LIVE_DIR=str(directory),
                            RELEVO_URL=os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127")
-                env.pop("TMUX", None)
-                env.pop("TMUX_PANE", None)
-                tmux(job, "-f", "/dev/null", "new-session", "-d", "-s", job, "-c", os.getcwd(), *cmd, env=env, check=True)
-            (directory / "launched").touch()
-    return {"id": job, "live": alive(job)}
+                with TemporaryFile() as task, (directory / "stderr.log").open("wb") as errors:
+                    task.write(prompt.encode())
+                    task.seek(0)
+                    subprocess.Popen(cmd, env=env, stdin=task, stdout=subprocess.DEVNULL, stderr=errors,
+                                     start_new_session=True, pass_fds=(worker.fileno(),))
+                (directory / "launched").touch()
+    return handle("status", job)
 
 
 def handle(command, job):
     if not re.fullmatch(r"pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", job) or not (ROOT / job / "signature").is_file():
-        raise ValueError("ID de sesión viva desconocido en este perfil.")
+        raise ValueError("ID de sesión desconocido en este perfil.")
     directory = ROOT / job
-    if command == "attach":
-        if not alive(job):
-            raise ValueError("La TUI se cerró. Abre el historial con /resume.")
-        env = os.environ.copy()
-        env.pop("TMUX", None)
-        env.pop("TMUX_PANE", None)
-        os.execvpe("tmux", ["tmux", "-L", job, "attach-session", "-t", "=" + job], env)
     if command == "pause":
         (directory / "continuo").unlink(missing_ok=True)
     state = directory / "estado.json"
     result = json.loads(state.read_text()) if state.exists() else {"status": "starting"}
-    live = alive(job)
-    if not live:
-        result["status"] = "closed"
+    live = worker_active(directory, result)
+    if command == "active":
+        return live
+    if not live and result["status"] in ("starting", "queued", "running"):
+        result = {**result, "status": "failed", "error": "Pi terminó antes de completar la tarea."}
     return {"id": job, "live": live, "continuous": live and (directory / "continuo").exists(), **result}
 
 
@@ -89,11 +93,9 @@ def main():
     create = sub.add_parser("spawn")
     create.add_argument("key")
     create.add_argument("--continuo", action="store_true")
-    for cmd in ("status", "attach", "pause"):
+    for cmd in ("status", "pause", "active"):
         sub.add_parser(cmd).add_argument("id")
     args = parser.parse_args()
-    if not shutil.which("tmux"):
-        raise ValueError("Se necesita tmux para las sesiones en vivo.")
     return launch(args.key, args.continuo) if args.command == "spawn" else handle(args.command, args.id)
 
 
