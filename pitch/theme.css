@@ -126,6 +126,32 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   background: var(--surface);
 }
 .cpu-schedule .running { border-color: var(--accent); background: var(--accent); }
+@property --cpu-time {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 6;
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  #relevo:not([hidden]) .cpu-schedule {
+    animation: cpu-clock 8s linear infinite;
+  }
+
+  .cpu-schedule .running {
+    --length: 1;
+    background: linear-gradient(var(--accent), var(--accent)) left center /
+      clamp(0%, calc((var(--cpu-time) - var(--start)) / var(--length) * 100%), 100%) 100%
+      no-repeat var(--highlight);
+  }
+
+  .cpu-schedule .running[colspan="2"] { --length: 2; }
+
+  @keyframes cpu-clock {
+    from { --cpu-time: 0; }
+    75%, to { --cpu-time: 6; }
+  }
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
