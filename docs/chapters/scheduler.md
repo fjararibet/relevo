@@ -31,7 +31,7 @@ Para configurar la política y los objetivos de CPU y memoria, ver [Políticas d
 Al iniciar el servicio con `npm start`, el scheduler abre `queue.sqlite` y Pi Durable abre `pi.sqlite` en `DATA_DIR`. Al conceder el primer cupo, el servicio crea una conversación con el modelo, las instrucciones y las herramientas de la solicitud. Pi conserva su progreso entre turnos. La última respuesta del asistente se devuelve en `output`.
 
 - **Modelo.** `agent.model` identifica un proveedor y un modelo del catálogo instalado. Para probar el flujo localmente, usa `{"provider":"sim","modelId":"echo"}`. Este modelo devuelve el texto de entrada.
-- **Herramientas.** `agent.tools` selecciona herramientas instaladas en el servicio. La herramienta disponible es `anotar`, que registra un avance en la conversación. Usa `[]` para una ejecución sin herramientas.
+- **Herramientas.** `agent.tools` selecciona herramientas instaladas en el servicio. Siempre está `anotar`, que registra un avance en la conversación. Las demás las habilita quien instala: ver [Herramientas de los agentes](herramientas.md). Usa `[]` para no ofrecer ninguna.
 - **Habilidades.** Cada elemento de `agent.skills` tiene la forma `{"instructions":"…"}`. Pi recibe estas instrucciones después de `agent.instructions`, en el orden indicado.
 
 ## Espera, política, capacidad y recuperación

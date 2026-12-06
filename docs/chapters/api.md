@@ -9,7 +9,7 @@ Los ejemplos usan el servicio local en `http://127.0.0.1:3000`. Cada POST recibe
 | Campo | Tipo | Contrato |
 | --- | --- | --- |
 | `input` | JSON | Obligatorio. Una cadena se envía como texto y debe contener algún carácter distinto de espacios. Los demás valores se serializan como JSON. |
-| `agent` | objeto JSON | Obligatorio. Incluye `model` con `provider` y `modelId`, `instructions` como texto, `tools` como lista de nombres y `skills` como lista de objetos con `instructions`. Las dos listas pueden quedar vacías. |
+| `agent` | objeto JSON | Obligatorio. Incluye `model` con `provider` y `modelId`, `instructions` como texto, `tools` como lista de nombres de las [herramientas disponibles](herramientas.md) y `skills` como lista de objetos con `instructions`. Las dos listas pueden quedar vacías. |
 | `priority` | entero | De 0 a 100. Por defecto 50. El menor número es el más urgente. La [política](politicas-de-scheduling.md) decide cómo se usa. |
 | `deadlineAt` | cadena | Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola. |
 
@@ -28,6 +28,7 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 | --- | --- |
 | `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. Si el ID no identifica una ejecución de aplicación, devuelve 404. |
 | `GET /api/state` | [Estado global](#estado-global) del scheduler. |
+| `GET /api/tools` | [Herramientas disponibles](herramientas.md#elegirlas-en-cada-ejecución) para los agentes y estado de los servidores MCP. |
 | `POST /api/wake` | Recibe `{"id":"…"}`. Devuelve `{"ok":true}` si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409. |
 | `POST /api/runs/:id/pause` | Pausa manual, con cuerpo `{}`. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó. |
 | `POST /api/runs/:id/resume` | Retira la pausa manual, con cuerpo `{}`. La ejecución vuelve al final de la cola. |

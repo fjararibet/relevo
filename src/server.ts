@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
+import {loadToolsConfig, opensTools, openToolbox} from './herramientas.ts';
 import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
 import {ArchivoCredenciales, Credenciales, crearModelos} from './modelos.ts';
 import {recipes} from './policy.ts';
@@ -26,7 +27,17 @@ if (!device) {
   await writeFile(devicePath, device, {mode: 0o600});
 }
 const credentials = new Credenciales(models, store, () => device);
-const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models});
+// Herramientas que habilitó quien instala. Con ellas un agente puede actuar sobre esta máquina.
+const toolsPath = process.env.TOOLS_CONFIG ? resolve(process.env.TOOLS_CONFIG) : join(directory, 'herramientas.json');
+const toolsConfig = await loadToolsConfig(toolsPath);
+if (opensTools(toolsConfig) && !isLoopback(access.host) && !access.token) {
+  throw new Error('Hay herramientas habilitadas en ' + toolsPath + ' y el servidor escucha en ' + access.host +
+    ' sin ACCESS_TOKEN: cualquiera en la red podría ejecutar comandos aquí. Define ACCESS_TOKEN o escucha en 127.0.0.1.');
+}
+const toolbox = await openToolbox(toolsConfig);
+const workspaces = join(directory, 'workspaces');
+const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models, tools: toolbox.registrations, workspaceRoot: workspaces});
+const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
 const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime);
 for (const {execId} of adapter.recovered) {
@@ -58,7 +69,8 @@ const server = createHttp({
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
   setLimit: n => scheduler.setLimit(n),
-  batch: async ({model, prompt, sample, ...input}) => {
+  tools: () => ({tools: [...ownTools, ...toolbox.catalog], servers: toolbox.servers(), workspaces, config: toolsPath}),
+  batch: async ({model, prompt, sample, tools, ...input}) => {
     if (sample !== undefined) {
       const title = exampleTitle(sample);
       if (!title) throw new RangeError('Caso de ejemplo desconocido.');
@@ -66,7 +78,9 @@ const server = createHttp({
     }
     if (model === undefined) return scheduler.batch(input);
     const ref = await credentials.validarModelo(model);
-    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? ''}});
+    const missing = tools?.find(name => !adapter.toolNames.includes(name));
+    if (missing !== undefined) throw new RangeError('Herramienta no disponible: ' + missing + '.');
+    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
@@ -88,6 +102,7 @@ async function stop() {
   await closed;
   scheduler.close({abortActive:false});
   await adapter.close();
+  await toolbox.close();
 }
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);

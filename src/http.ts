@@ -21,6 +21,8 @@ export interface Batch {
   prompt?: string;
   /** Identificador de un caso de ejemplo local, que corre con el modelo simulado. Excluye a `model`. */
   sample?: string;
+  /** Herramientas del agente con modelo real. Sin el campo, todas las disponibles. */
+  tools?: string[];
 }
 
 export interface Controls {
@@ -32,6 +34,8 @@ export interface Controls {
   policy(): {policy: SchedulingPolicy; recipes: readonly Recipe[]};
   /** Valida la política completa; lanza `RangeError` si no es válida. */
   setPolicy(policy: unknown): void;
+  /** Herramientas disponibles para los agentes y estado de los servidores MCP. */
+  tools(): unknown;
   setResourceTargets(config: ResourceConfig): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
@@ -103,6 +107,7 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
         if (route === '/api/policy') return json(200, controls.policy());
+        if (route === '/api/tools') return json(200, controls.tools());
         const run = /^\/api\/runs\/([^/]+)$/.exec(route);
         if (run) {
           const record = controls.getRun(run[1]);
@@ -171,7 +176,7 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
             : integer(input.priority, 'priority', 0, 100);
           const steps = integer(input.steps, 'steps', 1, 100);
           if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
-          let agent: Pick<Batch, 'model' | 'prompt' | 'sample'> = {};
+          let agent: Pick<Batch, 'model' | 'prompt' | 'sample' | 'tools'> = {};
           if (input.sample != null) {
             if (typeof input.sample !== 'string' || input.model != null) throw new RequestError(400, 'Indica un caso de ejemplo o un modelo, no ambos.');
             agent = {sample: input.sample};
@@ -180,7 +185,11 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
             if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 20000) {
               throw new RequestError(400, 'Escribe la instrucción del agente (hasta 20.000 caracteres).');
             }
-            agent = {model: input.model, prompt: input.prompt};
+            const {tools} = input;
+            if (tools !== undefined && (!Array.isArray(tools) || tools.some(tool => typeof tool !== 'string'))) {
+              throw new RequestError(400, 'tools debe ser una lista de nombres de herramientas.');
+            }
+            agent = {model: input.model, prompt: input.prompt, ...(tools ? {tools: [...new Set(tools as string[])]} : {})};
           }
           const ids = await controls.batch({
             ...agent,

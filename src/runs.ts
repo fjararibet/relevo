@@ -4,7 +4,8 @@ export interface AgentDefinition {
   [key: string]: Json
   model: { provider: string, modelId: string, [key: string]: Json }
   instructions: string
-  tools: 'anotar'[]
+  /** Nombres de herramientas. Las disponibles dependen de la instalación: ver `GET /api/tools`. */
+  tools: string[]
   skills: { instructions: string, [key: string]: Json }[]
 }
 
@@ -49,7 +50,10 @@ function validateAgent(agent: Record<string, Json>): asserts agent is AgentDefin
   if (typeof instructions !== 'string' || !Array.isArray(tools) || !Array.isArray(skills)) {
     throw new InvalidSubmission('Expected instructions, tools and skills in agent')
   }
-  if (tools.some(tool => tool !== 'anotar')) throw new InvalidSubmission('Available tool: anotar')
+  if (tools.some(tool => typeof tool !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(tool))) {
+    throw new InvalidSubmission('Each tool must be a name of up to 64 letters, digits, hyphens or underscores')
+  }
+  if (new Set(tools).size !== tools.length) throw new InvalidSubmission('Repeated tool')
   for (const skill of skills) {
     if (!skill || typeof skill !== 'object' || Array.isArray(skill) || typeof skill.instructions !== 'string') {
       throw new InvalidSubmission('Each inline skill requires instructions')

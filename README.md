@@ -37,6 +37,16 @@ Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Du
 
 Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si siguen, o si el proveedor informa un límite de uso del plan, la ejecución queda en espera durable con retroceso exponencial (30 s a 15 min), libera su cupo y repite el paso al despertar. «Despertar» en «Ejecuciones» adelanta el reintento.
 
+## Herramientas de los agentes
+
+Sin configurar nada, un agente solo puede dejar avances con `anotar`. Para que lea y escriba archivos, ejecute comandos o use servidores MCP, crea `DATA_DIR/herramientas.json` y reinicia:
+
+```json
+{"tools": ["read", "write", "edit", "bash"], "mcpServers": {}}
+```
+
+Con `bash`, un agente puede ejecutar cualquier comando con el usuario del servicio. La [guía de herramientas](docs/chapters/herramientas.md) explica cada campo, cómo elegirlas por ejecución y qué límites tienen.
+
 ## Observar la preempción
 
 Con la política por defecto:
@@ -89,7 +99,7 @@ mdbook build docs
 
 Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para editar con recarga automática, usa `mdbook serve docs --hostname 127.0.0.1 --port 8001`. Para publicar, sirve el contenido de `docs/site/` o configura `mdbook build docs` como comando de compilación y `docs/site` como directorio de salida. Incluye el sitio regenerado en el commit de cada cambio a la guía.
 
-[Guía de inicio](docs/chapters/index.md) · [Referencia HTTP](docs/chapters/api.md) · [Políticas de scheduling](docs/chapters/politicas-de-scheduling.md)
+[Guía de inicio](docs/chapters/index.md) · [Referencia HTTP](docs/chapters/api.md) · [Herramientas](docs/chapters/herramientas.md) · [Políticas de scheduling](docs/chapters/politicas-de-scheduling.md)
 
 | Documento | Qué responde |
 |---|---|
