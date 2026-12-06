@@ -1,13 +1,27 @@
 {
-  "name": "relevo-server",
-  "private": true,
+  "name": "relevo-ai",
+  "version": "0.2.0",
+  "description": "Scheduler de agentes de IA sobre Pi Durable: lo urgente pasa primero y lo de fondo cede su cupo sin perder trabajo",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fjararibet/relevo.git"
+  },
+  "homepage": "https://github.com/fjararibet/relevo#readme",
+  "keywords": ["agents", "scheduler", "pi", "ai"],
   "engines": {
     "node": ">=24.12"
   },
+  "bin": {
+    "relevo-ai": "dist/server.js"
+  },
+  "files": ["dist", "public", "CHANGELOG.md"],
   "scripts": {
     "start": "node src/server.ts",
-    "check": "tsc --noEmit && tsc --noEmit -p packages/client",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build",
+    "check": "tsc --noEmit",
     "docs:build": "mdbook build docs"
   },
   "dependencies": {
@@ -20,8 +34,5 @@
   "devDependencies": {
     "@types/node": "^24",
     "typescript": "~5.9.3"
-  },
-  "workspaces": [
-    "packages/*"
-  ]
+  }
 }

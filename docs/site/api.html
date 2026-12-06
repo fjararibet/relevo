@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1ce736cb.js";
+            window.path_to_searchindex_js = "searchindex-17681ce8.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95fa41f8.js"></script>
@@ -335,6 +335,9 @@ if [ "$(echo "$session" | jq -r '.status == "running" and .turn == 1')" = true ]
   curl -fsS "$base/$id/release" -H 'Content-Type: application/json' -d '{"turn":1,"next":"done"}'
 fi
 </code></pre>
+<p>El paquete npm <code>relevo-ai</code> es el servidor (<code>npx relevo-ai</code>), no un cliente. Desde
+la versión 0.2.0 no incluye <code>openSession</code>, <code>withTurn</code> ni <code>relevo-ai run</code>: las
+aplicaciones usan estas rutas directamente, como en el ejemplo anterior.</p>
 <h2 id="estado-global"><a class="header" href="#estado-global">Estado global</a></h2>
 <p><code>GET /api/state</code> devuelve un snapshot con estos campos:</p>
 <div class="table-wrapper">

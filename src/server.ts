@@ -1,10 +1,13 @@
+#!/usr/bin/env node
 import {isLoopback, loadAccess} from './access.ts';
+import {launcherName} from './launcher-names.ts';
 import {scenarios} from './escenarios.ts';
 import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
 import {exampleTitle, samples, sdkPackages, sdkScopes} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {loadToolsConfig, opensTools, openToolbox} from './herramientas.ts';
@@ -19,7 +22,10 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inv
 const retentionDays = Number(process.env.RETENTION_DAYS || 30);
 if (!Number.isFinite(retentionDays) || retentionDays < 0) throw Error('RETENTION_DAYS inválido');
 const access = loadAccess();
-const directory = resolve(process.env.DATA_DIR || 'data');
+// Desde el repositorio (`npm start`) los datos quedan en ./data. Instalado (`npx relevo-ai`) van a ~/.relevo,
+// para no crear bases en la carpeta donde se lance el comando.
+const fromSource = import.meta.filename.endsWith('.ts');
+const directory = resolve(process.env.DATA_DIR || (fromSource ? 'data' : join(homedir(), '.relevo')));
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
@@ -118,11 +124,12 @@ const server = createHttp({
       if (!title) throw new RangeError('Caso de ejemplo desconocido.');
       return scheduler.batch({...input, agent: {provider: 'sim', modelId: 'sim-1', prompt: title}});
     }
-    if (model === undefined) return scheduler.batch(input);
+    const nameForRun = (serial: number) => launcherName(input.priority, serial, prompt);
+    if (model === undefined) return scheduler.batch({...input, nameForRun});
     const ref = await credentials.validarModelo(model);
     const missing = tools?.find(name => !adapter.toolNames.includes(name));
     if (missing !== undefined) throw new RangeError('Herramienta no disponible: ' + missing + '.');
-    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
+    return scheduler.batch({...input, nameForRun, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
@@ -130,6 +137,7 @@ const server = createHttp({
 server.listen(port, access.host, () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
+  console.log('Datos en ' + directory);
   if (!isLoopback(access.host) && !access.token) {
     console.warn('Aviso: el servidor escucha en ' + access.host + ' sin ACCESS_TOKEN. Cualquiera en la red puede usarlo.');
   }

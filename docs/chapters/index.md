@@ -7,9 +7,10 @@ Ejecuta agentes con estado en una sola máquina. El scheduler decide quién reci
 Con Node.js 24.12 o posterior, inicia el servicio. El ejemplo usa un modelo local que devuelve el texto recibido y funciona sin credenciales.
 
 ```sh
-npm ci
-npm start
+npx relevo-ai
 ```
+
+Las bases quedan en `~/.relevo`. Desde un clon del repositorio, `npm ci` y `npm start` inician el mismo servicio con las bases en `./data`.
 
 Desde otra terminal, envía la entrada y la definición del agente:
 

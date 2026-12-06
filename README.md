@@ -10,12 +10,27 @@ Tienes varios agentes trabajando en tu computador y empieza una videollamada. Lo
 
 ## Probar la demo
 
-Necesitas **Node.js 24.12 o posterior** y npm. Desde la raíz del repositorio, inicia la flota de ejemplo con su propio directorio de datos. Funciona sin claves de proveedores.
+Con Node.js 24.12 o posterior:
+
+```sh
+npx relevo-ai
+```
+
+Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `~/.relevo`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+
+Para instalarlo una vez y lanzarlo después con `relevo-ai`, usar `npm install -g relevo-ai`.
+
+### Desde el repositorio
+
+
+Desde la raíz del repositorio, inicia la flota de ejemplo con su propio directorio de datos.
 
 ```sh
 npm ci
 SAMPLE_FLEET=1 PORT=3018 DATA_DIR=./data/demo-reunion npm start
 ```
+
+Este comando ejecuta el servidor desde `src/` y guarda las bases de la demo en `./data/demo-reunion`. `npm run build` compila a `dist/` lo que se publica en npm.
 
 1. Abre el [monitor Ciruela](http://127.0.0.1:3018/ciruela.html), selecciona **Matriz** y pulsa **Preparar reunión** cuando la cola esté libre. Verás las tareas de ejemplo junto a las lecturas de CPU y memoria de tu computador.
 2. Fija un objetivo de CPU por debajo del uso que observas y pulsa **Aplicar límites**. Sigue los **cupos efectivos** junto a los **cupos en uso**. Si la presión se mantiene, Relevo reduce cuántos pasos pueden empezar mientras los que estaban en curso llegan a un punto seguro.

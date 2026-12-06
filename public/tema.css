@@ -31,3 +31,29 @@ html [data-cambiar-tema][aria-pressed="true"] { background: var(--tema-tint); co
 html[data-tema="claro"] .cell[data-state] { color: white; }
 html[data-tema="claro"] :is(#filter, select) { appearance: auto; background-image: none; }
 html[data-tema="claro"] :focus-visible { outline-color: #604298; }
+
+/* Tipografía de la maqueta. Las métricas y los controles conservan su letra de interfaz. */
+html {
+  --letra-titular: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+html .hero h1,
+html #detailHeading #runTitle {
+  font-family: var(--letra-titular);
+  font-weight: 500;
+  font-size: clamp(1.9rem, 2.45vw, 2.55rem);
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  margin-block: .15em .18em;
+  text-wrap: balance;
+}
+html main h2 {
+  font-family: var(--letra-titular);
+  font-weight: 500;
+  letter-spacing: -.015em;
+}
+html .hero small {
+  font-family: inherit;
+  font-size: .8rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
