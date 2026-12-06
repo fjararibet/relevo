@@ -221,7 +221,7 @@ let login = null;
 let selected = SIM;
 let credentialTimer;
 let menuDirty = false;
-let expanded = null; // proveedor sin conectar cuyo formulario está abierto
+let expanded = null; // proveedor sin conectar cuyo formulario está abierto, o "nueva:<proveedor>" para otra cuenta
 
 function element(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
@@ -295,14 +295,39 @@ function option(choice) {
   return button;
 }
 
-function connectBlock(provider) {
+// Con `newAccount`, el bloque pide además un nombre y conecta una cuenta extra `proveedor~nombre`.
+function connectBlock(provider, { newAccount = false } = {}) {
   const block = element("div", { className: "connect" });
+  let name = null;
+  if (newAccount) {
+    name = element("input", { type: "text", autocomplete: "off", placeholder: "Nombre de la cuenta (p. ej. trabajo)", maxLength: 24 });
+    name.setAttribute("aria-label", "Nombre de la otra cuenta de " + provider.nombre);
+    block.append(name);
+  }
+  // `null` si falta el nombre de la cuenta nueva (y lo enfoca).
+  const target = () => {
+    if (!name) return provider.id;
+    const value = name.value.trim().toLowerCase();
+    if (!value) {
+      name.focus();
+      return null;
+    }
+    return provider.id + "~" + value;
+  };
   const input = element("input", { type: "password", autocomplete: "off", placeholder: "Pegar API key" });
   input.setAttribute("aria-label", "API key de " + provider.nombre);
   const save = element("button", { type: "button", textContent: "Guardar" });
   const submit = async () => {
+    const id = target();
+    if (!id) return;
     if (!input.value.trim()) return input.focus();
-    if (await credentialAction("key", { provider: provider.id, key: input.value })) input.value = "";
+    if (await credentialAction("key", { provider: id, key: input.value })) {
+      input.value = "";
+      if (newAccount) {
+        expanded = null;
+        renderMenu();
+      }
+    }
   };
   save.addEventListener("click", submit);
   input.addEventListener("keydown", (event) => {
@@ -314,8 +339,14 @@ function connectBlock(provider) {
   block.append(element("div", { className: "inline" }, [input, save]));
   if (provider.suscripcion === "permitida") {
     const signIn = element("button", { type: "button", className: "link", textContent: "o iniciar sesión con tu suscripción" });
-    signIn.addEventListener("click", () => credentialAction("login", { provider: provider.id }));
+    signIn.addEventListener("click", () => {
+      const id = target();
+      if (id) credentialAction("login", { provider: id });
+    });
     block.append(signIn);
+    if (newAccount) {
+      block.append(element("p", { className: "menu-note", textContent: "Si el navegador ya tiene abierta otra cuenta, cierra esa sesión en el proveedor o usa una ventana privada." }));
+    }
   } else if (provider.suscripcion === "prohibida") {
     block.append(element("p", { className: "menu-note", textContent: "Solo API key: el proveedor no permite usar la suscripción en herramientas de terceros." }));
   }
@@ -344,13 +375,22 @@ function renderMenu() {
   for (const provider of ordered) {
     const models = provider.modelos.filter((m) => matches(provider.nombre, m.id, m.nombre));
     const connected = provider.credencial !== null;
-    if (connected ? !models.length : !matches(provider.nombre)) continue;
+    if (connected ? !models.length && expanded !== "nueva:" + provider.id : !matches(provider.nombre)) continue;
     const header = element("header", {}, [
       element("strong", { textContent: provider.nombre }),
       element("span", { className: "chip" + (connected ? " ok" : ""), textContent: connected ? credentialLabels[provider.credencial] : "Sin conectar" }),
     ]);
+    if (provider.multicuenta && provider.cuenta === null && expanded !== "nueva:" + provider.id) {
+      const add = element("button", { type: "button", className: "link", textContent: "+ Otra cuenta" });
+      add.addEventListener("click", () => {
+        expanded = "nueva:" + provider.id;
+        renderMenu();
+        byId("model-list").querySelector(".connect input")?.focus();
+      });
+      header.append(add);
+    }
     if (provider.credencial === "api_key" || provider.credencial === "oauth") {
-      const remove = element("button", { type: "button", className: "link quiet", textContent: "Desconectar" });
+      const remove = element("button", { type: "button", className: "link quiet", textContent: provider.cuenta ? "Quitar cuenta" : "Desconectar" });
       remove.addEventListener("click", () => credentialAction("logout", { provider: provider.id }));
       header.append(remove);
     }
@@ -366,6 +406,7 @@ function renderMenu() {
     const body = connected
       ? models.map((m) => option({ provider: provider.id, nombre: provider.nombre, id: m.id, label: m.nombre }))
       : expanded === provider.id ? [connectBlock(provider)] : [];
+    if (expanded === "nueva:" + provider.id) body.unshift(connectBlock(provider, { newAccount: true }));
     groups.push(element("section", { className: "model-group" + (connected ? "" : " disconnected") }, [header, ...body]));
   }
   if (!groups.length) groups.push(element("p", { className: "empty", textContent: "Ningún modelo coincide." }));
@@ -438,6 +479,7 @@ async function refreshCredentials() {
     if (renderChanged("login", login)) renderLogin();
     // Al terminar el login, el primer modelo del proveedor queda elegido.
     if (finished) {
+      expanded = null;
       const provider = providers.find((p) => p.id === data.login.proveedor);
       const model = provider?.modelos[0];
       if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });

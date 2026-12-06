@@ -3,7 +3,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
-import {ArchivoCredenciales, Credenciales, crearModelos} from './modelos.ts';
+import {ArchivoCredenciales, Credenciales, crearModelos, registrarCuentasGuardadas} from './modelos.ts';
 import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -13,6 +13,8 @@ await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const models = crearModelos({credentials: store});
+// Las cuentas extra (openai~nombre) se registran antes de abrir Pi Durable, que recupera ejecuciones que las usan.
+await registrarCuentasGuardadas(models, store);
 // Identificador estable de esta instalación, que algunos OAuth piden (por ejemplo, Sign in with ChatGPT).
 const devicePath = join(directory, 'dispositivo');
 let device = (await readFile(devicePath, 'utf8').catch(() => '')).trim();
