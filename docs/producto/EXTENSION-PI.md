@@ -1,0 +1,28 @@
+# Extensión de Pi para liberar recursos durante una llamada
+
+**Propuesta para validar con el equipo.** Trabajo con tres terminales de Pi y estoy por entrar a Meet. Quiero reducir la carga desde cualquiera de ellas y después continuar con los mismos agentes, conversaciones y directorios.
+
+## Historias de usuario y criterios de aceptación
+
+| Historia | Cómo la validamos |
+| --- | --- |
+| **Abrir Pi como siempre.** Como desarrolladora, quiero que cada terminal nueva use el scheduler automáticamente para compartir los recursos de mi PC. | Tras una instalación global, abrir Pi en tres directorios distintos. Cada sesión muestra si está conectada y solicita un cupo al mismo servicio antes de trabajar. Enviar un prompt normal basta para participar. |
+| **Hacer espacio para Meet.** Como persona que entra a una reunión, quiero escribir `/llamada` una vez para reducir la concurrencia de todas las sesiones. | Con tres turnos activos, activar el modo desde una terminal. Los turnos en curso llegan a su punto seguro. Una vez liberados, avanza como máximo uno a la vez. Un límite efectivo de cero por presión de recursos sigue teniendo precedencia. Activar el modo dos veces produce el mismo resultado. |
+| **Entender por qué sigue ocupada la máquina.** Como usuaria, quiero consultar `/llamada estado` para saber si aún hay trabajos terminando. | Desde otra terminal se ve el mismo modo, el límite efectivo y cuántos turnos están en curso o esperando. Mientras termina una herramienta larga, el estado refleja su cupo ocupado. |
+| **Volver al trabajo.** Al terminar Meet, quiero ejecutar `/llamada fin` desde cualquier terminal para recuperar la capacidad habitual. | Cerrar la terminal que activó el modo y desactivarlo desde otra. Se retira el techo temporal y se respetan los límites normales vigentes. Las sesiones que siguen abiertas conservan su historial y continúan sus turnos pendientes. |
+| **Recuperar un cupo después de un cierre.** Como usuaria, quiero cerrar una terminal sin dejar bloqueadas las demás. | Cancelar una sesión que espera retira su solicitud. El cierre de una sesión activa permite recuperar el cupo cuando cesa su trabajo. Una reconexión o una liberación repetida nunca concede dos turnos por la misma solicitud. |
+
+## Plan de implementación
+
+1. **Comprobar el límite del turno en Pi.** Con dos sesiones y un cupo, verificar en la versión instalada que el hook elegido puede esperar antes de la primera llamada al modelo y de cada turno posterior. Comprobar la liberación después de persistir resultados, incluidos error, cancelación y herramientas paralelas. Verificar que se puede invocar el comando mientras hay trabajo en curso. Si Pi continúa al fallar un hook, resolver ese comportamiento antes de prometer control automático.
+2. **Conceder permisos desde el scheduler existente.** Representar cada solicitud con identidad de sesión y turno. Diseñar adquisición, cancelación y liberación idempotentes. Los permisos externos y las ejecuciones existentes deben compartir la cuenta de cupos y la política de admisión. Definir cómo reconciliar un cliente caído, un reinicio del servicio y posibles procesos hijos aún activos. Validar que una terminal esperando recibe turno cuando las demás ceden. Respetar el control de acceso del servidor.
+3. **Aplicar un techo temporal compartido.** Guardar el modo en el servicio. Mientras esté activo, usar el menor valor entre un cupo y la capacidad normal efectiva. Conservar los ajustes de CPU, memoria y capacidad aunque cambien durante la llamada. Exponer el estado y las operaciones de activar y desactivar a todas las sesiones.
+4. **Entregar la extensión global y ensayar la demo.** Registrar las sesiones y los comandos al cargar Pi. Mostrar espera, concesión y desconexión. Si el servicio deja de responder, mantener los turnos nuevos en espera y permitir cancelar. Usar los mismos prompts y la misma carga local para comparar el comportamiento antes, durante y después de la llamada.
+
+## Guion de la demo
+
+Abrir tres terminales con tareas de varios turnos que hagan trabajo local de CPU en tramos cortos. Observar los cupos y la CPU del equipo. Activar `/llamada` mientras las tres trabajan y consultar el estado desde otra terminal. Mostrar cómo baja la concurrencia al terminar los turnos activos. Ejecutar `/llamada fin` y mostrar que esas mismas sesiones vuelven a progresar.
+
+Un cupo corresponde a un turno de Pi. Dentro del turno puede haber varias herramientas en paralelo. Un comando largo retrasa la cesión y una sesión en espera puede conservar memoria. La demo debe medir cuánto tarda en bajar la carga en el PC elegido. Los procesos iniciados fuera de Pi quedan fuera del alcance de esta integración.
+
+**Decisión para el equipo:** ¿basta para la demo ceder entre turnos, incluso si una herramienta tarda en terminar? La primera etapa y el ensayo con carga real permiten decidir si hace falta controlar también la ejecución de herramientas individuales.
