@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-817f609d.js";
+            window.path_to_searchindex_js = "searchindex-1ce736cb.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95fa41f8.js"></script>
@@ -289,7 +289,7 @@ data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"
 </tbody>
 </table>
 </div>
-<p>El historial distingue quién canceló. Los eventos <code>cancel_requested</code> y <code>cancelled</code> traen <code>detail.reason</code>: <code>"manual"</code> si lo pidió una persona por esta ruta y <code>"deadline"</code> si venció el plazo. El mismo valor queda en <code>runs[].cancelReason</code>.</p>
+<p>El historial distingue quién canceló. Los eventos <code>cancel_requested</code> y <code>cancelled</code> traen <code>detail.reason</code>: <code>"manual"</code> si lo pidió una persona o el cliente de una sesión externa, <code>"deadline"</code> si venció el plazo y <code>"lease"</code> si una <a href="#sesiones-externas">sesión externa</a> dejó de dar señales. El mismo valor queda en <code>runs[].cancelReason</code>.</p>
 <pre><code class="language-sh">curl -s -X POST http://127.0.0.1:3000/api/runs/$ID/cancel \
   -H 'Content-Type: application/json' -d '{}'
 </code></pre>
@@ -304,6 +304,37 @@ data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"
 <li>Una ejecución en espera usa la prioridad nueva al despertar.</li>
 </ul>
 <p>Si la prioridad cambia, queda el evento <code>priority_changed</code> con <code>detail</code>: <code>{"from":70,"to":10}</code>. Enviar la prioridad que ya tenía no deja evento. <code>GET /api/runs/:id</code> devuelve la prioridad vigente. La solicitud original conserva la suya, así que repetirla con la misma <code>Idempotency-Key</code> sigue devolviendo el mismo ID.</p>
+<h2 id="sesiones-externas"><a class="header" href="#sesiones-externas">Sesiones externas</a></h2>
+<p>Una aplicación puede usar el scheduler para coordinar sus propios turnos. Cada sesión comparte la cola, los cupos, la política y la pausa manual con Pi Durable. Las llamadas usan el mismo acceso HTTP del servidor. Si hay una clave configurada, envía <code>Authorization: Bearer &lt;clave&gt;</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Operación</th><th>Cuerpo o parámetros</th><th>Resultado</th></tr>
+</thead>
+<tbody>
+<tr><td><code>POST /api/sessions</code></td><td><code>client</code> obligatorio (1–40 letras minúsculas, dígitos, punto, guion o guion bajo). Opcionales: <code>label</code> hasta 120 caracteres, <code>priority</code> 0–100 (50 por defecto), <code>deadlineAt</code> con zona horaria y <code>turn</code> booleano.</td><td>201 y cabecera Location. Con <code>turn: true</code> pide el primer turno. La misma Idempotency-Key con el mismo registro normalizado recupera la sesión. Con otros datos devuelve 409.</td></tr>
+<tr><td><code>GET /api/sessions/:id?wait=30000</code></td><td>Espera opcional de 0–30000 ms.</td><td>Devuelve la vista. Si está en cola, espera un cambio o el timeout. Mantiene el latido mientras la conexión espera.</td></tr>
+<tr><td><code>POST /api/sessions/:id/turn</code></td><td><code>{"turn":1}</code></td><td>Solicita el turno indicado. Repetirlo recupera el estado.</td></tr>
+<tr><td><code>POST /api/sessions/:id/heartbeat</code></td><td><code>{"turn":1}</code></td><td>Renueva una sesión vigente. Un número desactualizado devuelve 409 con la vista.</td></tr>
+<tr><td><code>POST /api/sessions/:id/release</code></td><td><code>{"turn":1,"next":"idle"}</code></td><td>Devuelve el permiso. <code>idle</code> deja la sesión en espera, <code>continue</code> compite por el siguiente turno, <code>done</code> termina y <code>failed</code> registra un fallo con <code>error</code> opcional de hasta 2000 caracteres. Repetir la última devolución confirmada devuelve la vista actual.</td></tr>
+<tr><td><code>POST /api/sessions/:id/cancel</code></td><td><code>{"turn":1}</code> para retirar esa solicitud en cola, o <code>{}</code> para cerrar una sesión en cola o inactiva.</td><td>Una retirada invalida el número de turno y deja la sesión en espera. Si la concesión ganó la carrera, devuelve 409 con la vista: el cliente devuelve el permiso con <code>release</code>. Cerrar una sesión ya terminada es idempotente.</td></tr>
+</tbody>
+</table>
+</div>
+<p>La vista incluye <code>id</code>, <code>client</code>, <code>label</code>, <code>priority</code>, <code>status</code>, <code>manualHold</code>, <code>turn</code>, <code>position</code>, <code>leaseExpiresAt</code> y <code>heartbeatMs</code>. La posición empieza en cero y vale null fuera de la cola elegible. El vencimiento se expresa en milisegundos Unix. En una sesión terminada vale null. Un ID desconocido o de otro tipo devuelve 404.</p>
+<p>Trabaja solo tras recibir <code>running</code> para el turno solicitado. Mientras trabajas, envía un latido cada 10 segundos. Si el servidor devuelve <code>cancelling</code>, termina el trabajo y devuelve el cupo. A los 30 segundos sin latido caduca el permiso o la solicitud en cola y se invalida ese turno. Diez minutos de inactividad cierran la sesión. Al reiniciar, el servidor conserva las concesiones activas y da 30 segundos para reconectar. Si se pierde la conexión, el permiso no garantiza exclusión pasada su fecha de vencimiento: el proceso externo debe dejar de trabajar y resincronizarse antes de continuar.</p>
+<p>Ejemplo para un turno corto en un servidor local sin autenticación:</p>
+<pre><code class="language-sh">base=http://127.0.0.1:3000/api/sessions
+session=$(curl -fsS "$base" -H 'Content-Type: application/json' -d '{"client":"script","turn":true}')
+id=$(echo "$session" | jq -r .id)
+while [ "$(echo "$session" | jq -r .status)" = queued ]; do
+  session=$(curl -fsS "$base/$id?wait=30000") || exit 1
+done
+if [ "$(echo "$session" | jq -r '.status == "running" and .turn == 1')" = true ]; then
+  echo "Ejecutando el primer turno"
+  curl -fsS "$base/$id/release" -H 'Content-Type: application/json' -d '{"turn":1,"next":"done"}'
+fi
+</code></pre>
 <h2 id="estado-global"><a class="header" href="#estado-global">Estado global</a></h2>
 <p><code>GET /api/state</code> devuelve un snapshot con estos campos:</p>
 <div class="table-wrapper">
@@ -331,14 +362,14 @@ data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"
 </div>
 <ul>
 <li><code>queue</code> es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de <code>order</code> y por llegada. <code>priority</code> muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.</li>
-<li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code> y <code>"batch"</code> para los lotes de prueba.</li>
+<li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code>, <code>"batch"</code> para los lotes de prueba y <code>"external"</code> para las sesiones de lanzadores. En estas últimas, <code>model</code> identifica al cliente y <code>title</code> contiene su etiqueta.</li>
 <li><code>runs[].step</code> es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.</li>
 <li><code>runs[].model</code> es <code>proveedor/modelo</code> en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es <code>null</code>.</li>
 <li><code>runs[].title</code> es un texto corto para mostrar: el <code>title</code> o <code>name</code> de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser <code>null</code>.</li>
 <li><code>runs[].manualHold</code> es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en <code>queue</code>.</li>
 <li><code>runs[].seq</code> es el número de creación de la ejecución. Crece con cada una y no se reutiliza.</li>
 <li><code>runs[].endedAt</code> es la hora en que terminó, en milisegundos Unix, o <code>null</code> si no ha terminado.</li>
-<li><code>runs[].cancelReason</code> es <code>"manual"</code> o <code>"deadline"</code> desde que se pide cancelar. En los demás casos es <code>null</code>.</li>
+<li><code>runs[].cancelReason</code> es <code>"manual"</code>, <code>"deadline"</code> o <code>"lease"</code> desde que se pide cancelar. En los demás casos es <code>null</code>.</li>
 <li><code>events[].detail</code> es <code>null</code> salvo en estos eventos:</li>
 </ul>
 <div class="table-wrapper">
@@ -347,7 +378,7 @@ data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"
 <tr><th>Evento</th><th><code>detail</code></th></tr>
 </thead>
 <tbody>
-<tr><td><code>cancel_requested</code>, <code>cancelled</code></td><td><code>{"reason":"manual"}</code> o <code>{"reason":"deadline"}</code>.</td></tr>
+<tr><td><code>cancel_requested</code>, <code>cancelled</code></td><td><code>{"reason":"manual"}</code>, <code>{"reason":"deadline"}</code> o <code>{"reason":"lease"}</code>.</td></tr>
 <tr><td><code>priority_changed</code></td><td><code>{"from":70,"to":10}</code>.</td></tr>
 <tr><td><code>yield</code></td><td><code>{"reason":"drain"}</code> si cedió por el drenado. Sin <code>detail</code> en las demás cesiones.</td></tr>
 <tr><td><code>runtime_error</code>, <code>recovery_error</code></td><td><code>{"attempt":2,"retryInMs":2000,"error":"…"}</code>: el número de fallos seguidos, la espera hasta el próximo reintento y el mensaje.</td></tr>

@@ -77,6 +77,7 @@ if (process.env.SAMPLE_FLEET === '1') {
   }
 }
 const server = createHttp({
+  sessions: scheduler,
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
   hold: (id, pause) => scheduler.hold(id, pause),
@@ -131,6 +132,7 @@ async function stop() {
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
   // Disconnect clients before disposing of the scheduler they read.
   avisos.close();
+  scheduler.closeWaits();
   server.closeAllConnections();
   await closed;
   scheduler.close({abortActive:false});

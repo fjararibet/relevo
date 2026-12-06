@@ -35,6 +35,7 @@ Reparte turnos entre agentes de IA en una sola máquina: lo urgente pasa primero
 | **Herramientas** | Quien instala el scheduler elige qué herramientas quedan disponibles: leer, escribir y editar archivos, ejecutar comandos, y las de cualquier servidor MCP. Cada aplicación nombra las que usa. Cada llamada a una herramienta es un paso y espera su turno, así que un agente con herramientas también cede ante algo más urgente. |
 | **Consumo** | Cada ejecución muestra los tokens que gastó y su costo en dólares, al precio del modelo que usó. La flota muestra el total. |
 | **Ejecuciones de otra aplicación** | Una aplicación envía por HTTP su agente y una prioridad. Compite por los mismos cupos y bajo la misma política que el resto. |
+| **Sesiones externas** | Un agente que corre fuera del servidor, por ejemplo una sesión de Pi en la terminal, pide su turno por HTTP y lo devuelve al terminar. Comparte la cola, los cupos y la política con el resto. Si deja de dar señales, pierde el permiso. Ver [`AGENTES-EXTERNOS.md`](AGENTES-EXTERNOS.md). |
 | **Avisos** | El servidor avisa cada cambio a las páginas y a las aplicaciones. Nadie consulta con temporizador. |
 | **Historial acotado** | El estado trae lo vigente y lo más reciente; el resto se pagina. Las ejecuciones terminadas se borran a los 30 días, o al plazo que se configure. |
 | **Capacidad según la máquina** | Con objetivos de CPU y memoria, el scheduler baja o sube los cupos efectivos según la carga del equipo. |
@@ -59,6 +60,7 @@ El repositorio no lleva pruebas automáticas, por regla del equipo. Todo se comp
 | Agentes con modelo real: herramientas, preempción, pausa, indicaciones, límite de uso, clave rechazada y consumo | Contra un proveedor falso local que imita la API de OpenAI. |
 | Herramientas: archivos, comandos, servidor MCP, varias llamadas en una ronda, herramienta no concedida, plazo y caída a mitad de un comando | Contra el proveedor falso. El entorno de los comandos no trae las claves del servicio. |
 | Agente real con una cuenta | Con una sesión de ChatGPT y `gpt-6-luna`: un agente usó archivos, comandos y un servidor MCP y terminó su tarea; con un cupo, el de fondo cedió al urgente y retomó; al matar el servidor a mitad de una ejecución y reiniciar, terminó sin repetir pasos y sin volver a iniciar sesión. La interfaz ofreció los 8 modelos que esa cuenta puede usar. |
+| Sesiones externas junto con los controles | Con solicitudes directas: una sesión toma el cupo, cambia de prioridad, cede por el drenado, se cancela por ID y avisa el turno a quien lo espera. |
 | Avisos | En un navegador sin ventana: las cinco páginas reciben los cambios por una sola conexión y no hacen consultas periódicas. |
 
 Sin comprobar: la espera por límite de uso con un proveedor real, el inicio de sesión de los proveedores distintos de OpenAI, la retención con su plazo de 30 días, otros navegadores, lectores de pantalla y la lectura de memoria en macOS.

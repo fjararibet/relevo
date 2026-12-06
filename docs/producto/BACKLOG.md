@@ -43,7 +43,7 @@ Antes de eso:
 | **Probar con una cuenta y un modelo de verdad.** | Hecho el 6 de diciembre con una sesión de ChatGPT y `gpt-6-luna`. |
 | **Retirar `REQUISITOS.md` y `DECISIONES.md`.** | Estaban desactualizados. Los reemplazan [`PRODUCTO.md`](PRODUCTO.md) y este backlog. Las respuestas para el jurado pasaron a [`IDEA.md`](IDEA.md#11-respuestas-para-el-jurado). |
 
-La alternativa de [`EXTENSION-PI.md`](EXTENSION-PI.md), en la que el agente corre en su propio Pi y solo pide el turno, es una propuesta aparte del punto 1 y no lo reemplaza.
+El otro camino, en el que el agente corre fuera del servidor y solo pide el turno, también existe: son las sesiones externas de [`AGENTES-EXTERNOS.md`](AGENTES-EXTERNOS.md) y [`API-CUPOS.md`](API-CUPOS.md). No reemplaza al punto 1: ahí las herramientas son del agente y el scheduler no las ve.
 
 ## Decidido: no se hace
 
