@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | Extensión de Pi | `relevo-pi` | `extensions/` | Personas que usan Pi | Nada nuevo: se puede publicar ya |
 | Paquete genérico | `relevo-ai` (con el comando `relevo-ai`) | `packages/client/` (nuevo) | Cualquier app que lance agentes: Claude Code, Codex, T3, scripts | [API de cupos](API-CUPOS.md) implementada |
-| Servidor | No se publica por ahora | raíz | Se ejecuta desde el repo con `npm start` | — |
+| Servidor | `relevo-server` | raíz | Servicio independiente, instalable con npm | Node.js 24.12+ |
 
 ## Nombres
 
@@ -21,7 +21,7 @@ Revisado en el registro de npm el 2026-12-06:
 
 - **Paquetes (decidido):** `relevo-pi` para la extensión y `relevo-ai` para el paquete genérico, ambos sin scope. Están libres y no hay que crear una organización.
 - **Comando:** `relevo-ai`, no `relevo`. Así no choca con el comando del otro paquete `relevo` si alguien instala ambos de forma global.
-- **Raíz del repo:** `redesigned-waffle` pasa a `relevo-server` y sigue con `private: true`. El nombre aparece en `package.json` y en `package-lock.json`.
+- **Servidor:** desde la raíz, `npm pack` compila y empaqueta el ejecutable. Para publicarlo usa `npm publish --access public`.
 - **Versiones:** cada paquete versiona por separado. Publicar una versión nueva consiste en subir `version` en su `package.json`, agregar la entrada al CHANGELOG y llegar a `main`.
 
 ## Publicación común a ambos frentes

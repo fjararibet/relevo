@@ -292,7 +292,7 @@ curl -s "http://127.0.0.1:3000/api/history/events?run=$ID&limit=1000"
 Las ejecuciones terminadas se borran, con sus eventos, 30 días después de terminar. `RETENTION_DAYS` cambia el plazo. Admite decimales y `0` desactiva el borrado.
 
 ```sh
-RETENTION_DAYS=7 npm start
+RETENTION_DAYS=7 npm run server:dev
 ```
 
 - Nunca se borra nada de una ejecución no terminada, por antigua que sea.

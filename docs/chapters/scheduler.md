@@ -29,7 +29,7 @@ Para configurar la política y los objetivos de CPU y memoria, ver [Políticas d
 
 ## Ejecución con Pi Durable
 
-Al iniciar el servicio con `npm start`, el scheduler abre `queue.sqlite` y Pi Durable abre `pi.sqlite` en `DATA_DIR`. Al conceder el primer cupo, el servicio crea una conversación con el modelo, las instrucciones y las herramientas de la solicitud. Pi conserva su progreso entre turnos. La última respuesta del asistente se devuelve en `output`.
+Al iniciar el servicio con `npm run server:dev`, el scheduler abre `queue.sqlite` y Pi Durable abre `pi.sqlite` en `DATA_DIR`. Al conceder el primer cupo, el servicio crea una conversación con el modelo, las instrucciones y las herramientas de la solicitud. Pi conserva su progreso entre turnos. La última respuesta del asistente se devuelve en `output`.
 
 - **Modelo.** `agent.model` identifica un proveedor y un modelo del catálogo instalado. Para probar el flujo localmente, usa `{"provider":"sim","modelId":"echo"}`. Este modelo devuelve el texto de entrada. Los proveedores reales se conectan en Configuración, en Ciruela, o con las variables de entorno de pi-ai. Si la cuenta conectada no puede usar el modelo, la ejecución falla en su primer paso y `error` lo dice. Ver [Proveedores de modelos](api.md#proveedores-de-modelos).
 - **Herramientas.** `agent.tools` selecciona herramientas instaladas en el servicio. Siempre está `anotar`, que registra un avance en la conversación. Las demás las habilita quien instala: ver [Herramientas de los agentes](herramientas.md). Usa `[]` para no ofrecer ninguna.
@@ -54,7 +54,7 @@ Al iniciar el servicio con `npm start`, el scheduler abre `queue.sqlite` y Pi Du
 - El cuarto argumento del constructor es opcional. `retentionMs` borra las ejecuciones terminadas y sus eventos pasado ese plazo; sin él, o con 0, no se borra nada. El servicio lo toma de [`RETENTION_DAYS`](api.md#retención). `onChange` se llama cada vez que cambia algo de lo que entrega `snapshot()`. Puede llamarse dentro de una transacción abierta, así que quien escucha debe leer el estado después. El servicio lo usa para [avisar los cambios](api.md#avisos-en-vez-de-consultas) ([src/avisos.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/avisos.ts)).
 - `close()` cierra SQLite y solicita la cancelación de la actividad local.
 
-Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo `DATA_DIR=./data-nueva npm start`. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio. Si `queue.sqlite` tiene un esquema anterior, el servicio no arranca y lo indica.
+Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo `DATA_DIR=./data-nueva npm run server:dev`. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio. Si `queue.sqlite` tiene un esquema anterior, el servicio no arranca y lo indica.
 
 ## Recuperación
 
