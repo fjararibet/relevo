@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7c42e03e.js";
+            window.path_to_searchindex_js = "searchindex-45ec672c.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -215,7 +215,7 @@
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
 <tr><td><code>POST /api/runs/:id/pause</code></td><td>Pausa manual, con cuerpo <code>{}</code>. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó.</td></tr>
 <tr><td><code>POST /api/runs/:id/resume</code></td><td>Retira la pausa manual, con cuerpo <code>{}</code>. La ejecución vuelve al final de la cola.</td></tr>
-<tr><td><code>GET /api/runs/:id/chat</code></td><td>Conversación de Pi Durable: <code>items</code> con mensajes, llamadas a herramientas y resultados, <code>pending</code> con las indicaciones en cola, <code>phase</code>, <code>model</code> y <code>writable</code>. Devuelve 404 si la ejecución aún no tiene conversación.</td></tr>
+<tr><td><code>GET /api/runs/:id/chat</code></td><td>Conversación de Pi Durable: <code>items</code> con mensajes, llamadas a herramientas y resultados, <code>pending</code> con las indicaciones en cola, <code>phase</code>, <code>model</code> y <code>writable</code>. Si la ejecución falló, <code>detail</code> trae el motivo. Si el proveedor pidió esperar, <code>limit</code> trae <code>until</code> en milisegundos Unix y <code>detail</code>. En los demás casos ambos son <code>null</code>. Devuelve 404 si la ejecución aún no tiene conversación.</td></tr>
 <tr><td><code>POST /api/runs/:id/chat</code></td><td>Envía una indicación al agente: <code>{"text":"…","key":"…"}</code>. <code>key</code> identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve <code>202</code>, o 409 si la ejecución no admite indicaciones.</td></tr>
 </tbody>
 </table>
@@ -245,7 +245,7 @@
 <li><code>queue</code> es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de <code>order</code> y por llegada. <code>priority</code> muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.</li>
 <li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code> y <code>"batch"</code> para los lotes de prueba.</li>
 <li><code>runs[].step</code> es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.</li>
-<li><code>runs[].model</code> es <code>proveedor/modelo</code> en los lotes con un modelo real y <code>null</code> en el resto.</li>
+<li><code>runs[].model</code> es <code>proveedor/modelo</code> en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es <code>null</code>.</li>
 <li><code>runs[].title</code> es un texto corto para mostrar: el <code>title</code> o <code>name</code> de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser <code>null</code>.</li>
 <li><code>runs[].manualHold</code> es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en <code>queue</code>.</li>
 </ul>

@@ -778,7 +778,10 @@ export class PiDurableAdapter {
         } while(cursor !== undefined);
         const inbox = await this.harness.snapshot(InboxDoc,state.conversationId,this.#ctx);
         return {items,pending:inbox?.items.flatMap(i=>i.mode==="steer"&&typeof i.content==="string"?[i.content]:[])??[],
-            phase:state.phase, model:state.spec.agent?.modelId??"sim/sim-1", writable:!!state.submissionId&&!state.limit&&!TERMINAL_PHASES.has(state.phase)&&state.phase!=="aborting"};
+            phase:state.phase, model:state.spec.agent?.modelId??"sim/sim-1",
+            // Motivo del fallo y espera pedida por el proveedor: sin ellos, una ejecución con modelo real falla o se detiene sin explicación.
+            detail:state.phase==="failed"?state.detail:null, limit:state.limit?{until:state.limit.until,detail:state.limit.detail}:null,
+            writable:!!state.submissionId&&!state.limit&&!TERMINAL_PHASES.has(state.phase)&&state.phase!=="aborting"};
     }
 
     async steer(execId:string,text:string,requestId:string) {

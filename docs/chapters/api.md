@@ -31,7 +31,7 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 | `POST /api/wake` | Recibe `{"id":"…"}`. Devuelve `{"ok":true}` si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409. |
 | `POST /api/runs/:id/pause` | Pausa manual, con cuerpo `{}`. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó. |
 | `POST /api/runs/:id/resume` | Retira la pausa manual, con cuerpo `{}`. La ejecución vuelve al final de la cola. |
-| `GET /api/runs/:id/chat` | Conversación de Pi Durable: `items` con mensajes, llamadas a herramientas y resultados, `pending` con las indicaciones en cola, `phase`, `model` y `writable`. Devuelve 404 si la ejecución aún no tiene conversación. |
+| `GET /api/runs/:id/chat` | Conversación de Pi Durable: `items` con mensajes, llamadas a herramientas y resultados, `pending` con las indicaciones en cola, `phase`, `model` y `writable`. Si la ejecución falló, `detail` trae el motivo. Si el proveedor pidió esperar, `limit` trae `until` en milisegundos Unix y `detail`. En los demás casos ambos son `null`. Devuelve 404 si la ejecución aún no tiene conversación. |
 | `POST /api/runs/:id/chat` | Envía una indicación al agente: `{"text":"…","key":"…"}`. `key` identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve `202`, o 409 si la ejecución no admite indicaciones. |
 
 Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cancelled` y `failed`. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.
@@ -55,7 +55,7 @@ Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cance
 - `queue` es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de `order` y por llegada. `priority` muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.
 - `runs[].kind` es `"application"` para las ejecuciones de `POST /api/runs` y `"batch"` para los lotes de prueba.
 - `runs[].step` es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.
-- `runs[].model` es `proveedor/modelo` en los lotes con un modelo real y `null` en el resto.
+- `runs[].model` es `proveedor/modelo` en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es `null`.
 - `runs[].title` es un texto corto para mostrar: el `title` o `name` de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser `null`.
 - `runs[].manualHold` es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en `queue`.
 

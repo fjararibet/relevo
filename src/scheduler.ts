@@ -391,7 +391,8 @@ export class Scheduler {
         CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
         substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
           CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
-        agent ->> '$.provider' || '/' || (agent ->> '$.modelId') AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+        coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
+          submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
 
