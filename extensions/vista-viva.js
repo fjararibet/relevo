@@ -1,7 +1,7 @@
 import { enviarControl } from "./control-vivo.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Editor, Key, matchesKey, wrapTextWithAnsi, truncateToWidth } from "@earendil-works/pi-tui";
-import { readFile, readlink, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -79,7 +79,7 @@ export function seguirSesion(ctx, path, dir, active, pause) {
       input.onSubmit = text => { if (text.trim()) void send("steer", text); };
       notice = "";
     }
-    let connected = false, sending = false, notice = "";
+    let connected, sending = false, notice = "";
     async function send(action, text) {
       if (sending) return;
       sending = true;
@@ -107,7 +107,7 @@ export function seguirSesion(ctx, path, dir, active, pause) {
         if (Date.now() >= nextCheck) {
           nextCheck = Date.now() + 1500;
           if (!await active() && !stopped && !sending) { done({ text: input?.getExpandedText() }); return; }
-          connected = await readlink(join(dir, "control")).then(() => true, () => false);
+          connected = await stat(join(dir, "control")).then(info => info.isSocket(), () => false);
         }
         error = "";
       } catch (cause) { error = clean(cause.message); }
@@ -126,7 +126,7 @@ export function seguirSesion(ctx, path, dir, active, pause) {
           ...editor,
           truncateToWidth(error || notice || (paused ? "Rondas pausadas" : ""), width),
           truncateToWidth(input ? "Enter Enviar steer · Esc Descartar · Ctrl+C Interrumpir" :
-            (connected ? "Ctrl+S Enviar steer · " : "") + "Ctrl+P Pausar rondas · Esc Volver", width)];
+            (connected === false ? "Ctrl+S no disponible en este agente · " : connected ? "Ctrl+S Enviar steer · " : "") + "Ctrl+P Pausar rondas · Esc Volver", width)];
       },
       get focused() { return focused; },
       set focused(value) { focused = value; if (input) input.focused = value; },
@@ -137,7 +137,10 @@ export function seguirSesion(ctx, path, dir, active, pause) {
           if (keys.matches(key, "tui.select.cancel")) input = undefined;
           else input.handleInput(key);
         } else if (keys.matches(key, "tui.select.cancel")) return done(false);
-        else if (connected && matchesKey(key, Key.ctrl("s"))) compose();
+        else if (matchesKey(key, Key.ctrl("s"))) {
+          if (connected) compose();
+          else notice = connected === false ? "Para usar steer, lanza un agente nuevo con la extensión actual." : "Comprobando el canal de steer…";
+        }
         else if (matchesKey(key, Key.up) || matchesKey(key, Key.pageUp)) offset += matchesKey(key, Key.up) ? 1 : 8;
         else if (matchesKey(key, Key.down) || matchesKey(key, Key.pageDown)) offset = Math.max(0, offset - (matchesKey(key, Key.down) ? 1 : 8));
         else if ((matchesKey(key, Key.ctrl("p")) || (!connected && key === "p")) && !paused) {
