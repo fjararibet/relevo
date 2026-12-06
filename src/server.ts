@@ -1,14 +1,27 @@
-import {mkdir} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
+import {ArchivoCredenciales, Credenciales, crearModelos} from './modelos.ts';
 import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
-const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite')});
+// Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
+const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
+const models = crearModelos({credentials: store});
+// Identificador estable de esta instalación, que algunos OAuth piden (por ejemplo, Sign in with ChatGPT).
+const devicePath = join(directory, 'dispositivo');
+let device = (await readFile(devicePath, 'utf8').catch(() => '')).trim();
+if (!device) {
+  device = randomUUID();
+  await writeFile(devicePath, device, {mode: 0o600});
+}
+const credentials = new Credenciales(models, store, () => device);
+const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models});
 const runtime = new PiDurableRuntime(adapter);
 const cancelParked = async (id: string) => { await adapter.abort(id, 'deadline'); };
 const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, {
@@ -27,7 +40,12 @@ await runtime.connect((id, step) => {
 const server = createHttp({
   state: () => scheduler.snapshot(),
   setLimit: n => scheduler.setLimit(n),
-  batch: input => scheduler.batch(input),
+  batch: async ({model, prompt, ...input}) => {
+    if (model === undefined) return scheduler.batch(input);
+    const ref = await credentials.validarModelo(model);
+    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? ''}});
+  },
+  credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
 });
 server.listen(port, '127.0.0.1', () => {

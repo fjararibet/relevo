@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
 import {readFile} from 'node:fs/promises';
+import type {Credenciales} from './modelos.ts';
 
 export interface Batch {
   quantity: number;
@@ -10,13 +11,17 @@ export interface Batch {
   deadlineMs?: number;
   waitAfterStep?: number;
   waitMs?: number;
+  /** `proveedor/modelo`; sin él, el agente simulado. */
+  model?: string;
+  prompt?: string;
 }
 
 export interface Controls {
   state(): unknown;
   setLimit(limit: number): void;
-  batch(input: Batch): string[];
+  batch(input: Batch): string[] | Promise<string[]>;
   wake(id: string): Promise<boolean>;
+  credentials?: Pick<Credenciales, 'estado' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
 
 class RequestError extends Error {
@@ -35,7 +40,7 @@ async function jsonObject(req: IncomingMessage): Promise<Record<string, unknown>
   let length = 0;
   for await (const chunk of req) {
     length += chunk.length;
-    if (length > 8192) throw new RequestError(413, 'Solicitud demasiado grande.');
+    if (length > 65536) throw new RequestError(413, 'Solicitud demasiado grande.');
     chunks.push(chunk);
   }
   try {
@@ -62,6 +67,7 @@ export function createHttp(controls: Controls) {
       const route = req.url?.split('?')[0] ?? '';
       if (req.method === 'GET') {
         if (route === '/api/state') return json(200, controls.state());
+        if (route === '/api/credentials' && controls.credentials) return json(200, await controls.credentials.estado());
         const name = route === '/' ? 'index.html' : route.slice(1);
         if (/^[\w-]+\.(html|css|js)$/.test(name)) {
           const mime = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'text/javascript';
@@ -85,12 +91,32 @@ export function createHttp(controls: Controls) {
           if (!await controls.wake(input.id)) throw new RequestError(409, 'La ejecución no está esperando.');
           return json(200, {ok:true});
         }
+        const credentials = controls.credentials;
+        if (credentials && route.startsWith('/api/credentials/')) {
+          const action = route.slice('/api/credentials/'.length);
+          if (action === 'key') await credentials.guardarClave(input.provider, input.key);
+          else if (action === 'logout') await credentials.cerrarSesion(input.provider);
+          else if (action === 'login') credentials.iniciarLogin(input.provider);
+          else if (action === 'answer') credentials.responderLogin(input.value);
+          else if (action === 'cancel') credentials.cancelarLogin();
+          else throw new RequestError(404, 'Ruta desconocida.');
+          return json(200, {ok:true});
+        }
         if (route === '/api/batches') {
           const {priority} = input;
           if (priority !== 'urgent' && priority !== 'background') throw new RequestError(400, 'Prioridad desconocida.');
           const steps = integer(input.steps, 'steps', 1, 100);
           if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
-          const ids = controls.batch({
+          let agent: Pick<Batch, 'model' | 'prompt'> = {};
+          if (input.model != null) {
+            if (typeof input.model !== 'string') throw new RequestError(400, 'Modelo inválido.');
+            if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 20000) {
+              throw new RequestError(400, 'Escribe la instrucción del agente (hasta 20.000 caracteres).');
+            }
+            agent = {model: input.model, prompt: input.prompt};
+          }
+          const ids = await controls.batch({
+            ...agent,
             priority, steps, quantity: integer(input.quantity, 'quantity', 1, 1000),
             stepMs: integer(input.stepMs ?? 1500, 'stepMs', 1, 60000),
             deadlineMs: input.deadlineMs == null ? undefined : integer(input.deadlineMs, 'deadlineMs', 1, 86400000),
@@ -102,6 +128,8 @@ export function createHttp(controls: Controls) {
       }
       json(404, {error:'Ruta desconocida.'});
     } catch (error) {
+      // Credenciales y modelos validan con RangeError: es un error de la solicitud, con un mensaje para la página.
+      if (error instanceof RangeError) error = new RequestError(400, error.message);
       if (!(error instanceof RequestError)) console.error(error);
       json(error instanceof RequestError ? error.status : 500, {error:error instanceof RequestError ? error.message : 'Error interno.'});
     }

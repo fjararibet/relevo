@@ -18,7 +18,7 @@ const labels = new Map(Object.entries({
   preempted: "Cedió el cupo", resumed: "Reanudada", waiting: "En espera",
   blocked: "Bloqueada", woken: "Despertada", completed: "Completada",
   finished: "Finalizada", failed: "Fallida", cancelled: "Cancelada",
-  canceled: "Cancelada", expired: "Plazo vencido",
+  canceled: "Cancelada", expired: "Plazo vencido", limit: "Límite de uso",
 }));
 
 let state;
@@ -67,7 +67,7 @@ function renderPage(view) {
   for (const item of rows) {
     const cells = view === "events"
       ? [item.seq, timeFormat.format(item.time), item.id, label(item.type), item.step]
-      : [item.id, label(item.status), priorities[item.priority] ?? item.priority, item.step];
+      : [item.id, label(item.status), priorities[item.priority] ?? item.priority, item.model ?? "Simulado", item.step];
     const row = document.createElement("tr");
     for (const value of cells) row.insertCell().textContent = value;
     body.append(row);
@@ -166,6 +166,10 @@ bindForm("limit-form", "limit", (fields) => ({ limit: Number(fields.get("limit")
 
 bindForm("batch-form", "batches", (fields) => {
   const data = { priority: fields.get("priority") };
+  if (fields.get("model")) {
+    data.model = fields.get("model");
+    data.prompt = fields.get("prompt");
+  }
   for (const name of ["quantity", "steps", "deadlineMs", "waitAfterStep", "waitMs", "stepMs"]) {
     const value = fields.get(name);
     if (value !== "") data[name] = Number(value);
@@ -191,4 +195,148 @@ for (const view of ["events", "runs"]) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Modelos y credenciales
+// ---------------------------------------------------------------------------------------------------------------
+
+const credentialLabels = { api_key: "API key", oauth: "Sesión de suscripción", env: "Variable de entorno" };
+let credentialTimer;
+let credentialsLoaded = false;
+
+function element(tag, props = {}, children = []) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function credentialAction(path, data, feedback) {
+  feedback.classList.remove("error");
+  feedback.textContent = "Enviando…";
+  try {
+    await request("credentials/" + path, data);
+    feedback.textContent = "";
+    return true;
+  } catch (error) {
+    feedback.classList.add("error");
+    feedback.textContent = error.message;
+    return false;
+  } finally {
+    refreshCredentials();
+  }
+}
+
+function providerRow(provider) {
+  const feedback = byId("models-feedback");
+  const keyInput = element("input", {
+    type: "password", name: "key", autocomplete: "off", required: true,
+    placeholder: provider.credencial === "api_key" ? "Reemplazar clave" : "Pegar clave",
+  });
+  keyInput.setAttribute("aria-label", "API key de " + provider.nombre);
+  const keyForm = element("form", {}, [element("div", { className: "inline" }, [keyInput, element("button", { type: "submit", textContent: "Guardar" })])]);
+  keyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (await credentialAction("key", { provider: provider.id, key: keyInput.value }, feedback)) keyInput.value = "";
+  });
+  let subscription;
+  if (provider.suscripcion === "permitida") {
+    subscription = element("button", { type: "button", textContent: "Iniciar sesión" });
+    subscription.addEventListener("click", () => credentialAction("login", { provider: provider.id }, feedback));
+  } else if (provider.suscripcion === "prohibida") {
+    subscription = element("span", { className: "muted", textContent: "No permitida", title: "El proveedor no permite usar la suscripción en herramientas de terceros." });
+  } else {
+    subscription = element("span", { className: "muted", textContent: "—" });
+  }
+  const status = [credentialLabels[provider.credencial] ?? "Sin credencial"];
+  if (provider.credencial === "api_key" || provider.credencial === "oauth") {
+    const logout = element("button", { type: "button", textContent: "Quitar" });
+    logout.addEventListener("click", () => credentialAction("logout", { provider: provider.id }, feedback));
+    status.push(" ", logout);
+  }
+  const row = document.createElement("tr");
+  row.append(
+    element("td", { textContent: provider.nombre }),
+    element("td", {}, status),
+    element("td", {}, [keyForm]),
+    element("td", {}, [subscription]),
+  );
+  return row;
+}
+
+function renderModels(providers) {
+  const select = byId("model-select");
+  const current = select.value;
+  const groups = providers.filter((p) => p.modelos.length).map((p) =>
+    element("optgroup", { label: p.nombre }, p.modelos.map((id) => element("option", { value: p.id + "/" + id, textContent: id }))));
+  select.replaceChildren(element("option", { value: "", textContent: "Simulado (sin credenciales)" }), ...groups);
+  select.value = [...select.options].some((o) => o.value === current) ? current : "";
+  byId("prompt-field").hidden = !select.value;
+}
+
+function link(url, text) {
+  return element("a", { href: url, target: "_blank", rel: "noopener", textContent: text });
+}
+
+function renderLogin(login) {
+  const panel = byId("login-panel");
+  panel.hidden = !login;
+  if (!login) return;
+  const running = login.estado === "en_curso";
+  byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + login.proveedor;
+  const items = login.eventos.map((event) => {
+    if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), event.instructions ? ". " + event.instructions : ""]);
+    if (event.type === "device_code") {
+      return element("li", {}, ["Ingresa el código ", element("span", { className: "code", textContent: event.userCode }), " en ", link(event.verificationUri, event.verificationUri)]);
+    }
+    return element("li", {}, [event.message, ...(event.links ?? []).flatMap((l) => [" ", link(l.url, l.label ?? l.url)])]);
+  });
+  if (login.error) items.push(element("li", { className: "feedback error", textContent: login.error }));
+  byId("login-events").replaceChildren(...items);
+  const question = login.pregunta;
+  byId("login-answer").hidden = !question;
+  if (question && byId("login-question").textContent !== question.mensaje) {
+    byId("login-question").textContent = question.mensaje;
+    const options = byId("login-options");
+    const value = byId("login-value");
+    options.hidden = question.tipo !== "select";
+    value.hidden = question.tipo === "select";
+    value.type = question.tipo === "secret" ? "password" : "text";
+    value.value = "";
+    options.replaceChildren(...(question.opciones ?? []).map((o) => element("option", { value: o.id, textContent: o.label })));
+  }
+  byId("login-cancel").hidden = !running;
+  byId("login-close").hidden = running;
+}
+
+async function refreshCredentials() {
+  clearTimeout(credentialTimer);
+  let running = false;
+  try {
+    const data = await request("credentials");
+    credentialsLoaded = true;
+    if (renderChanged("providers", data.proveedores)) {
+      byId("providers-body").replaceChildren(...data.proveedores.map(providerRow));
+      renderModels(data.proveedores);
+    }
+    if (renderChanged("login", data.login)) renderLogin(data.login);
+    running = data.login?.estado === "en_curso";
+  } catch {
+    if (!credentialsLoaded) byId("models-feedback").textContent = "No se pudo leer el estado de las credenciales.";
+  } finally {
+    credentialTimer = setTimeout(refreshCredentials, running ? 1000 : 5000);
+  }
+}
+
+byId("model-select").addEventListener("change", (event) => {
+  byId("prompt-field").hidden = !event.target.value;
+});
+byId("login-answer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const select = byId("login-options");
+  const value = select.hidden ? byId("login-value").value : select.value;
+  credentialAction("answer", { value }, byId("login-panel").querySelector(".feedback"));
+});
+byId("login-cancel").addEventListener("click", () => credentialAction("cancel", {}, byId("login-panel").querySelector(".feedback")));
+byId("login-close").addEventListener("click", () => { byId("login-panel").hidden = true; });
+
 refresh();
+refreshCredentials();

@@ -40,7 +40,7 @@ label { display: block; font-size: .85rem; font-weight: 590; }
 input, select, button { font: inherit; border-radius: 7px; }
 input, select { display: block; width: 100%; min-width: 0; height: 40px; padding: 0 10px; color: #203b31; background: #fff; border: 1px solid #abb9af; font-size: .94rem; }
 label > input, label > select, label + .inline { margin-top: 6px; }
-button { cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--green); font-size: .9rem; font-weight: 620; padding: 9px 15px; min-height: 40px; }
+button { white-space: nowrap; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--green); font-size: .9rem; font-weight: 620; padding: 9px 15px; min-height: 40px; }
 button:hover { background: #edf2e7; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid #4b91af; outline-offset: 2px; }
@@ -81,6 +81,17 @@ td:first-child, #events-body td:nth-child(3) { font-family: ui-monospace, monosp
 .empty { padding: 18px 10px 0; }
 .pager { margin-top: 14px; gap: 12px; justify-content: flex-end; font-size: .85rem; }
 #wake-form { margin: 18px 0; max-width: 430px; }
+.fields .wide { grid-column: 1 / -1; }
+textarea { display: block; width: 100%; margin-top: 6px; padding: 8px 10px; font: inherit; font-size: .94rem; color: #203b31; border: 1px solid #abb9af; border-radius: 7px; resize: vertical; }
+.models { margin-bottom: 16px; }
+.models .note { color: var(--muted); font-size: .85rem; margin: -10px 0 14px; }
+.models code { font-size: .82rem; }
+.models td:first-child { font-family: inherit; }
+.models td form .inline input { height: 34px; }
+.models td button { min-height: 34px; padding: 5px 12px; }
+.login { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: #f8faf5; display: grid; gap: 12px; }
+.login ul { margin: 0; padding-left: 1.2em; font-size: .88rem; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.login .code { font-family: ui-monospace, monospace; font-size: 1.05rem; font-weight: 650; letter-spacing: .08em; }
 [hidden] { display: none !important; }
 @media (max-width: 720px) {
   .grid { grid-template-columns: 1fr; }
@@ -92,3 +103,4 @@ td:first-child, #events-body td:nth-child(3) { font-family: ui-monospace, monosp
   .fields { column-gap: 10px; }
   th, td { padding: 8px 6px; }
 }
+.muted { color: var(--muted); font-size: .85rem; }

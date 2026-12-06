@@ -44,6 +44,8 @@
             <label>Prioridad<select name="priority"><option value="background">De fondo</option><option value="urgent">Urgente</option></select></label>
             <label>Pasos por agente<input name="steps" type="number" max="100" min="1" step="1" value="2" required></label>
             <label>Plazo (ms)<input name="deadlineMs" type="number" max="86400000" min="1" step="1" placeholder="Sin plazo"></label>
+            <label class="wide">Modelo<select name="model" id="model-select"><option value="">Simulado (sin credenciales)</option></select></label>
+            <label class="wide" id="prompt-field" hidden>Instrucción del agente<textarea name="prompt" rows="3" maxlength="20000" placeholder="Qué debe hacer el agente"></textarea></label>
           </div>
           <details>
             <summary>Opciones de prueba</summary>
@@ -71,6 +73,25 @@
       </section>
     </div>
 
+    <section class="card models" aria-labelledby="models-title">
+      <h2 id="models-title">Modelos y credenciales</h2>
+      <p class="note">Las credenciales se guardan en <code>DATA_DIR/credenciales.json</code> (permisos 0600), fuera del repositorio y de las bases durables. Esta página solo ve si existen y de qué tipo son.</p>
+      <div class="table-wrap">
+        <table aria-label="Proveedores"><thead><tr><th>Proveedor</th><th>Credencial</th><th>API key</th><th>Suscripción</th></tr></thead><tbody id="providers-body"></tbody></table>
+      </div>
+      <div id="login-panel" class="login" hidden aria-live="polite">
+        <h3 id="login-title"></h3>
+        <ul id="login-events"></ul>
+        <form id="login-answer" hidden>
+          <label for="login-value" id="login-question"></label>
+          <div class="inline"><input id="login-value" name="value" autocomplete="off"><select id="login-options" hidden></select><button type="submit">Enviar</button></div>
+        </form>
+        <div class="inline"><button type="button" id="login-cancel">Cancelar</button><button type="button" id="login-close" hidden>Cerrar</button></div>
+        <p class="feedback" role="status"></p>
+      </div>
+      <p class="feedback" id="models-feedback" role="status"></p>
+    </section>
+
     <section class="card activity" aria-label="Actividad del scheduler">
       <div class="views" role="group" aria-label="Vista de actividad">
         <button id="show-events" aria-pressed="true" aria-controls="events-view">Historial en vivo</button>
@@ -91,7 +112,7 @@
           <p class="feedback" role="status"></p>
         </form>
         <div class="table-wrap">
-          <table aria-label="Estado de las ejecuciones"><thead><tr><th>Ejecución</th><th>Estado</th><th>Prioridad</th><th>Paso</th></tr></thead><tbody id="runs-body"></tbody></table>
+          <table aria-label="Estado de las ejecuciones"><thead><tr><th>Ejecución</th><th>Estado</th><th>Prioridad</th><th>Modelo</th><th>Paso</th></tr></thead><tbody id="runs-body"></tbody></table>
         </div>
         <p id="runs-empty" class="empty">Esperando datos…</p>
         <div class="pager" id="runs-pager" hidden><button type="button" data-offset="-1">Anterior</button><span></span><button type="button" data-offset="1">Siguiente</button></div>
