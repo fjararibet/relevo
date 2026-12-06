@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Configuración · Ciruela local</title>
+<style>
+/* Base de Ciruela (ciruela.html): mismos colores, tipografías, tarjetas y botones. */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #1a1b1e;
+  color: #f2f0ed;
+  font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+main { max-width: 1500px; margin: auto; padding: 12px clamp(16px, 3vw, 50px) 20px; }
+header, .row, .tabs, .between { display: flex; align-items: center; gap: 10px; }
+.between, header { justify-content: space-between; }
+header { border-bottom: 1px solid #38393e; padding: 8px 0 14px; flex-wrap: wrap; }
+.brand { font-size: 21px; font-weight: 700; }
+.logo { color: #ceb8fa; }
+small, .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+small { font-size: 11px; letter-spacing: .05em; color: #b7b7bf; }
+.hero { margin: 20px 0 14px; }
+h1 { font-size: clamp(28px, 3vw, 42px); letter-spacing: -.045em; margin: 5px 0; }
+h2 { font-size: 21px; letter-spacing: -.025em; margin: 0; }
+h3 { font-size: 17px; margin: 3px 0; }
+p { color: #c1c2c8; line-height: 1.48; margin: 6px 0; }
+a { color: #d4c5ee; }
+.card { background: #242529; border-radius: 10px; padding: 18px 20px; min-width: 0; }
+.liveActions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.note { font-size: 13px; }
+.empty { padding: 28px 0; color: #c4c3c8; }
+.chip { display: inline-block; padding: 4px 8px; background: #35353b; border-radius: 5px; font-size: 12px; }
+.flash { color: #d6c3fd; margin: 0; overflow-wrap: anywhere; }
+.flash:empty { display: none; }
+.flash.error { color: #f3a6ad; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+[hidden] { display: none !important; }
+
+/* Controles */
+button, input, select {
+  font: inherit;
+  color: inherit;
+  background: #303136;
+  border: 1px solid #47484e;
+  border-radius: 6px;
+  padding: 8px 11px;
+}
+input, select { min-width: 0; }
+button { cursor: pointer; font-weight: 550; }
+button:hover { background: #414247; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+  outline: 2px solid #cdb8fc;
+  outline-offset: 2px;
+}
+.primary { background: #e9e4f0; color: #28232d; }
+.primary:hover { background: #fff; }
+button:disabled, input:disabled, select:disabled { opacity: .5; cursor: default; }
+.link { border: 0; background: transparent; color: #cdb8fc; padding: 4px 0; }
+.link:hover { background: transparent; text-decoration: underline; }
+label { display: grid; gap: 5px; color: #c6c5cb; }
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3 5 4 4 4-4' fill='none' stroke='%23d5d4da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 0; padding: 0; accent-color: #cdb8fc; }
+.toggle { display: flex; align-items: center; gap: 9px; }
+@media (forced-colors: active) {
+  select { appearance: auto; background-image: none; padding-inline-end: 10px; }
+}
+
+/* Navegación entre las vistas de Ciruela */
+.tabs { gap: 3px; margin: 0 auto 0 18px; }
+.tabs a { padding: 7px 12px; border-radius: 6px; color: #c6c5cb; font-size: 14px; font-weight: 550; text-decoration: none; }
+.tabs a:hover { background: #303136; color: #f2f0ed; }
+.tabs a[aria-current=page] { background: #e9e4f0; color: #28232d; }
+
+/* Vista: la política a la izquierda; recursos y cola a la derecha */
+.layout { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr); gap: 14px; align-items: start; }
+.side { display: grid; gap: 14px; min-width: 0; }
+.cardhead { flex-wrap: wrap; margin-bottom: 6px; }
+form { display: grid; gap: 14px; margin-top: 14px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+
+/* Política: una receta y un grupo de campos por decisión */
+.recipe { display: grid; gap: 6px; max-width: 560px; }
+.recipe p { margin: 0; }
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.groups > :last-child { grid-column: 1 / -1; }
+fieldset {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 16px 16px;
+  border: 1px solid #3b3c41;
+  border-radius: 8px;
+}
+fieldset.plain { padding: 0; border: 0; }
+fieldset button { justify-self: start; }
+fieldset p { margin: 0; }
+legend { padding: 0 6px; font-weight: 650; }
+legend small { margin-right: 4px; color: #ceb8fa; }
+.rows { display: grid; gap: 10px; }
+.rows:empty { display: none; }
+.rows[data-empty]:empty { display: block; }
+.rows[data-empty]:empty::before { content: attr(data-empty); font-size: 13px; color: #c1c2c8; }
+.row { flex-wrap: wrap; gap: 6px 8px; font-size: 14px; color: #c6c5cb; }
+.row input { width: 76px; padding: 6px 8px; }
+.row .link { margin-left: auto; font-size: 13px; }
+.order { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: criterion; }
+.order li { display: flex; align-items: center; gap: 8px; counter-increment: criterion; }
+.order li::before { content: counter(criterion); width: 1.2em; color: #b7b7bf; font: 12px ui-monospace, SFMono-Regular, monospace; }
+.order .toggle { flex: 1; min-width: 0; color: #f2f0ed; }
+.order .unused .toggle { color: #9c9da5; }
+.order button { width: 36px; padding: 6px 0; }
+
+/* Recursos: lecturas en vivo y objetivos */
+.readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0 10px; }
+.readings h3 { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.fields input { width: 100%; }
+
+/* Cola en el orden de la política */
+.queue { max-height: 380px; overflow: auto; margin-top: 10px; }
+.queue ol { margin: 0; padding: 0; list-style: none; }
+/* `position: relative` mantiene dentro del recorte el texto solo para lectores de pantalla, que es absoluto. */
+.queue li { position: relative; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #414247; padding: 10px 3px; }
+.queue .position { width: 2.2em; color: #b7b7bf; font-size: 12px; }
+.queue .task { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.queue .chip { white-space: nowrap; color: #c1bdcc; }
+.queue .empty { margin: 0; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 780px) {
+  .tabs { order: 3; width: 100%; margin: 0; overflow: auto; }
+  .hero { flex-wrap: wrap; }
+  .card { padding: 15px; }
+}
+@media (max-width: 420px) {
+  fieldset { padding: 8px 12px 14px; }
+}
+</style>
+<script defer src="/politica.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="logo">≋</span> Relevo <small>/ CIRUELA LOCAL</small></div>
+    <nav class="tabs" aria-label="Vistas de Ciruela">
+      <a href="/ciruela.html">Flota</a>
+      <a href="/configuracion.html" aria-current="page">Configuración</a>
+    </nav>
+    <div class="liveActions">
+      <small><span id="status" role="status">CONECTANDO…</span><span id="clock" aria-hidden="true"></span></small>
+      <a href="/">Panel del scheduler ↗</a>
+    </div>
+  </header>
+
+  <div class="hero between">
+    <div><small id="eyebrow">POLÍTICA Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1></div>
+  </div>
+  <p id="connection-note" role="status" hidden></p>
+
+  <div class="layout">
+    <section class="card" aria-labelledby="policy-title">
+      <div class="between cardhead">
+        <h2 id="policy-title">Política de scheduling</h2>
+        <span class="chip" id="policy-current">Vigente: —</span>
+      </div>
+      <p class="note">Decide cómo se reparten los cupos entre las ejecuciones listas. Rige desde la siguiente concesión: los pasos en curso conservan su cupo.</p>
+      <p class="empty" id="policy-wait">Esperando conexión.</p>
+      <form id="policy-form" hidden>
+        <div class="recipe">
+          <label for="recipe">Receta</label>
+          <select id="recipe" aria-describedby="recipe-description"><option value="" disabled>Personalizada</option></select>
+          <p id="recipe-description" class="note"></p>
+        </div>
+        <div class="groups">
+          <fieldset>
+            <legend><small>1</small> Entre prioridades</legend>
+            <label>Quién recibe el cupo
+              <select name="priority">
+                <option value="strict">Estricta</option>
+                <option value="ignore">Ignorar prioridad</option>
+                <option value="weighted">Ponderada por tramos</option>
+              </select>
+            </label>
+            <fieldset id="bands-editor" class="plain" aria-label="Tramos de prioridad" disabled hidden>
+              <div id="bands" class="rows"></div>
+              <button type="button" id="add-band">Agregar tramo</button>
+              <p class="note">Los tramos van de menor a mayor prioridad y el último debe llegar a 100. Se necesitan al menos dos.</p>
+            </fieldset>
+            <label>Envejecimiento (segundos por punto, 0 = apagado)
+              <input name="agingSeconds" type="number" min="0" max="86400" step="1" required>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend><small>2</small> Dentro de la misma prioridad</legend>
+            <ol id="order" class="order" role="list"></ol>
+            <p id="order-status" class="sr-only" role="status"></p>
+            <p class="note">La llegada siempre es el último desempate: los criterios que queden después de «Llegada» no se aplican.</p>
+          </fieldset>
+          <fieldset>
+            <legend><small>3</small> Preempción</legend>
+            <label class="toggle"><input name="preempt" type="checkbox">Lo más urgente puede desplazar a quien ya corre</label>
+            <label>Pasos por turno (0 = sin rotación)
+              <input name="quantum" type="number" min="0" max="100" step="1" required>
+            </label>
+            <label>Tope de desplazamientos por ejecución (0 = sin tope)
+              <input name="maxPreemptions" type="number" min="0" max="1000" step="1" required>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend><small>4</small> Al ceder</legend>
+            <label>La ejecución desplazada
+              <select name="resume">
+                <option value="original">Vuelve a su lugar original</option>
+                <option value="tail">Vuelve al final de la cola</option>
+              </select>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend><small>5</small> Reservas</legend>
+            <div id="reservations" class="rows" data-empty="Sin reservas: cualquier prioridad puede usar todos los cupos."></div>
+            <button type="button" id="add-reservation">Agregar reserva</button>
+          </fieldset>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">Aplicar política</button>
+          <button type="button" class="link" data-discard hidden>Descartar cambios</button>
+          <p class="flash" role="status"></p>
+        </div>
+      </form>
+    </section>
+
+    <div class="side">
+      <section class="card" aria-labelledby="resources-title">
+        <h2 id="resources-title">Recursos de la máquina</h2>
+        <div class="readings">
+          <div><small>CUPOS OCUPADOS</small><h3 id="occupied">—</h3></div>
+          <div><small>EFECTIVOS / TECHO</small><h3 id="effective">—</h3></div>
+          <div><small>CPU DEL EQUIPO</small><h3 id="cpu">—</h3></div>
+          <div><small>MEMORIA DISPONIBLE</small><h3 id="memory">—</h3></div>
+        </div>
+        <p class="note" id="limit-reason" role="status"></p>
+        <p class="empty" id="resources-wait">Esperando conexión.</p>
+        <form id="resources-form" hidden>
+          <div class="fields">
+            <label>Techo de cupos (0 pausa las admisiones)
+              <input name="maxSlots" type="number" min="0" max="64" step="1" required>
+            </label>
+            <label>Mínimo de cupos garantizados
+              <input name="minSlots" type="number" min="0" max="64" step="1" required>
+            </label>
+            <label>Objetivo de CPU (%)
+              <input name="targetCpuPercent" type="number" min="1" max="100" step="1" placeholder="Sin objetivo">
+            </label>
+            <label>Memoria mínima disponible (MiB)
+              <input name="minAvailableMemoryMiB" type="number" min="1" step="1" placeholder="Sin objetivo">
+            </label>
+          </div>
+          <p class="note">Un objetivo vacío queda desactivado. Con algún objetivo activo, el límite efectivo se mueve entre el mínimo garantizado y el techo.</p>
+          <div class="actions">
+            <button type="submit" class="primary">Aplicar recursos</button>
+            <button type="button" class="link" data-discard hidden>Descartar cambios</button>
+            <p class="flash" role="status"></p>
+          </div>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="queue-title">
+        <div class="between cardhead">
+          <h2 id="queue-title">Orden de la cola</h2>
+          <span class="chip" id="queue-count">—</span>
+        </div>
+        <p class="note">En el orden en que la política vigente las elegiría. P0 es la prioridad más urgente y P100 la menos.</p>
+        <div class="queue" id="queue"><p class="empty">Esperando conexión.</p></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// El editor de la política (rellenar, leer, recetas, tramos, criterios y reservas) vive en politica.js.
+document.addEventListener("DOMContentLoaded", () => {
+  const $ = (id) => document.getElementById(id);
+  const num = (n) => Number(n).toLocaleString("es-CL", { maximumFractionDigits: 1 });
+  const queueShown = 200;
+  const pollMs = 1200;
+
+  let snap = null;
+  let connected = false;
+  let busy = false;
+  let writes = 0; // cambios aplicados: una lectura que empezó antes de uno ya no sirve
+  const rendered = new Map();
+
+  // Cada formulario recuerda si la persona lo está editando: mientras tanto, el sondeo no lo pisa.
+  const forms = {
+    policy: { form: $("policy-form"), wait: $("policy-wait"), edited: false },
+    resources: { form: $("resources-form"), wait: $("resources-wait"), edited: false },
+  };
+  const editor = PolicyEditor.create(forms.policy.form, { onEdit: () => markEdited(forms.policy) });
+  forms.resources.form.addEventListener("input", () => markEdited(forms.resources));
+
+  if (location.port === "3019") $("eyebrow").textContent = "FLOTA DE EJEMPLO · DATOS FICTICIOS";
+
+  /** Verdadero si `data` cambió desde la última vez: evita rehacer el DOM (y perder foco o scroll) en cada sondeo. */
+  function changed(key, data) {
+    const signature = JSON.stringify(data);
+    if (rendered.get(key) === signature) return false;
+    rendered.set(key, signature);
+    return true;
+  }
+
+  function setText(id, text) {
+    const node = $(id);
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function markEdited(entry) {
+    entry.edited = true;
+    entry.form.querySelector("[data-discard]").hidden = false;
+    setFlash(entry, "");
+  }
+
+  function setFlash(entry, text, isError = false) {
+    const flash = entry.form.querySelector(".flash");
+    flash.classList.toggle("error", isError);
+    flash.textContent = text;
+  }
+
+  /** Vuelve a mostrar lo vigente en el servidor. */
+  function release(entry, key) {
+    entry.edited = false;
+    entry.form.querySelector("[data-discard]").hidden = true;
+    rendered.delete(key);
+  }
+
+  function reason(error) {
+    if (error.name === "TimeoutError") return "tiempo de espera agotado";
+    if (error instanceof TypeError) return "el servidor no responde";
+    return error.message;
+  }
+
+  async function api(path, data) {
+    const options = data === undefined
+      ? { cache: "no-store" }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
+    const response = await fetch(path, { ...options, signal: AbortSignal.timeout(data === undefined ? 4500 : 10000) });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) throw Error(typeof body?.error === "string" ? body.error : "HTTP " + response.status);
+    return body;
+  }
+
+  // --- Lectura del estado -------------------------------------------------------------------------------------
+
+  function renderPolicy(policy) {
+    setText("policy-current", "Vigente: " + (editor.matchRecipe(policy)?.name ?? "Personalizada"));
+    if (!forms.policy.edited && changed("policy", policy)) editor.fill(policy);
+  }
+
+  function renderResources(state) {
+    const { resources, host } = state;
+    const cpu = resources.cpuPercent ?? host?.cpuPercent ?? null;
+    const memory = resources.availableMemoryMiB ?? host?.availableMemoryMiB ?? null;
+    setText("occupied", String(state.occupied));
+    setText("effective", resources.effectiveLimit + " / " + resources.maxSlots);
+    setText("cpu", cpu === null ? "Sin muestra" : num(cpu) + " %");
+    setText("memory", memory === null ? "Sin muestra" : num(Math.round(memory)) + " MiB");
+    setText("limit-reason", resources.effectiveLimit >= resources.maxSlots ? "Sin recorte: rige el techo de cupos."
+      : resources.limitedBy === "cpu" ? "Límite reducido por CPU."
+      : resources.limitedBy === "memory" ? "Límite reducido por memoria."
+      : "Ajustando: el límite sube de a un cupo hasta el techo.");
+    const values = {
+      maxSlots: resources.maxSlots,
+      minSlots: resources.minSlots ?? 0,
+      targetCpuPercent: resources.targetCpuPercent ?? "",
+      minAvailableMemoryMiB: resources.minAvailableMemoryMiB ?? "",
+    };
+    if (!forms.resources.edited && changed("resources", values)) {
+      for (const [name, value] of Object.entries(values)) forms.resources.form.elements[name].value = value;
+    }
+  }
+
+  /** Nombre como en la Flota: el título; si no hay, el modelo o el tipo de ejecución con el inicio del identificador. */
+  function runName(run, id) {
+    if (run?.title) return run.title;
+    return (run?.model || (run?.kind === "application" ? "Ejecución de aplicación" : "Lote local")) + " · " + id.slice(0, 8);
+  }
+
+  function renderQueue(state) {
+    const runs = new Map(state.runs.map((run) => [run.id, run]));
+    const rows = state.queue.slice(0, queueShown).map((run) => [run.id, runName(runs.get(run.id), run.id), run.priority]);
+    if (!changed("queue", [state.queue.length, rows])) return;
+    const total = state.queue.length;
+    $("queue-count").textContent = total === 1 ? "1 en cola" : total + " en cola";
+    const content = $("queue");
+    if (!total) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "Sin ejecuciones en cola.";
+      content.replaceChildren(empty);
+      return;
+    }
+    const list = document.createElement("ol");
+    rows.forEach(([id, title, priority], index) => {
+      const item = document.createElement("li");
+      item.title = id;
+      const position = document.createElement("span");
+      position.className = "position mono";
+      position.setAttribute("aria-hidden", "true");
+      position.textContent = String(index + 1).padStart(2, "0");
+      const task = document.createElement("span");
+      task.className = "task";
+      task.textContent = title;
+      const chip = document.createElement("span");
+      chip.className = "chip mono";
+      const prefix = document.createElement("span");
+      prefix.className = "sr-only";
+      prefix.textContent = "Prioridad ";
+      const letter = document.createElement("span");
+      letter.setAttribute("aria-hidden", "true");
+      letter.textContent = "P";
+      chip.append(prefix, letter, priority);
+      item.append(position, task, chip);
+      list.append(item);
+    });
+    const rest = total - queueShown;
+    const more = document.createElement("p");
+    more.className = "note";
+    more.textContent = "y " + rest + " más";
+    content.replaceChildren(list, ...(rest > 0 ? [more] : []));
+  }
+
+  function render() {
+    setText("status", connected ? "EN VIVO" : "SIN CONEXIÓN");
+    $("clock").textContent = connected ? " · " + new Date().toLocaleTimeString()
+      : snap ? " · última lectura conservada" : " · sin datos";
+    if (!snap) return;
+    for (const entry of Object.values(forms)) {
+      entry.form.hidden = false;
+      entry.wait.hidden = true;
+    }
+    renderPolicy(snap.policy);
+    renderResources(snap);
+    renderQueue(snap);
+  }
+
+  async function sync() {
+    if (busy) return;
+    busy = true;
+    const started = writes;
+    let stale = false;
+    try {
+      if (!editor.recipes) editor.loadRecipes((await api("/api/policy")).recipes);
+      const state = await api("/api/state");
+      if (!state.policy || !state.resources || !Array.isArray(state.queue) || !Array.isArray(state.runs)) {
+        throw Error("snapshot inválido");
+      }
+      stale = started !== writes;
+      if (!stale) snap = state;
+      connected = true;
+      $("connection-note").hidden = true;
+    } catch (error) {
+      connected = false;
+      $("connection-note").hidden = false;
+      setText("connection-note", "No se pudo leer el scheduler en " + location.host + " (" + reason(error) + "). Reintentando automáticamente.");
+    } finally {
+      busy = false;
+    }
+    if (stale) return sync();
+    render();
+  }
+
+  // --- Envío de los formularios ---------------------------------------------------------------------------------
+
+  function bindForm(key, path, payload, done, failed) {
+    const entry = forms[key];
+    const button = entry.form.querySelector("button[type=submit]");
+    entry.form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      button.disabled = true;
+      setFlash(entry, "Enviando…");
+      try {
+        await api(path, payload());
+        writes++;
+        release(entry, key);
+        setFlash(entry, done);
+        await sync();
+      } catch (error) {
+        setFlash(entry, failed + reason(error), true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    entry.form.querySelector("[data-discard]").addEventListener("click", () => {
+      release(entry, key);
+      setFlash(entry, "");
+      render();
+      button.focus();
+    });
+  }
+
+  bindForm("policy", "/api/policy", editor.read, "Política aplicada.", "No se aplicó la política: ");
+
+  // Omitir un objetivo lo desactiva y omitir `minSlots` lo deja en 0: se envían siempre los cuatro valores vigentes.
+  bindForm("resources", "/api/resources", () => {
+    const fields = forms.resources.form.elements;
+    const data = { maxSlots: Number(fields.maxSlots.value), minSlots: Number(fields.minSlots.value) };
+    for (const name of ["targetCpuPercent", "minAvailableMemoryMiB"]) {
+      if (fields[name].value !== "") data[name] = Number(fields[name].value);
+    }
+    return data;
+  }, "Recursos aplicados.", "No se aplicaron los recursos: ");
+
+  window.addEventListener("online", sync);
+  render();
+  sync();
+  setInterval(sync, pollMs);
+});
+</script>
+</body>
+</html>

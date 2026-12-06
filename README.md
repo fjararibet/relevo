@@ -13,7 +13,21 @@ npm ci
 npm start
 ```
 
-Por defecto el servidor escucha en `0.0.0.0:3000`. En la misma máquina, abrir la dirección local que imprime el servidor. Desde otro equipo de la red, abrir `http://<IP-del-servidor>:3000`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+
+### Abrirlo desde otro equipo o detrás de un dominio
+
+| Variable | Efecto |
+| --- | --- |
+| `HOST` | Interfaz en la que escucha. Con `HOST=0.0.0.0` responde en toda la red: abrir `http://<IP-del-servidor>:3000`. |
+| `ACCESS_TOKEN` | Clave compartida, de 16 caracteres o más. Con ella, el panel pide la clave antes de mostrar nada y la API exige `Authorization: Bearer <clave>`. |
+| `PUBLIC_ORIGIN` | Origen público cuando hay un proxy o un dominio delante, por ejemplo `https://agentes.ejemplo.cl`. Admite varios, separados por comas. |
+
+```sh
+HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm start
+```
+
+Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambiar la política y gestionar las credenciales de los proveedores. Al escuchar en la red sin clave, el servidor lo avisa al arrancar.
 
 ## Agentes con modelos reales
 
@@ -84,3 +98,28 @@ Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para e
 | [`docs/producto/IDEA.md`](docs/producto/IDEA.md) | **Qué es y cómo se presenta.** Propuesta, uso desde otra aplicación, demo, pitch y siguientes pasos |
 | [`docs/producto/DECISIONES.md`](docs/producto/DECISIONES.md) | **Por qué es así.** Cada decisión de diseño con su razón, validaciones, competencia, riesgos y respuestas para el jurado |
 | [`validacion/`](validacion/) | Simulador de políticas (`sim.py`) y benchmark de Pi Durable, con sus resultados |
+
+## Monitor local de Ciruela
+
+![Matriz de la flota con ejecuciones activas, en cola y esperando señal](docs/producto/imagenes/flota-ciruela.png)
+
+Para probar la maqueta con ocho tareas de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
+
+```sh
+npm ci
+HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
+```
+
+Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso, abrir el chat, o pausar y reanudar la ejecución. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
+
+Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor consulta `/api/state` y lee el bloque adicional `host` incluso cuando los objetivos de CPU y memoria están desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
+
+## Presentar en una máquina, sin credenciales
+
+Desde este checkout, arranca una instancia separada para los ejemplos con un directorio exclusivo:
+
+```sh
+PORT=3018 DATA_DIR="$PWD/data/presentacion" npm start
+```
+
+Abre http://127.0.0.1:3018/presentar.html. En **Prioridad**, inicia la demostración: una auditoría P90 consulta el primer lote; una consulta P25 lee la factura F-8472, y la auditoría continúa desde el lote siguiente. La demostración supone la política por defecto, en la que lo más urgente desplaza. En **Espera humana**, confirma la revisión una vez que la consulta haya respondido. En **Chat y herramientas**, prepara una ejecución Pi, abre su chat y sigue el recorrido. Los tres casos usan agentes de Pi Durable con el modelo local de prueba, que es determinista, y nueve facturas ficticias. Se lanzan con `POST /api/batches` y el campo `sample`. Cada nueva tanda crea ejecuciones en SQLite; no borra el historial.

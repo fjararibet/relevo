@@ -1,3 +1,6 @@
+import {isLoopback, loadAccess} from './access.ts';
+import {createHostMonitor} from './resources.ts';
+import {exampleTitle, samples} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -9,6 +12,7 @@ import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
+const access = loadAccess();
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
@@ -33,28 +37,55 @@ await runtime.connect((id, step) => {
   const status = scheduler.status(id);
   return status === 'finished' || status === 'cancelled' || status === 'failed';
 });
+// Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
+if (process.env.SAMPLE_FLEET === '1') {
+  const known = new Set(scheduler.snapshot().runs.map(run => run.title));
+  for (const item of samples) {
+    if (known.has(item.title)) continue;
+    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5, ...(item.waiting ? {waitAfterStep: 2} : {}),
+      agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
+  }
+}
+const observeHost = createHostMonitor();
 const server = createHttp({
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
-  state: () => scheduler.snapshot(),
+  hold: (id, pause) => scheduler.hold(id, pause),
+  chat: id => adapter.chat(id),
+  steer: (id, text, key) => adapter.steer(id, text, key),
+  state: () => ({...scheduler.snapshot(), host: observeHost()}),
   policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
   setLimit: n => scheduler.setLimit(n),
-  batch: async ({model, prompt, ...input}) => {
+  batch: async ({model, prompt, sample, ...input}) => {
+    if (sample !== undefined) {
+      const title = exampleTitle(sample);
+      if (!title) throw new RangeError('Caso de ejemplo desconocido.');
+      return scheduler.batch({...input, agent: {provider: 'sim', modelId: 'sim-1', prompt: title}});
+    }
     if (model === undefined) return scheduler.batch(input);
     const ref = await credentials.validarModelo(model);
     return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? ''}});
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
-});
-server.listen(port, '0.0.0.0', () => {
+}, access);
+server.listen(port, access.host, () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
+  if (!isLoopback(access.host) && !access.token) {
+    console.warn('Aviso: el servidor escucha en ' + access.host + ' sin ACCESS_TOKEN. Cualquiera en la red puede usarlo.');
+  }
 });
+let stopping = false;
 async function stop() {
-  server.close();
+  if (stopping) return;
+  stopping = true;
+  const closed = new Promise<void>(resolve => server.close(() => resolve()));
+  // Disconnect polling clients before disposing of the scheduler they read.
+  server.closeAllConnections();
+  await closed;
   scheduler.close({abortActive:false});
   await adapter.close();
 }

@@ -145,6 +145,8 @@ Con varios cupos, cada ejecución se evalúa en su propio punto seguro. Cede la 
 
 Con `preempt: false`, una ejecución conserva su cupo hasta terminar o entrar en espera. Tampoco rota: `quantum` queda sin efecto. La prioridad y `order` siguen ordenando la cola.
 
+Una [pausa manual](api.md#consultar-y-despertar) tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.
+
 Dos cesiones no dependen de `preempt`. Una ejecución cede en su punto seguro si [sobran ejecuciones activas](#cuando-sobran-ejecuciones-activas) y no está entre las más urgentes, o si una [reserva](#5-reservas) ya no le permite ocupar su cupo.
 
 ### Rotación
@@ -188,6 +190,7 @@ No todas las vueltas a la cola siguen `resume`:
 | Cede tras reconciliar un paso interrumpido por un reinicio | Según `resume`. |
 | Rota por `quantum` | Siempre al final. |
 | Despierta de una espera | Siempre al final. |
+| Se reanuda tras una pausa manual | Siempre al final. |
 | Repite un paso interrumpido por un reinicio | Siempre su lugar original. |
 
 Ejemplo con un cupo: A y B tienen prioridad 100 y A corre el primero de sus dos pasos. Llega U con prioridad 0. Con `original`, el orden es A1, U1, A2, B1. Con `tail`, es A1, U1, B1, A2.

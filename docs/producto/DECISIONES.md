@@ -14,7 +14,7 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 | **`@earendil-works/pi-durable` y `pi-ai` fijos en 1.8.0** | La API es experimental: 24 versiones en menos de tres meses. Pi Durable migra el formato del archivo al abrirlo | Rangos de versión |
 | **Dos bases SQLite en `DATA_DIR`**. `queue.sqlite` (con `node:sqlite`) guarda orden, prioridades, política, cupos, plazos e historial. `pi.sqlite` guarda conversaciones, resultados, esperas y señales | Hacen falta las dos para recuperar. Pi Durable admite un solo proceso por base, así que es una instancia por directorio | Postgres. Varios workers con disco compartido |
 | **`node:http` y panel estático** que consulta `/api/state` cada segundo | Menos piezas | Hono, WebSocket, SSE, React y Docker Compose con Caddy |
-| **Escucha en `0.0.0.0:3000`** | Para abrir el panel desde otro equipo de la red | La API no tiene autenticación: usarla solo en una red de confianza |
+| **Escucha en `127.0.0.1:3000`**. `HOST` lo abre a la red, `ACCESS_TOKEN` pide una clave compartida y `PUBLIC_ORIGIN` admite un dominio con https | La API lanza agentes que gastan créditos y gestiona credenciales: sin clave, no debe responder fuera de la máquina. Antes escuchaba en `0.0.0.0` sin autenticación | Cuentas de usuario y permisos por persona: la instalación tiene una sola política y un solo dueño |
 | **Sin pruebas automatizadas** (`AGENTS.md`) | Decisión del equipo. La verificación es `npm run check` (`tsc --noEmit`) | Las 42 pruebas que hubo se eliminaron en `067cf6b` |
 
 ## 2. Modelo de ejecución

@@ -29,6 +29,10 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 | `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. Si el ID no identifica una ejecución de aplicación, devuelve 404. |
 | `GET /api/state` | [Estado global](#estado-global) del scheduler. |
 | `POST /api/wake` | Recibe `{"id":"…"}`. Devuelve `{"ok":true}` si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409. |
+| `POST /api/runs/:id/pause` | Pausa manual, con cuerpo `{}`. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó. |
+| `POST /api/runs/:id/resume` | Retira la pausa manual, con cuerpo `{}`. La ejecución vuelve al final de la cola. |
+| `GET /api/runs/:id/chat` | Conversación de Pi Durable: `items` con mensajes, llamadas a herramientas y resultados, `pending` con las indicaciones en cola, `phase`, `model` y `writable`. Si la ejecución falló, `detail` trae el motivo. Si el proveedor pidió esperar, `limit` trae `until` en milisegundos Unix y `detail`. En los demás casos ambos son `null`. Devuelve 404 si la ejecución aún no tiene conversación. |
+| `POST /api/runs/:id/chat` | Envía una indicación al agente: `{"text":"…","key":"…"}`. `key` identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve `202`, o 409 si la ejecución no admite indicaciones. |
 
 Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cancelled` y `failed`. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.
 
@@ -45,12 +49,15 @@ Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cance
 | `queue` | Lista de `{ "id", "priority" }` con las ejecuciones en cola, ordenadas según la política. |
 | `resources` | Objetivos de la máquina, `maxSlots`, `effectiveLimit`, `cpuPercent`, `availableMemoryMiB` y `limitedBy`. Ver [objetivos de CPU y memoria](politicas-de-scheduling.md#estado). |
 | `events` | Historial completo, ordenado por `seq`. Cada evento tiene `seq`, `id`, `type`, `step` y `time` en milisegundos Unix. |
-| `runs` | Todas las ejecuciones, con `id`, `status`, `priority`, `step`, `kind` y `model`. |
+| `runs` | Todas las ejecuciones, con `id`, `status`, `priority`, `step`, `kind`, `model`, `title` y `manualHold`. |
+| `host` | Lecturas de la máquina, aunque no haya objetivos: `cpuPercent`, `availableMemoryMiB`, `totalMemoryMiB`, `memorySource`, el consumo del propio proceso (`processCpuPercent`, `processRssMiB`) y el resto por diferencia (`otherCpuPercent`, `otherMemoryMiB`). |
 
 - `queue` es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de `order` y por llegada. `priority` muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.
 - `runs[].kind` es `"application"` para las ejecuciones de `POST /api/runs` y `"batch"` para los lotes de prueba.
 - `runs[].step` es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.
-- `runs[].model` es `proveedor/modelo` en los lotes con un modelo real y `null` en el resto.
+- `runs[].model` es `proveedor/modelo` en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es `null`.
+- `runs[].title` es un texto corto para mostrar: el `title` o `name` de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser `null`.
+- `runs[].manualHold` es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en `queue`.
 
 Ejemplo con un cupo, un lote de prioridad 100 en curso y una ejecución de aplicación en cola. Se omiten `policy` y `events`:
 
@@ -97,6 +104,29 @@ curl -s http://127.0.0.1:3000/api/resources \
   -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
 ```
 
+## Acceso
+
+Por defecto el servicio escucha en `127.0.0.1` y no pide clave. Tres variables de entorno lo cambian:
+
+| Variable | Efecto |
+| --- | --- |
+| `HOST` | Interfaz en la que escucha. `0.0.0.0` lo abre a toda la red. |
+| `ACCESS_TOKEN` | Clave compartida, de 16 caracteres o más. Toda solicitud debe traerla. |
+| `PUBLIC_ORIGIN` | Orígenes públicos del panel cuando hay un proxy o un dominio delante, separados por comas. Por ejemplo, `https://agentes.ejemplo.cl`. |
+
+Con `ACCESS_TOKEN`, una aplicación envía `Authorization: Bearer <clave>`. El navegador recibe una página que pide la clave y la envía a `POST /api/login` con `{"token":"…"}`. La respuesta deja una cookie de sesión de 30 días. Sin clave válida, la API devuelve 401.
+
+```sh
+curl -s http://127.0.0.1:3000/api/state -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Dos comprobaciones rigen siempre:
+
+- Una solicitud `POST` con cabecera `Origin` debe venir del propio servicio, por http o https, o de un origen de `PUBLIC_ORIGIN`. Si no, devuelve 403.
+- Al escuchar en `127.0.0.1`, la cabecera `Host` debe nombrar esta máquina o un origen de `PUBLIC_ORIGIN`. Si no, devuelve 403. Así una página externa no puede alcanzar un servicio local.
+
+El servicio no termina TLS: el https lo pone el proxy. La clave es una sola para toda la instalación.
+
 ## Errores
 
-El cuerpo tiene la forma `{"error":"mensaje"}`. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.
+El cuerpo tiene la forma `{"error":"mensaje"}`. Los códigos son 400 para datos inválidos, 401 si falta la clave de acceso, 403 para un origen de navegador o un `Host` rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.
