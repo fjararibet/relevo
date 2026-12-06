@@ -137,7 +137,7 @@ Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para e
 
 ![Matriz de la flota con ejecuciones activas, en cola y esperando señal](docs/producto/imagenes/flota-ciruela.png)
 
-Para probar la maqueta con ocho tareas de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
+Para probar la maqueta con cinco tareas iniciales de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
 
 ```sh
 npm ci
@@ -157,3 +157,13 @@ PORT=3018 DATA_DIR="$PWD/data/presentacion" npm start
 ```
 
 Abre http://127.0.0.1:3018/presentar.html. En **Prioridad**, inicia la demostración: una auditoría P90 consulta el primer lote; una consulta P25 lee la factura F-8472, y la auditoría continúa desde el lote siguiente. La demostración supone la política por defecto, en la que lo más urgente desplaza. En **Espera humana**, confirma la revisión una vez que la consulta haya respondido. En **Chat y herramientas**, prepara una ejecución Pi, abre su chat y sigue el recorrido. Los tres casos usan agentes de Pi Durable con el modelo local de prueba, que es determinista, y nueve facturas ficticias. Se lanzan con `POST /api/batches` y el campo `sample`. Cada nueva tanda crea ejecuciones en SQLite; no borra el historial.
+
+### Tres casos para probar en la matriz
+
+En una instancia de ejemplo (`SAMPLE_FLEET=1`), abre `/ciruela.html` y selecciona **Matriz**. Los botones aparecen sobre el diagrama del host. Usa una flota de ejemplo con cupos disponibles y sin otros trabajos en curso o en cola.
+
+- **Rotar agentes** lanza al menos seis tareas con P50. Comparten los cupos en turnos de un paso hasta completar cuatro pasos cada una.
+- **Trabajo entrante** llena los cupos con migraciones del SDK P90. Mientras trabajan, entra una solicitud simulada de integración continua o de calidad. Su origen y su título aparecen cuando se recibe. Asigna un valor de 0 a 100 para admitirlo. Si eliges un número menor que 90 mientras las migraciones ocupan los cupos, verás el relevo. La matriz muestra qué migración cedió, qué guardó y en qué paso retomó.
+- **Preparar reunión** inicia tareas simuladas y muestra los controles del host. Elige el objetivo de CPU y el mínimo de RAM disponible, y pulsa **Aplicar límites**. **Terminar reunión y restaurar recursos** recupera los valores anteriores y deja terminar las tareas pendientes.
+
+Los dos primeros ejemplos restauran la política anterior al acabar, salvo que se haya cambiado entretanto. En el tercero el host mide la presión real del equipo. Los objetivos regulan cuántos pasos admite el scheduler. No imponen cuotas de CPU o memoria al proceso del sistema operativo.

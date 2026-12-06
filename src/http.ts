@@ -27,6 +27,7 @@ export interface Batch {
 }
 
 export interface Controls {
+  scenario?(kind:unknown,priority?:unknown,ticket?:unknown):void;
   sessions: Pick<Scheduler, 'openSession' | 'sessionCommand' | 'pollSession'>;
   chat(id:string): Promise<unknown>;
   steer(id:string,text:string,key:string): Promise<unknown>;
@@ -192,6 +193,10 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
       }
       if (req.method === 'POST') {
         const input = await jsonObject(req, route === '/api/runs' ? 1024 * 1024 : 65536);
+        if(route==='/api/scenarios' && controls.scenario){
+          try{controls.scenario(input.kind,input.priority,input.ticket)}catch(err){throw new RequestError(409,err instanceof Error?err.message:'No se pudo iniciar el caso.')}
+          return json(200,{ok:true});
+        }
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if(chat){const {text,key}=input;if(typeof text!=="string"||!text.trim()||text.length>8000||typeof key!=="string"||!/^[-a-zA-Z0-9]{8,80}$/.test(key))throw new RequestError(400,"Indicación o clave inválida.");
           const id=await controls.steer(chat[1],text.trim(),key);return id==null?json(409,{error:"La ejecución no admite indicaciones en este momento."}):json(202,{id})}

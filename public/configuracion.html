@@ -189,6 +189,72 @@ legend small { margin-right: 4px; color: #ceb8fa; }
 @media (max-width: 420px) {
   fieldset { padding: 8px 12px 14px; }
 }
+
+/* Lectura principal: primero la capacidad, luego las decisiones del scheduler. */
+main {max-width:1240px}
+.hero {margin:22px 0 17px}
+.hero h1 {font-size:clamp(29px,3vw,38px);line-height:1.12}
+h2 {font-size:19px}
+.hostPanel {padding:14px 20px;background:#222327;border-radius:10px;margin-bottom:16px}
+.hosthead {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hosthead button {font-size:13px;padding:6px 12px}
+.readings {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0 6px}
+.readings h3 {font-size:23px;font-weight:600;letter-spacing:-.035em}
+.readings small {font-size:10px;color:#c1bfc9}
+#host-options {border-top:1px solid #404146;margin-top:12px}
+.fields {grid-template-columns:repeat(4,minmax(0,1fr))}
+.layout {grid-template-columns:minmax(0,1.65fr) minmax(255px,1fr)}
+.card {padding:20px}
+.recipe {max-width:none;gap:7px}
+.recipe select {width:100%}
+.chip {color:#dbd7e1;background:#343439}
+summary:focus-visible{outline:2px solid #cdb8fc;outline-offset:2px}
+.groups {grid-template-columns:1fr;gap:0}
+.groups>fieldset {border:0;border-radius:0;padding:8px 0 16px}
+.groups>fieldset+fieldset {border-top:1px solid #38393d}
+.groups legend {padding:0;font-size:14px}
+.groups label,.fields label {font-size:13px}
+.queue .empty {padding:14px 0 0}
+button:not(:disabled):active {background-color:#48494e}
+.primary:not(:disabled):active {background-color:#d5cde0}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:550px){.readings{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.hostPanel{padding:14px}.hero{margin:14px 0}.readings h3{font-size:19px}.fields{grid-template-columns:1fr}.tabs{order:0;width:auto;margin:0}.liveActions{width:100%;justify-content:space-between}.cardhead{align-items:flex-start}}
+
+.layout {display:block}
+#queue-open {display:flex;align-items:center;gap:8px;font-size:13px}
+#queue-count {font-size:12px;color:#c5c3ca}
+#queue-dialog {width:min(540px,94vw);max-height:85dvh;background:#242529;color:inherit;border:1px solid #44454a;border-radius:10px;padding:20px}
+#queue-dialog::backdrop {background:#111216b3}
+.rules {border-block:1px solid #404146;padding-top:12px}
+.rulesHead {display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin-bottom:8px}
+.rulesHead h3 {font-size:16px;margin:0}
+.ruleNav {display:flex;gap:3px;flex-wrap:wrap;background:#1c1d20;border-radius:7px;padding:3px}
+.ruleNav button {background:transparent;color:#c9c8ce;border:0;font-size:13px}
+.ruleNav button[aria-pressed=true]{background:#38383f;color:#fff}
+.groups>fieldset+fieldset {border:0}
+.groups legend {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(min-width:800px){
+main {max-width:1440px}
+.hero{margin:12px 0}
+.hostPanel{display:grid;grid-template-columns:auto 1fr;gap:4px 30px;align-items:center;padding:12px 18px;margin-bottom:12px}
+.hosthead{gap:16px}.readings{margin:0}
+#limit-reason,#host-options{grid-column:1/-1}
+#limit-reason{margin:0}
+.recipe {grid-template-columns:minmax(210px,32%) 1fr;align-items:center;gap:4px 18px}
+.recipe label{grid-column:1/-1}
+.card{padding:16px 20px}
+.groups>fieldset {display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px 24px}
+.groups>fieldset>label {min-width:180px}
+.groups>fieldset>.toggle{align-self:center}
+.order {width:min(100%,400px)}
+.groups>fieldset>p.note {max-width:42ch;align-self:center}
+}
+@media(min-width:1000px){.groups .order{width:min(66%,660px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px}.groups .order button{width:29px}.groups .order li{gap:5px}}
+#resources-form,#resources-wait{grid-column:1/-1}
+.cpu-control{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.cpu-control label{font-weight:600}.cpu-control input{padding:0;flex:1;min-width:100px;accent-color:#cdb8fc}.cpu-control output{width:85px;text-align:right;font-variant-numeric:tabular-nums}
+@media(min-width:800px){#resources-form{display:flex;flex-wrap:wrap;align-items:center;border-top:1px solid #404146;padding-top:12px;margin-top:6px}.cpu-control{flex:1}.hostPanel #host-options{width:100%;order:2}.fields{grid-template-columns:repeat(3,1fr)}}
+.rulesShortcut {display:none}
+@media(max-width:700px){.rulesShortcut {display:inline-block;margin-top:6px;padding-block:4px}.rules {scroll-margin-top:12px}}
 </style>
 <script defer src="/politica.js"></script>
 <script defer src="/proveedores.js"></script>
@@ -209,26 +275,61 @@ legend small { margin-right: 4px; color: #ceb8fa; }
   </header>
 
   <div class="hero between">
-    <div><small id="eyebrow">POLÍTICA, PROVEEDORES Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1></div>
+    <div><small id="eyebrow">POLÍTICA, PROVEEDORES Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1><a class="rulesShortcut" href="#reglas">Ir a reglas de ejecución ↓</a></div>
+    <button type="button" id="queue-open" aria-haspopup="dialog">Ver cola <span id="queue-count">—</span></button>
   </div>
   <p id="connection-note" role="status" hidden></p>
 
+      <section class="hostPanel" aria-labelledby="resources-title">
+        <div class="hosthead"><h2 id="resources-title">Host local</h2><button type="button" id="host-toggle" aria-expanded="false" aria-controls="host-options">Editar límites</button></div>
+        <div class="readings">
+          <div><small>CUPOS OCUPADOS</small><h3 id="occupied">—</h3></div>
+          <div><small>EFECTIVOS / TECHO</small><h3 id="effective">—</h3></div>
+          <div><small>CPU DEL EQUIPO</small><h3 id="cpu">—</h3></div>
+          <div><small>MEMORIA DISPONIBLE</small><h3 id="memory">—</h3></div>
+        </div>
+        <p class="note" id="limit-reason" role="status"></p>
+        <p class="empty" id="resources-wait">Esperando conexión.</p>
+        <form id="resources-form" hidden>
+          <div class="cpu-control"><label for="cpu-target">Objetivo de CPU del equipo</label>
+            <input id="cpu-target" name="targetCpuPercent" type="range" min="1" max="101" step="1" value="101" title="De 1 a 100 %. El extremo derecho desactiva el objetivo.">
+            <output for="cpu-target" id="cpu-readout">Sin objetivo</output>
+          </div><div id="host-options" hidden>
+          <div class="fields">
+            <label>Techo de cupos (0 pausa las admisiones)
+              <input name="maxSlots" type="number" min="0" max="64" step="1" required>
+            </label>
+            <label>Mínimo de cupos garantizados
+              <input name="minSlots" type="number" min="0" max="64" step="1" required>
+            </label>
+            <label>Memoria mínima disponible (MiB)
+              <input name="minAvailableMemoryMiB" type="number" min="1" step="1" placeholder="Sin objetivo">
+            </label>
+          </div>
+          <p class="note">Un objetivo vacío queda desactivado. Con algún objetivo activo, el límite efectivo se mueve entre el mínimo garantizado y el techo.</p></div>
+          <div class="actions">
+            <button type="submit" class="primary">Aplicar recursos</button>
+            <button type="button" class="link" data-discard hidden>Descartar cambios</button>
+            <p class="flash" role="status"></p>
+          </div>
+        </form>
+      </section>
   <div class="layout">
     <div class="side">
     <section class="card" aria-labelledby="policy-title">
       <div class="between cardhead">
-        <h2 id="policy-title">Política de scheduling</h2>
+        <h2 id="policy-title">Política de ejecución</h2>
         <span class="chip" id="policy-current">Vigente: —</span>
       </div>
-      <p class="note">Decide cómo se reparten los cupos entre las ejecuciones listas. Rige desde la siguiente concesión: los pasos en curso conservan su cupo.</p>
+      <p class="note">Elige cómo se asignará el próximo cupo. Los pasos en curso conservan el suyo.</p>
       <p class="empty" id="policy-wait">Esperando conexión.</p>
       <form id="policy-form" hidden>
         <div class="recipe">
-          <label for="recipe">Receta</label>
+          <label for="recipe">Perfil de planificación</label>
           <select id="recipe" aria-describedby="recipe-description"><option value="" disabled>Personalizada</option></select>
           <p id="recipe-description" class="note"></p>
         </div>
-        <div class="groups">
+        <section id="reglas" class="rules" aria-labelledby="rules-title"><div class="rulesHead"><h3 id="rules-title">Reglas de ejecución</h3><div class="ruleNav" role="group" aria-labelledby="rules-title"></div></div><div class="groups">
           <fieldset>
             <legend><small>1</small> Entre prioridades</legend>
             <label>Quién recibe el cupo
@@ -277,7 +378,7 @@ legend small { margin-right: 4px; color: #ceb8fa; }
             <div id="reservations" class="rows" data-empty="Sin reservas: cualquier prioridad puede usar todos los cupos."></div>
             <button type="button" id="add-reservation">Agregar reserva</button>
           </fieldset>
-        </div>
+        </div></section>
         <div class="actions">
           <button type="submit" class="primary">Aplicar política</button>
           <button type="button" class="link" data-discard hidden>Descartar cambios</button>
@@ -297,60 +398,34 @@ legend small { margin-right: 4px; color: #ceb8fa; }
       <p class="note">Lo que un agente puede hacer además de responder. Las habilita quien instala el scheduler, en un archivo de esta máquina. Aquí solo se consultan.</p>
       <div id="tools" aria-live="polite"><p class="note">Consultando…</p></div>
     </section>
-    </div>
-
-    <div class="side">
-      <section class="card" aria-labelledby="resources-title">
-        <h2 id="resources-title">Recursos de la máquina</h2>
-        <div class="readings">
-          <div><small>CUPOS OCUPADOS</small><h3 id="occupied">—</h3></div>
-          <div><small>EFECTIVOS / TECHO</small><h3 id="effective">—</h3></div>
-          <div><small>CPU DEL EQUIPO</small><h3 id="cpu">—</h3></div>
-          <div><small>MEMORIA DISPONIBLE</small><h3 id="memory">—</h3></div>
-        </div>
-        <p class="note" id="limit-reason" role="status"></p>
-        <p class="empty" id="resources-wait">Esperando conexión.</p>
-        <form id="resources-form" hidden>
-          <div class="fields">
-            <label>Techo de cupos (0 pausa las admisiones)
-              <input name="maxSlots" type="number" min="0" max="64" step="1" required>
-            </label>
-            <label>Mínimo de cupos garantizados
-              <input name="minSlots" type="number" min="0" max="64" step="1" required>
-            </label>
-            <label>Objetivo de CPU (%)
-              <input name="targetCpuPercent" type="number" min="1" max="100" step="1" placeholder="Sin objetivo">
-            </label>
-            <label>Memoria mínima disponible (MiB)
-              <input name="minAvailableMemoryMiB" type="number" min="1" step="1" placeholder="Sin objetivo">
-            </label>
-          </div>
-          <p class="note">Un objetivo vacío queda desactivado. Con algún objetivo activo, el límite efectivo se mueve entre el mínimo garantizado y el techo.</p>
-          <div class="actions">
-            <button type="submit" class="primary">Aplicar recursos</button>
-            <button type="button" class="link" data-discard hidden>Descartar cambios</button>
-            <p class="flash" role="status"></p>
-          </div>
-        </form>
-      </section>
-
-      <section class="card" aria-labelledby="queue-title">
-        <div class="between cardhead">
-          <h2 id="queue-title">Orden de la cola</h2>
-          <span class="chip" id="queue-count">—</span>
-        </div>
-        <p class="note">En el orden en que la política vigente las elegiría. P0 es la prioridad más urgente y P100 la menos.</p>
-        <div class="queue" id="queue"><p class="empty">Esperando conexión.</p></div>
-      </section>
-    </div>
   </div>
-</main>
+</main><dialog id="queue-dialog" aria-labelledby="queue-title"><div class="between"><h2 id="queue-title">Orden de la cola</h2><button type="button" id="queue-close">Cerrar</button></div><p class="note">Próximas ejecuciones según la política vigente. P0 tiene la mayor prioridad.</p>
+        <div class="queue" id="queue"><p class="empty">Esperando conexión.</p></div>
+      </dialog>
 
 <script>
 "use strict";
 // El editor de la política (rellenar, leer, recetas, tramos, criterios y reservas) vive en politica.js.
 document.addEventListener("DOMContentLoaded", () => {
   const $ = (id) => document.getElementById(id);
+  $("queue-open").onclick = () => $("queue-dialog").showModal();
+  $("queue-close").onclick = () => $("queue-dialog").close();
+  const groups = [...document.querySelectorAll(".groups > fieldset")];
+  const ruleNav = document.querySelector(".ruleNav");
+  function selectGroup(index) {
+    groups.forEach((g,i) => { g.hidden = i !== index; ruleNav.children[i].setAttribute("aria-pressed", String(i === index)); });
+  }
+  ["Prioridad","Desempate","Preempción","Al ceder","Reservas"].forEach((name,i) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = name;
+    b.onclick = () => selectGroup(i); ruleNav.append(b);
+  });
+  selectGroup(0);
+  $("host-toggle").onclick = () => {
+    const panel = $("host-options");
+    panel.hidden = !panel.hidden;
+    $("host-toggle").setAttribute("aria-expanded", String(!panel.hidden));
+    $("host-toggle").textContent = panel.hidden ? "Editar límites" : "Ocultar límites";
+  };
   const num = (n) => Number(n).toLocaleString("es-CL", { maximumFractionDigits: 1 });
   const queueShown = 200;
 
@@ -363,7 +438,18 @@ document.addEventListener("DOMContentLoaded", () => {
     policy: { form: $("policy-form"), wait: $("policy-wait"), edited: false },
     resources: { form: $("resources-form"), wait: $("resources-wait"), edited: false },
   };
+  forms.policy.form.addEventListener("invalid", ev => {
+    const i = groups.findIndex(g => g.contains(ev.target));
+    if (i >= 0) selectGroup(i);
+  }, true);
   const editor = PolicyEditor.create(forms.policy.form, { onEdit: () => markEdited(forms.policy) });
+  function showTarget(){
+    const slider = $("cpu-target");
+    const label = slider.value === "101" ? "Sin objetivo" : slider.value + " %";
+    $("cpu-readout").value = label;
+    slider.setAttribute("aria-valuetext", label);
+  }
+  $("cpu-target").addEventListener("input", showTarget);
   forms.resources.form.addEventListener("input", () => markEdited(forms.resources));
 
   if (location.port === "3019") $("eyebrow").textContent = "FLOTA DE EJEMPLO · DATOS FICTICIOS";
@@ -438,11 +524,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const values = {
       maxSlots: resources.maxSlots,
       minSlots: resources.minSlots ?? 0,
-      targetCpuPercent: resources.targetCpuPercent ?? "",
+      targetCpuPercent: resources.targetCpuPercent ?? 101,
       minAvailableMemoryMiB: resources.minAvailableMemoryMiB ?? "",
     };
     if (!forms.resources.edited && changed("resources", values)) {
       for (const [name, value] of Object.entries(values)) forms.resources.form.elements[name].value = value;
+      showTarget();
     }
   }
 
@@ -582,7 +669,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const fields = forms.resources.form.elements;
     const data = { maxSlots: Number(fields.maxSlots.value), minSlots: Number(fields.minSlots.value) };
     for (const name of ["targetCpuPercent", "minAvailableMemoryMiB"]) {
-      if (fields[name].value !== "") data[name] = Number(fields[name].value);
+      if (fields[name].value !== "" && !(name === "targetCpuPercent" && fields[name].value === "101")) data[name] = Number(fields[name].value);
     }
     return data;
   }, "Recursos aplicados.", "No se aplicaron los recursos: ");

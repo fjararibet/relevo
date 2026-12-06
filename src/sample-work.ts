@@ -30,7 +30,28 @@ const lotSize = 3
 const clp = (amount: number) => '$' + Math.abs(amount).toLocaleString('es-CL')
 
 /** `lookups`: referencias que el agente simulado consulta, en orden, antes de anotar su conclusión. */
+export const sdkPackages = ['client','worker','api','events','models','adapter','webhooks','queue','store','gateway','auth','config','metrics','logger','cache','serializer','schema','ui','router','sync','cli','jobs','fixtures','contracts']
+export const sdkScopes = Array.from({length:64}, (_,i)=>['checkout','billing','payments','orders'][i] ?? 'service-'+(i+1))
+export const sdkTitle = (scope:string) => 'Migrar '+scope+' al SDK v4'
+const suites=sdkScopes.map(scope=>({id:'SDK-'+scope,title:sdkTitle(scope),lookups:sdkPackages.map(pkg=>'pkg:'+scope+'-'+pkg)}))
+
+// La demostración termina tras retomar un lote pequeño. La migración completa conserva sus 24 paquetes.
+export const relayPackages = sdkPackages.slice(0,4)
+const relaySuites=sdkScopes.map(scope=>({id:'RELAY-'+scope,title:sdkTitle(scope)+' · lote corto',lookups:relayPackages.map(pkg=>'pkg:'+scope+'-'+pkg)}))
+
+// Fixture local con reloj virtual. El segundo intento falla si se adelanta.
+function retryFixture(){
+ let now=0
+ const calls:number[]=[]
+ function request(){calls.push(now);return calls.length===1?{status:429,retryAfter:'2'}:{status:now>=2000?200:429,retryAfter:'2'}}
+ const first=request()
+ if(first.status===429)now+=Number(first.retryAfter)*1000
+ const last=request()
+ return {test:'checkout.retry-after',passed:last.status===200&&calls.length===2&&calls[1]-calls[0]===2000,attemptsMs:calls,status:last.status}
+}
 export const demos = [
+  ...suites, ...relaySuites,
+  {id:'FIX-429', title:'Validar hotfix · Retry-After',lookups:['test:retry-after']},
   { id: 'AUD-FACT', title: 'Auditar nueve facturas', lookups: ['LOTE-1', 'LOTE-2', 'LOTE-3'] },
   { id: 'CON-8472', title: 'Consultar diferencia F-8472', lookups: ['F-8472'] },
   { id: 'REV-8472', title: 'Revisar factura F-8472', lookups: ['F-8472'] },
@@ -49,6 +70,8 @@ export function exampleTitle(id: string): string | undefined {
 
 /** Registro ficticio que devuelve la herramienta `consultar_registro`. */
 export function evidence(reference: string): unknown {
+  if(reference==='test:retry-after')return retryFixture()
+  if(reference.startsWith('pkg:') && suites.some(s=>s.lookups.includes(reference)))return {package:reference.slice(4),from:'v3',to:'v4',fixture:true,check:'compatible'}
   const lot = /^LOTE-(\d+)$/.exec(reference)
   if (lot) {
     const rows = invoices.slice((Number(lot[1]) - 1) * lotSize, Number(lot[1]) * lotSize)
@@ -58,6 +81,9 @@ export function evidence(reference: string): unknown {
 }
 
 function demoConclusion(id: string): string | undefined {
+  if(id.startsWith('RELAY-'))return 'Migración simulada completada. '+relayPackages.length+' paquetes verificados.'
+  if(id.startsWith('SDK-'))return 'Migración simulada completada. 24 paquetes verificados.'
+  if(id==='FIX-429')return retryFixture().passed?'Prueba aprobada · HTTP 429 → espera 2 s → HTTP 200':'Prueba fallida · Retry-After'
   const invoice = invoices.find(item => item.folio === 'F-8472')!
   if (id === 'AUD-FACT') {
     const differences = invoices.filter(item => item.facturaCLP !== item.ordenCLP)

@@ -1,7 +1,8 @@
 import {isLoopback, loadAccess} from './access.ts';
+import {scenarios} from './escenarios.ts';
 import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
-import {exampleTitle, samples} from './sample-work.ts';
+import {exampleTitle, samples, sdkPackages, sdkScopes} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -23,7 +24,8 @@ await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const observeHost = createHostMonitor();
-const state = () => ({...scheduler.snapshot(), host: observeHost()});
+let demo:ReturnType<typeof scenarios>|undefined;
+const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state()}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
 // Quien mira el estado se entera de cada cambio sin preguntar. El scheduler y las credenciales se crean después.
 const avisos: Avisos = new Avisos({state, host: () => ({host: observeHost(), resources: scheduler.resources()})});
 const ended = new Set(['finished', 'failed', 'cancelled']);
@@ -56,7 +58,7 @@ const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), 
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
 const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
-  {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed(), onPurge: ids => {
+  {retentionMs: retentionDays * 86_400_000, onChange: () => {avisos.changed();demo?.schedule()}, onPurge: ids => {
     // La carpeta de trabajo se va con la ejecución. Su conversación queda en pi.sqlite: Pi Durable no ofrece cómo borrarla.
     for (const id of ids) void rm(join(workspaces, id), {recursive: true, force: true}).catch(error => console.error('Carpeta de trabajo', id, error));
   }});
@@ -68,15 +70,17 @@ await runtime.connect((id, step) => {
   const status = scheduler.status(id);
   return status === 'finished' || status === 'cancelled' || status === 'failed';
 });
-// Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
+// La flota inicial solo carga ejemplos autónomos. Los casos con señal se lanzan a pedido.
 if (process.env.SAMPLE_FLEET === '1') {
   for (const item of samples) {
-    if (scheduler.hasBatch(item.title)) continue;
-    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5, ...(item.waiting ? {waitAfterStep: 2} : {}),
+    if (item.waiting || scheduler.hasBatch(item.title)) continue;
+    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5,
       agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
   }
 }
+if(process.env.SAMPLE_FLEET==='1')demo=scenarios(scheduler,()=>avisos.changed());
 const server = createHttp({
+  scenario:demo?.start,
   sessions: scheduler,
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
@@ -131,6 +135,7 @@ async function stop() {
   stopping = true;
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
   // Disconnect clients before disposing of the scheduler they read.
+  demo?.close();
   avisos.close();
   scheduler.closeWaits();
   server.closeAllConnections();
