@@ -1,5 +1,5 @@
 /**
- * Modelos reales y credenciales (REQUISITOS.md, requisito 8).
+ * Modelos reales y credenciales.
  *
  * - `ArchivoCredenciales`: `CredentialStore` de pi-ai guardado en un JSON con permisos 0600 dentro de `DATA_DIR`,
  *   que está fuera del repositorio (`.gitignore`). Pi Durable solo guarda el nombre del modelo de cada conversación y
