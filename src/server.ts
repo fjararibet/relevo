@@ -50,6 +50,7 @@ const server = createHttp({
   getRun: id => scheduler.getRun(id),
   state: () => scheduler.snapshot(),
   setPolicy: policy => scheduler.setPolicy(policy),
+  setResourceTargets: config => scheduler.setResourceTargets(config),
   setLimit: n => scheduler.setLimit(n),
   batch: async ({model, prompt, ...input}) => {
     if (model === undefined) return scheduler.batch(input);

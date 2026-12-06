@@ -1,3 +1,4 @@
+import type {ResourceTargets} from './resources.ts';
 import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
 import type {SchedulingPolicy} from './scheduler.ts';
 import {createServer} from 'node:http';
@@ -23,6 +24,7 @@ export interface Controls {
   getRun(id: string): unknown;
   state(): unknown;
   setPolicy(policy: SchedulingPolicy): void;
+  setResourceTargets(config: ResourceTargets & {maxSlots?: number}): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
   wake(id: string): Promise<boolean>;
@@ -98,6 +100,11 @@ export function createHttp(controls: Controls) {
           const id = controls.submit(parseSubmission(input), key);
           res.setHeader('Location', '/api/runs/' + id);
           return json(201, {id});
+        }
+        if (route === '/api/resources') {
+          if (input.maxSlots !== undefined) integer(input.maxSlots, 'maxSlots', 0, 64);
+          controls.setResourceTargets(input);
+          return json(200, {ok:true});
         }
         if (route === '/api/limit') {
           controls.setLimit(integer(input.limit, 'limit', 1, 64));

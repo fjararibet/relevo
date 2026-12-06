@@ -1,3 +1,4 @@
+import { HostCapacity, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parseSubmission, SubmissionConflict, type RunRecord, type RunRunner, type Submission, type Outcome } from './runs.ts'
@@ -105,6 +106,8 @@ export class Scheduler {
   private controllers = new Map<string, AbortController>()
   private recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
+  private host = new HostCapacity({}, 0)
+  private resourceTimer?: ReturnType<typeof setInterval>
   private closed = false
 
   constructor(dbPath: string, initialLimit: number, runtime?: SchedulerRuntime, runner?: RunRunner) {
@@ -120,6 +123,9 @@ export class Scheduler {
         );
         CREATE TABLE IF NOT EXISTS scheduling_policy (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL, cursor INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS resource_targets (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS runs (
           id TEXT PRIMARY KEY, priority TEXT NOT NULL, status TEXT NOT NULL,
@@ -151,6 +157,8 @@ export class Scheduler {
       if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
         throw new Error('Open this database with its original runtime mode')
       }
+      const targets = this.sql('SELECT config FROM resource_targets WHERE singleton = 1').get()
+      if (targets) this.monitorResources(JSON.parse(String(targets.config)))
       const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all() as unknown as Run[]
       if (!runner && interrupted.some(run => run.submission !== null)) throw new Error('Reopen with the application runner to recover interrupted grants')
       for (const run of interrupted) this.recovering.add(run.id)
@@ -224,6 +232,37 @@ export class Scheduler {
     this.dispatch()
   }
 
+  setResourceTargets(config: ResourceTargets & { maxSlots?: number }): void {
+    const { maxSlots, targetCpuPercent, minAvailableMemoryMiB } = config
+    if (Object.keys(config).some(k => !['maxSlots', 'targetCpuPercent', 'minAvailableMemoryMiB'].includes(k))) {
+      throw new RangeError('Unknown resource target')
+    }
+    if (maxSlots !== undefined) integer('maxSlots', maxSlots, 0)
+    if (targetCpuPercent !== undefined) integer('targetCpuPercent', targetCpuPercent, 1, 100)
+    if (minAvailableMemoryMiB !== undefined) integer('minAvailableMemoryMiB', minAvailableMemoryMiB, 1)
+    const targets = { targetCpuPercent, minAvailableMemoryMiB }
+    this.transaction(() => {
+      this.sql('INSERT OR REPLACE INTO resource_targets VALUES (1, ?)').run(JSON.stringify(targets))
+      if (maxSlots !== undefined) this.sql('UPDATE settings SET capacity = ?').run(maxSlots)
+    })
+    if (targetCpuPercent !== this.host.targets.targetCpuPercent ||
+        minAvailableMemoryMiB !== this.host.targets.minAvailableMemoryMiB) this.monitorResources(targets)
+    this.dispatch()
+  }
+
+  private monitorResources(targets: ResourceTargets) {
+    clearInterval(this.resourceTimer)
+    this.host = new HostCapacity(targets, this.capacity().occupied)
+    if (!this.host.enabled) return
+    this.resourceTimer = setInterval(() => {
+      const { limit } = this.capacity()
+      const before = this.host.effectiveLimit(limit)
+      const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' LIMIT 1").get()
+      this.host.sample(limit, queued)
+      if (this.host.effectiveLimit(limit) > before) this.dispatch()
+    }, 2000)
+  }
+
   setPolicy(policy: SchedulingPolicy): void {
     if (policy.mode !== 'strict' && policy.mode !== 'weighted') throw new RangeError('Modo inválido')
     if (policy.order !== 'fifo' && policy.order !== 'deadline' && policy.order !== 'cache') throw new RangeError('Orden inválido')
@@ -263,7 +302,7 @@ export class Scheduler {
     return this.sql("SELECT status FROM runs WHERE id = ?").get(id)?.status
   }
 
-  snapshot(): Snapshot & { policy: SchedulingPolicy } {
+  snapshot() {
     const { limit, occupied } = this.capacity()
     const cacheClock = this.policy.order === 'cache' ? [Date.now()] : []
     const queue: Snapshot['queue'] = { urgent: [], background: [] }
@@ -274,7 +313,9 @@ export class Scheduler {
       ORDER BY rank ASC, ${this.queueOrder()}`).all(...cacheClock)
     if (application.length) queue.application = application.map(row => String(row.id))
     return {
-      policy: { ...this.policy }, limit, occupied, available: Math.max(0, limit - occupied), queue,
+      policy: { ...this.policy }, limit, occupied, available: Math.max(0, this.host.effectiveLimit(limit) - occupied), queue,
+      resources: { ...this.host.targets, maxSlots: limit, effectiveLimit: this.host.effectiveLimit(limit),
+        cpuPercent: this.host.cpuPercent, availableMemoryMiB: this.host.availableMemoryMiB, memoryPaused: this.host.memoryPaused },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
       runs: this.sql(`SELECT id, status, coalesce(rank, priority) AS priority, checkpoint + (${active}) AS step,
         agent ->> '$.provider' || '/' || (agent ->> '$.modelId') AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
@@ -285,6 +326,7 @@ export class Scheduler {
     if (this.closed) return
     this.closed = true
     clearTimeout(this.timer)
+    clearInterval(this.resourceTimer)
     this.db.close()
     if (options.abortActive !== false) {
       for (const controller of this.controllers.values()) controller.abort()
@@ -348,7 +390,8 @@ export class Scheduler {
   // Evaluate the next grant with the current step's slot provisionally released.
   private choose(current?: Run): { run: Run, weighted: boolean } | undefined {
     const { limit, occupied } = this.capacity()
-    if (occupied - Number(!!current) >= limit) return
+    const effectiveLimit = this.host.effectiveLimit(limit)
+    if (occupied - Number(!!current) >= effectiveLimit) return
     const now = Date.now()
     const cacheClock = this.policy.order === 'cache' ? [now] : []
     const candidate = (priority: Priority | 'application'): Run | undefined => {
@@ -369,7 +412,7 @@ export class Scheduler {
     const app = this.runner ? candidate('application') : undefined
     const urgent = candidate('urgent')
     const backgroundActive = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority = 'background'`).get()!.n)
-    const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < limit - this.policy.reserved
+    const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < effectiveLimit - this.policy.reserved
     const background = backgroundAllowed ? candidate('background') : undefined
     let run = urgent ?? background
     let weighted = false
