@@ -1,15 +1,14 @@
 {
   "name": "relevo-server",
+  "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.12"
   },
   "scripts": {
-    "start": "node scripts/front.mjs",
+    "start": "node src/server.ts",
     "check": "tsc --noEmit && tsc --noEmit -p packages/client",
-    "docs:build": "mdbook build docs",
-    "prepack": "tsc --noEmit false --rewriteRelativeImportExtensions --outDir dist",
-    "server:dev": "node src/server.ts"
+    "docs:build": "mdbook build docs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",
@@ -24,18 +23,5 @@
   },
   "workspaces": [
     "packages/*"
-  ],
-  "version": "0.1.0",
-  "description": "Scheduler local de agentes Relevo",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/fjararibet/relevo.git"
-  },
-  "bin": {
-    "relevo-server": "bin/relevo-server.js"
-  },
-  "files": [
-    "bin",
-    "dist"
   ]
 }

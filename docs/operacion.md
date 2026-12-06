@@ -6,7 +6,7 @@ Con Node.js 24.12 o posterior y npm:
 
 ```sh
 npm ci
-npm run server:dev
+npm start
 ```
 
 Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
@@ -20,7 +20,7 @@ Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma m
 | `PUBLIC_ORIGIN` | Origen público cuando hay un proxy o un dominio delante, por ejemplo `https://agentes.ejemplo.cl`. Admite varios, separados por comas. |
 
 ```sh
-HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm run server:dev
+HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm start
 ```
 
 Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambiar la política y gestionar las credenciales de los proveedores. Al escuchar en la red sin clave, el servidor lo avisa al arrancar.
@@ -33,7 +33,7 @@ Consulta [cómo integrar un lanzador, qué ocurre entre equipos y las historias 
 
 ## Panel Relevo en Pi
 
-Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instálalo desde npm con `pi install npm:relevo-pi`; durante el desarrollo puedes instalar el directorio local con `pi install ./extensions`. Inicia el servidor con `npm run server:dev`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
+Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instálalo desde npm con `pi install npm:relevo-pi`; durante el desarrollo puedes instalar el directorio local con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
 
 Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Cada TUI de Pi con la extensión cargada pide un cupo antes de cada turno. Si está en cola, muestra «Relevo · esperando cupo». Esc cancela la espera. La respuesta y las herramientas siguen en el chat; al terminar el turno, el cupo queda libre. Consulta la [guía para probarlo con dos terminales](producto/EXTENSION-PI.md#probar-con-dos-terminales).
 
@@ -147,19 +147,19 @@ Para probar la maqueta con cinco tareas iniciales de ejemplo, usa Node.js 24.12 
 
 ```sh
 npm ci
-HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm run server:dev
+HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
 ```
 
 Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso y su costo, abrir el chat, pausar y reanudar la ejecución, cambiar su prioridad o cancelarla. El botón «Drenar» deja de entregar pasos y avisa cuando es seguro reiniciar. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, conecta los proveedores de modelos y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
 
-Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm run server:dev` y `http://127.0.0.1:3017/ciruela.html`. El monitor no consulta con temporizador: sigue los avisos de `/api/stream`, que traen el estado cuando cambia y el bloque `host` cada dos segundos, incluso con los objetivos de CPU y memoria desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
+Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor no consulta con temporizador: sigue los avisos de `/api/stream`, que traen el estado cuando cambia y el bloque `host` cada dos segundos, incluso con los objetivos de CPU y memoria desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
 
 ## Presentar en una máquina, sin credenciales
 
 Desde la raíz del repositorio, arranca una instancia separada para los ejemplos con un directorio exclusivo:
 
 ```sh
-PORT=3018 DATA_DIR="$PWD/data/presentacion" npm run server:dev
+PORT=3018 DATA_DIR="$PWD/data/presentacion" npm start
 ```
 
 Abre http://127.0.0.1:3018/presentar.html. En **Prioridad**, inicia la demostración: una auditoría P90 consulta el primer lote; una consulta P25 lee la factura F-8472, y la auditoría continúa desde el lote siguiente. La demostración supone la política por defecto, en la que lo más urgente desplaza. En **Espera humana**, confirma la revisión una vez que la consulta haya respondido. En **Chat y herramientas**, prepara una ejecución Pi, abre su chat y sigue el recorrido. Los tres casos usan agentes de Pi Durable con el modelo local de prueba, que es determinista, y nueve facturas ficticias. Se lanzan con `POST /api/batches` y el campo `sample`. Cada nueva tanda crea ejecuciones en SQLite; no borra el historial.
