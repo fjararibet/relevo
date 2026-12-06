@@ -31,9 +31,21 @@ Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambi
 
 ## Agentes con modelos reales
 
-En «Nuevo agente», el botón del modelo abre un selector con búsqueda, como en T3 Code. Arriba aparecen los modelos de los proveedores conectados y, al final, los que faltan conectar: «Conectar» pide una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o permite iniciar sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza.
+Los proveedores se conectan en Ciruela, en [Configuración → Proveedores](http://127.0.0.1:3000/configuracion.html#proveedores). La lista trae los 41 proveedores de pi-ai que un agente puede usar, con búsqueda por nombre, y muestra cuáles están conectados y cómo. Según el proveedor, la conexión es de una de estas formas:
 
-Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Durable solo guarda el nombre del modelo, así que se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
+- **API key.** Un campo y «Guardar». Es la forma de la mayoría: OpenAI, Anthropic, Google, Mistral, Groq, DeepSeek, xAI y los demás.
+- **Por preguntas.** Amazon Bedrock, Google Vertex AI, Azure y los dos proveedores de Cloudflare piden más de un dato (por ejemplo, la clave y el ID de la cuenta). «Conectar» los pide de a uno.
+- **Inicio de sesión.** Solo donde el proveedor lo destina a herramientas de terceros: Sign in with ChatGPT, que usa la suscripción, y las cuentas de OpenRouter y Radius. La página muestra el enlace de autorización y, si hace falta, la pregunta que hay que responder. Se puede cancelar.
+
+Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. Lo mismo rige para GitHub Copilot, Kimi, Meta y xAI: su inicio de sesión se hace pasar por el cliente oficial del proveedor y no consta que lo permitan a terceros. La regla está en `src/proveedores.ts`, junto con los dos proveedores de pi-ai que no se ofrecen: `openai-codex`, reemplazado por Sign in with ChatGPT, y `typesafe`, que no tiene modelos de conversación.
+
+También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`: el proveedor aparece conectado con las credenciales del servidor.
+
+**Solo se ofrecen los modelos que la cuenta puede usar.** Con una sesión de ChatGPT, OpenAI atiende los modelos del plan y rechaza el resto. El servidor consulta el catálogo de la cuenta donde el proveedor lo informa: OpenAI con sesión (`GET /v1/models`), OpenRouter (`GET /models/user`) y Radius. En los demás lo aprende del primer rechazo: la ejecución falla con el motivo en español, el modelo deja de ofrecerse y lanzar con él devuelve un error. Configuración lista los modelos rechazados y permite volver a ofrecerlos, por ejemplo tras cambiar de plan. Al cambiar la credencial se olvida todo lo aprendido con la anterior.
+
+En `DATA_DIR`, con permisos 0600, quedan `credenciales.json`, `catalogos.json` (el catálogo de cada cuenta) y `modelos-rechazados.json`. Pi Durable solo guarda el nombre del modelo, así que las credenciales se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio.
+
+Desde Ciruela, «Lanzar ejecución» ofrece esos modelos. En el panel anterior, el botón del modelo de «Nuevo agente» abre un selector con búsqueda y «Conectar proveedor» abre la misma lista de proveedores. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
 
 Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si siguen, o si el proveedor informa un límite de uso del plan, la ejecución queda en espera durable con retroceso exponencial (30 s a 15 min), libera su cupo y repite el paso al despertar. «Despertar» en «Ejecuciones» adelanta el reintento.
 
@@ -110,7 +122,7 @@ npm ci
 HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
 ```
 
-Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso, abrir el chat, o pausar y reanudar la ejecución. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
+Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso, abrir el chat, o pausar y reanudar la ejecución. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, conecta los proveedores de modelos y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
 
 Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor consulta `/api/state` y lee el bloque adicional `host` incluso cuando los objetivos de CPU y memoria están desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
 

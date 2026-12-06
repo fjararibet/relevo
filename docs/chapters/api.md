@@ -104,6 +104,39 @@ curl -s http://127.0.0.1:3000/api/resources \
   -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
 ```
 
+## Proveedores de modelos
+
+Las credenciales de los proveedores se gestionan desde Configuración, en Ciruela. Estas son las rutas que usa esa página. Ninguna devuelve un secreto.
+
+| Método y ruta | Cuerpo o respuesta |
+| --- | --- |
+| `GET /api/credentials` | `{"proveedores":[…],"login":…}`: el estado de cada proveedor y la conexión en curso, si hay una. |
+| `POST /api/credentials/key` | `{"provider":"openai","key":"…"}`. Guarda una API key. Solo para proveedores con `conexion: "clave"`. |
+| `POST /api/credentials/login` | `{"provider":"openai","type":"oauth"}` inicia sesión con la cuenta. `{"provider":"azure","type":"api_key"}` inicia una conexión por preguntas. Responde enseguida. Admite una conexión a la vez. |
+| `GET /api/credentials/login` | Avance de la conexión: `proveedor`, `tipo`, `estado` (`en_curso`, `listo` o `error`), `eventos`, `pregunta` y `error`. `null` si no hubo ninguna. |
+| `POST /api/credentials/answer` | `{"value":"…"}`. Responde la `pregunta` pendiente. En una pregunta de opciones, `value` es el `id` de la opción. |
+| `POST /api/credentials/cancel` | `{}`. Cancela la conexión en curso. |
+| `POST /api/credentials/logout` | `{"provider":"openai"}`. Borra la credencial guardada. |
+| `POST /api/credentials/forget` | `{"provider":"openai"}`. Vuelve a ofrecer los modelos que el proveedor había rechazado. |
+
+Cada elemento de `proveedores` tiene estos campos:
+
+| Campo | Contenido |
+| --- | --- |
+| `id`, `nombre` | Identificador de pi-ai y nombre para mostrar. |
+| `credencial` | `api_key`, `oauth`, `env` si las credenciales vienen del servidor (por ejemplo, una variable de entorno) o `null`. |
+| `origen` | Con `env`, de dónde salen: el nombre de la variable o del mecanismo. |
+| `incompleta` | Hay una credencial guardada, pero le faltan datos o archivos en el servidor. |
+| `conexion` | `clave` si basta una API key. `asistente` si la conexión pide varios datos por preguntas. |
+| `suscripcion` | `permitida` si se ofrece iniciar sesión con la cuenta, `prohibida` si el proveedor no lo admite en herramientas de terceros y `no_aplica` si no tiene inicio de sesión. |
+| `esSuscripcion` | La sesión usa una suscripción de pago. |
+| `modelos` | Lista de `{ "id", "nombre" }` con los modelos que la cuenta puede usar. Vacía sin credencial. |
+| `rechazados` | Identificadores de los modelos que el proveedor rechazó con esta credencial. No aparecen en `modelos`. |
+
+Los eventos de una conexión tienen `type`: `auth_url` con `url`, `device_code` con `userCode` y `verificationUri`, e `info` o `progress` con `message`. Una `pregunta` tiene `tipo` (`text`, `secret`, `select` o `manual_code`), `mensaje` y, según el caso, `ejemplo` u `opciones`.
+
+Cambiar la credencial de un proveedor borra su lista de `rechazados` y vuelve a consultar el catálogo de la cuenta.
+
 ## Acceso
 
 Por defecto el servicio escucha en `127.0.0.1` y no pide clave. Tres variables de entorno lo cambian:
