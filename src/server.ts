@@ -41,7 +41,7 @@ const server = createHttp({
   batch: input => scheduler.batch(input),
   wake: async id => scheduler.getRun(id) ? scheduler.wake(id) : (await runtime.signal(id)) === 'delivered'
 });
-server.listen(port, '127.0.0.1', () => {
+server.listen(port, '0.0.0.0', () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
 });

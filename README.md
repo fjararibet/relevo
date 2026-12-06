@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Abrir la dirección que imprime el servidor. Por defecto escucha en `127.0.0.1:3000`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+Por defecto el servidor escucha en `0.0.0.0:3000`. En la misma máquina, abrir la dirección local que imprime el servidor. Desde otro equipo de la red, abrir `http://<IP-del-servidor>:3000`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
 
 ## Observar la preempción
 
