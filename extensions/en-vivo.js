@@ -1,4 +1,5 @@
-import { getAgentDir, SessionManager, TreeSelectorComponent } from "@earendil-works/pi-coding-agent";
+import { publicarActividad, seguirSesion } from "./vista-viva.js";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, rename, rm, writeFile } from "node:fs/promises";
@@ -23,21 +24,11 @@ export function iniciarSesionViva(pi) {
       return { cancel: true };
     }
     try {
-      const { stdout } = await exec("python3", [launcher, "active", id]);
-      if (!JSON.parse(stdout)) return;
-      const pause = "Pausar después de esta ronda";
-      const view = "Ver historial guardado";
-      const choice = await ctx.ui.select("El agente sigue trabajando", [view, pause]);
-      if (choice === view) {
-        const session = SessionManager.open(event.targetSessionFile);
-        await ctx.ui.custom((tui, _theme, _keys, done) => new TreeSelectorComponent(
-          session.getTree(), session.getLeafId(), tui.terminal.rows, () => done(), () => done(),
-          undefined, undefined, "all"));
-      }
-      if (choice === pause) {
-        await exec("python3", [launcher, "pause", id]);
-        ctx.ui.notify("Al terminar la ronda, abre la conversación con /resume.", "info");
-      }
+      const active = async () => JSON.parse((await exec("python3", [launcher, "active", id])).stdout);
+      if (!await active()) return;
+      const finished = await seguirSesion(ctx, event.targetSessionFile, join(getAgentDir(), "relevo-jobs", "live", id),
+        active, () => exec("python3", [launcher, "pause", id]));
+      if (finished) return;
     } catch (error) { ctx.ui.notify(error.message, "error"); }
     return { cancel: true };
   });
@@ -46,6 +37,7 @@ export function iniciarSesionViva(pi) {
   const dir = process.env.RELEVO_LIVE_DIR;
   if (!jobId.test(id) || !dir) return;
   const owns = ctx => ctx.mode === "print" && ctx.sessionManager.getSessionId() === id;
+  publicarActividad(pi, dir, owns);
   const marker = join(dir, "continuo");
   let last = {};
   async function record(status) {
