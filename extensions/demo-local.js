@@ -2,7 +2,7 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { createCipheriv, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { setImmediate as yieldCPU } from "node:timers/promises";
+import { setImmediate as yieldCPU, setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 
@@ -31,7 +31,10 @@ export default function demoLocal(pi) {
           for (let offset = 0; offset < memory.length; offset += block.length) {
             options?.signal?.throwIfAborted();
             generator.update(block).copy(memory, offset);
-            await yieldCPU();
+            // Escalonar las páginas tocadas por los diez procesos durante el arranque.
+            if ((offset + block.length) % (16 * block.length) === 0) {
+              await delay(350, undefined, { signal: options?.signal });
+            } else await yieldCPU();
           }
           generator.final();
           const marker = join(process.env.RELEVO_LIVE_DIR, "continuo");
