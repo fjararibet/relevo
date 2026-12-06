@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#201d30"><title>Primeros pasos · Scheduler de agentes</title>
+<link rel="stylesheet" href="docs.css"></head><body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header><div class="bar"><a class="brand" href="index.html"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Scheduler de agentes</a>
+<a class="repo" href="https://github.com/fjararibet/redesigned-waffle">GitHub ↗</a></div></header>
+<div class="layout"><aside class="sidebar"><nav aria-label="Documentación"><h2>Documentación</h2><a href="index.html" aria-current="page">Primeros pasos</a><a href="api.html">Referencia HTTP</a><a href="scheduler.html">Integración y runtime</a><a href="politicas-de-scheduling.html">Políticas de scheduling</a></nav></aside>
+<main id="contenido"><div class="crumb">Documentación <span>/</span> Primeros pasos</div><article><h1>Scheduler de agentes</h1>
+<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
+<h2 id="primeros-pasos">Primeros pasos</h2>
+<p>Desde la raíz del repositorio, con Node.js 24.12 o posterior:</p>
+<pre><code class="language-sh">npm ci
+npm start
+</code></pre>
+<p>Abre <code>http://127.0.0.1:3000</code>. En una base nueva hay dos cupos. Para ver una ejecución sin configurar credenciales, envía un lote simulado desde otra terminal:</p>
+<pre><code class="language-sh">curl -sS http://127.0.0.1:3000/api/batches \
+  -H 'Content-Type: application/json' \
+  -d '{&quot;quantity&quot;:1,&quot;priority&quot;:&quot;background&quot;,&quot;steps&quot;:2,&quot;stepMs&quot;:500}'
+</code></pre>
+<p>La respuesta contiene <code>ids</code>. Busca el identificador en el panel o consulta <code>GET /api/state</code>. El historial registra <code>step_start</code> al autorizar cada paso y <code>finished</code> al completar el lote.</p>
+<h2 id="integrar-una-aplicacion">Integrar una aplicación</h2>
+<p>Para trabajo propio, usa <code>POST /api/runs</code> con la entrada y la definición completa del agente. El runner de tu aplicación informa cuándo termina. Puedes <a href="scheduler.html">conectar un runner</a> y consultar los <a href="api.html">campos, respuestas y errores HTTP</a>.</p>
+<h2 id="ajustar-el-scheduler">Ajustar el scheduler</h2>
+<p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La <a href="politicas-de-scheduling.html">guía de políticas</a> cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.</p>
+<h2 id="operar-el-servicio">Operar el servicio</h2>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Uso</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PORT</code></td>
+<td>Puerto HTTP. Por defecto, 3000.</td>
+</tr>
+<tr>
+<td><code>DATA_DIR</code></td>
+<td>Directorio de persistencia. Por defecto, <code>./data</code>. Usa una instancia por directorio.</td>
+</tr>
+<tr>
+<td><code>RUNNER_MODULE</code></td>
+<td>Ruta al módulo de ejecución de la aplicación. Exporta un runner por defecto.</td>
+</tr>
+</tbody>
+</table>
+<p>El proceso escucha en <code>0.0.0.0</code>. La API incluye operaciones de configuración y credenciales y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
+<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> para retomar el trabajo tras un reinicio. El servidor reconcilia los pasos interrumpidos antes de conceder nuevos permisos. Las credenciales locales de proveedores se almacenan por separado en <code>credenciales.json</code>.</p>
+</article>
+<footer><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/docs/index.md">Ver Markdown ↗</a><a href="api.html">Referencia HTTP →</a></footer></main>
+<aside class="outline"><nav aria-label="Secciones"><h2>En esta página</h2><a href="#primeros-pasos">Primeros pasos</a><a href="#integrar-una-aplicacion">Integrar una aplicación</a><a href="#ajustar-el-scheduler">Ajustar el scheduler</a><a href="#operar-el-servicio">Operar el servicio</a></nav></aside></div></body></html>

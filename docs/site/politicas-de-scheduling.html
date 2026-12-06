@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#201d30"><title>Políticas de scheduling · Scheduler de agentes</title>
+<link rel="stylesheet" href="docs.css"></head><body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header><div class="bar"><a class="brand" href="index.html"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Scheduler de agentes</a>
+<a class="repo" href="https://github.com/fjararibet/redesigned-waffle">GitHub ↗</a></div></header>
+<div class="layout"><aside class="sidebar"><nav aria-label="Documentación"><h2>Documentación</h2><a href="index.html">Primeros pasos</a><a href="api.html">Referencia HTTP</a><a href="scheduler.html">Integración y runtime</a><a href="politicas-de-scheduling.html" aria-current="page">Políticas de scheduling</a></nav></aside>
+<main id="contenido"><div class="crumb">Documentación <span>/</span> Políticas de scheduling</div><article><h1>Políticas de scheduling</h1>
+<p>Las políticas se aplican al autorizar el primer paso de una ejecución y al llegar a cada punto seguro. Un turno ponderado equivale a autorizar un paso. Los pasos en curso mantienen su cupo hasta terminar o entrar en espera durable.</p>
+<h2 id="rotacion-por-pasos">Rotación por pasos</h2>
+<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando hay otra lista de la misma clase y con el mismo orden de preferencia. Al alcanzar el límite, la ejecución pasa al final de su cola. Si es la única candidata, continúa. Con un cupo, tres agentes listos y quantum 1, el orden es A1, B1, C1, A2, B2, C2. Con quantum 2, A puede empezar sus dos primeros pasos seguidos. El valor 0 desactiva la rotación. Una readmisión empieza un turno nuevo.</p>
+<h2 id="reparto-ponderado-entre-prioridades">Reparto ponderado entre prioridades</h2>
+<p><code>mode: &quot;strict&quot;</code> da preferencia a las urgentes. En modo <code>weighted</code>, si ambas clases pueden recibir el cupo, el scheduler concede <code>urgentWeight</code> pasos urgentes y después <code>backgroundWeight</code> de fondo por ciclo. Con pesos 4 y 1, el quinto paso corresponde al fondo. Con varios cupos se cuentan las autorizaciones en su orden global, incluso cuando una ejecución conserva su cupo para otro paso.</p>
+<p>Cuando solo una clase es elegible, recibe el cupo y el ciclo conserva su posición. SQLite guarda el cursor junto con la autorización del paso. Cambiar de modo o de pesos inicia un ciclo nuevo. Los pesos miden pasos. La fracción de tiempo depende de la duración de cada uno.</p>
+<h2 id="reserva-para-urgentes">Reserva para urgentes</h2>
+<p><code>reserved</code> es la cantidad de cupos exclusivos para urgentes. Con 8 cupos y reserva 1 pueden correr hasta 7 ejecuciones de fondo. Las urgentes pueden ocupar cualquiera de los 8. Una reserva disponible permanece libre si solo hay fondo en cola.</p>
+<p>Al aumentar la reserva o reducir el límite global, los pasos de fondo ya autorizados pueden terminar. Si la reserva iguala o supera el límite, el fondo permanece en cola hasta que haya capacidad compartida. El contador «Disponibles» incluye los cupos exclusivos que están libres.</p>
+<h2 id="orden-por-vencimiento">Orden por vencimiento</h2>
+<p><code>order: &quot;deadline&quot;</code> selecciona dentro de la clase el plazo absoluto más próximo. Los trabajos sin plazo van al final. Ante el mismo vencimiento, se usa el orden de cola y se aplica la rotación configurada. Un trabajo que llega con vencimiento anterior puede desplazar al actual en el siguiente punto seguro. La cancelación al vencer sigue vigente, incluso durante la espera en cola. <code>fifo</code> mantiene el orden de llegada para elegir entre trabajos encolados.</p>
+<h2 id="configuracion-y-combinacion">Configuración y combinación</h2>
+<p>En el panel, usar <strong>Política de scheduling</strong> y <strong>Aplicar política</strong>. El núcleo expone <code>scheduler.setPolicy(policy)</code>. La API acepta la configuración completa mediante <code>POST /api/policy</code> y la devuelve en <code>GET /api/state</code>, campo <code>policy</code>. Las bases existentes adoptan los valores siguientes al abrirse. Los cambios se conservan tras reiniciar.</p>
+<pre><code class="language-json">{
+  &quot;mode&quot;: &quot;strict&quot;,
+  &quot;quantum&quot;: 0,
+  &quot;urgentWeight&quot;: 4,
+  &quot;backgroundWeight&quot;: 1,
+  &quot;reserved&quot;: 0,
+  &quot;order&quot;: &quot;fifo&quot;
+}
+</code></pre>
+<p>El panel y HTTP admiten quantum de 0 a 100, reserva de 0 a 64 y pesos de 1 a 1.000. Primero se comprueba la capacidad global y reservada, luego se elige la clase y finalmente se resuelve el orden dentro de ella. Por ejemplo, si todos los cupos libres están reservados, un turno ponderado de fondo espera hasta la próxima oportunidad compartida.</p>
+<h2 id="comparar-dos-configuraciones">Comparar dos configuraciones</h2>
+<p>Con el scheduler inactivo y al menos un cupo compartido, abrir <strong>Comparar políticas con la misma carga</strong>. El botón lanza seis agentes de fondo de cuatro pasos. Tras encolar ese lote, el navegador espera 200 ms y envía dos urgentes con plazo de 60 s y otros dos con plazo de 30 s. Los urgentes tienen un paso y la duración configurada es de 450 ms por paso. Cada prueba ejecuta trabajo real del modelo de demostración con los cupos del panel.</p>
+<p>Al terminar se añade una fila con la configuración y tres mediciones del historial de esa tanda.</p>
+<ul>
+<li><strong>Espera urgente p95</strong> desde la entrada en cola hasta la primera autorización de cada urgente, usando el rango más próximo por exceso. Con cuatro observaciones coincide con el máximo.</li>
+<li><strong>Máxima espera de fondo</strong> entre entrar o volver a la cola y obtener el siguiente cupo.</li>
+<li><strong>Pasos de fondo en 3 s</strong> confirmados durante los tres primeros segundos desde que entra el primer agente del escenario.</li>
+</ul>
+<p>Aplicar otra política y repetir en la misma pestaña para comparar filas. La carga y sus intervalos solicitados son fijos. Los tiempos observados incluyen la latencia del navegador, el servidor y Pi Durable. La comparación se interrumpe si detecta otros trabajos o cambios de configuración durante la tanda.</p>
+<h2 id="reanudar-antes-de-perder-el-cache">Reanudar antes de perder el caché</h2>
+<p>Con <code>order: &quot;cache&quot;</code>, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. El runner puede devolver <code>{ state: &quot;ready&quot;, cacheExpiresAt }</code> o incluir el mismo campo en <code>waiting</code>. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.</p>
+<p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
+<h2 id="objetivos-de-cpu-y-memoria-de-la-maquina">Objetivos de CPU y memoria de la máquina</h2>
+<p><code>POST /api/resources</code> y <code>scheduler.setResourceTargets(config)</code> reemplazan los objetivos globales. Ejemplo:</p>
+<pre><code class="language-json">{ &quot;maxSlots&quot;: 8, &quot;targetCpuPercent&quot;: 70, &quot;minAvailableMemoryMiB&quot;: 2048 }
+</code></pre>
+<p><code>maxSlots</code> actualiza el mismo techo que <code>setLimit</code>; omitirlo conserva el techo actual. Los objetivos son opcionales e independientes. Omitir uno lo desactiva. Enviar <code>{}</code> desactiva ambos. SQLite conserva la configuración al reiniciar. Por defecto rige solo el techo de cupos.</p>
+<p>Con control de CPU, se empieza con un cupo o con los ya ocupados. Cada dos segundos se calcula el uso agregado de todos los núcleos a partir de sus contadores de tiempo. Se suaviza cada lectura con la anterior. Por encima del objetivo se reduce un cupo por muestra, hasta cero. Con trabajo en cola y uso por debajo del 95 % del objetivo se recupera un cupo por muestra, hasta el techo. Desde cero se puede volver a uno en cuanto el uso cae al objetivo.</p>
+<p>Si la memoria disponible baja del mínimo, se suspenden los permisos nuevos en la siguiente muestra, incluidos los de continuación. Los pasos en curso conservan su cupo hasta un punto seguro. Para reanudar se exige un margen adicional del 10 % del mínimo. Se usa MemAvailable de Linux cuando está disponible y la estimación de memoria libre del sistema en otras plataformas. Son objetivos de admisión: un paso activo puede consumir más memoria entre muestras.</p>
+<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos, el techo configurado, el límite efectivo, la CPU suavizada, la memoria disponible en MiB y el indicador <code>memoryPaused</code>. Una medición desactivada o aún pendiente aparece como <code>null</code>. La prioridad, el caché y las reservas siguen decidiendo a quién dar los cupos efectivos.</p>
+</article>
+<footer><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/docs/politicas-de-scheduling.md">Ver Markdown ↗</a></footer></main>
+<aside class="outline"><nav aria-label="Secciones"><h2>En esta página</h2><a href="#rotacion-por-pasos">Rotación por pasos</a><a href="#reparto-ponderado-entre-prioridades">Reparto ponderado entre prioridades</a><a href="#reserva-para-urgentes">Reserva para urgentes</a><a href="#orden-por-vencimiento">Orden por vencimiento</a><a href="#configuracion-y-combinacion">Configuración y combinación</a><a href="#comparar-dos-configuraciones">Comparar dos configuraciones</a><a href="#reanudar-antes-de-perder-el-cache">Reanudar antes de perder el caché</a><a href="#objetivos-de-cpu-y-memoria-de-la-maquina">Objetivos de CPU y memoria de la máquina</a></nav></aside></div></body></html>

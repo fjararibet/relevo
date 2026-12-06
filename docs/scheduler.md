@@ -50,6 +50,23 @@ Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts
 
 `recover(grant)` recibe el mismo ID y número de turno tras una interrupción. Debe consultar el estado durable y devolver el resultado o indicar `"retry"` si es seguro repetir el turno. Un error de transporte deja pendiente la autorización hasta la reconciliación. Si la aplicación estaciona actividad externa, puede implementar `cancelParked(id)` para cerrarla al vencer el plazo.
 
+Este runner mínimo devuelve la entrada como resultado. Como su única operación es una lectura de la solicitud, es seguro repetirla al recuperar el proceso. Guarda el ejemplo en `mi-runner.ts` en la raíz del repositorio.
+
+```ts
+import type { RunRunner } from './src/runs.ts'
+
+export default {
+  async run({ input }) {
+    return { state: 'completed', output: input }
+  },
+  async recover() {
+    return 'retry'
+  },
+} satisfies RunRunner
+```
+
+Con `RUNNER_MODULE=./mi-runner.ts npm start`, el ejemplo de [creación de una ejecución](api.md) devuelve un ID. Consulta la ruta indicada en `Location` para leer el resultado.
+
 Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runner)`, luego `scheduler.submit(request, idempotencyKey?)` y `scheduler.getRun(id)`.
 
 ## API para la página local

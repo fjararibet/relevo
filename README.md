@@ -54,6 +54,10 @@ El panel consulta el historial una vez por segundo. Los identificadores y númer
 
 ## Documentación
 
+El [sitio estático](docs/site/index.html) se genera desde las guías Markdown de `docs/`. Para publicarlo, sirve el contenido de `docs/site/` en cualquier alojamiento estático. El punto de entrada es `index.html`. Los enlaces relativos permiten usar un subdirectorio y las páginas funcionan sin el proceso del scheduler.
+
+Después de editar las guías, ejecuta `npm ci` y `npm run docs:build`. Incluye el HTML actualizado en el mismo commit. En un servicio de alojamiento con compilación, usa `npm ci && npm run docs:build` como comando y `docs/site` como directorio de publicación.
+
 [Guía de inicio](docs/index.md) · [Referencia HTTP](docs/api.md) · [Políticas de scheduling](docs/politicas-de-scheduling.md)
 
 | Documento | Qué responde |

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#201d30"><title>Referencia HTTP · Scheduler de agentes</title>
+<link rel="stylesheet" href="docs.css"></head><body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header><div class="bar"><a class="brand" href="index.html"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Scheduler de agentes</a>
+<a class="repo" href="https://github.com/fjararibet/redesigned-waffle">GitHub ↗</a></div></header>
+<div class="layout"><aside class="sidebar"><nav aria-label="Documentación"><h2>Documentación</h2><a href="index.html">Primeros pasos</a><a href="api.html" aria-current="page">Referencia HTTP</a><a href="scheduler.html">Integración y runtime</a><a href="politicas-de-scheduling.html">Políticas de scheduling</a></nav></aside>
+<main id="contenido"><div class="crumb">Documentación <span>/</span> Referencia HTTP</div><article><h1>Referencia HTTP</h1>
+<p>Los ejemplos usan el servicio local en <code>http://127.0.0.1:3000</code>. Cada POST recibe un objeto JSON con <code>Content-Type: application/json</code>. Las respuestas de la API son JSON.</p>
+<h2 id="crear-una-ejecucion">Crear una ejecución</h2>
+<p><code>POST /api/runs</code> guarda la solicitud antes de devolver su identificador. Admite un cuerpo de hasta 1 MiB. Los demás POST admiten hasta 64 KiB.</p>
+<table>
+<thead>
+<tr>
+<th>Campo</th>
+<th>Tipo</th>
+<th>Contrato</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input</code></td>
+<td>JSON</td>
+<td>Obligatorio. La aplicación define su contenido.</td>
+</tr>
+<tr>
+<td><code>agent</code></td>
+<td>objeto JSON</td>
+<td>Obligatorio. La aplicación resuelve el modelo, las instrucciones, herramientas y habilidades.</td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td>entero</td>
+<td>De 0 a 100. Por defecto 50. Se concede el turno al menor valor elegible.</td>
+</tr>
+<tr>
+<td><code>deadlineAt</code></td>
+<td>cadena</td>
+<td>Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola.</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: revision-8472' \
+  -d '{&quot;input&quot;:&quot;Revisa el ticket 8472&quot;,&quot;agent&quot;:{&quot;model&quot;:&quot;soporte&quot;,&quot;instructions&quot;:&quot;Cita la evidencia&quot;,&quot;tools&quot;:[&quot;tickets.read&quot;],&quot;skills&quot;:[]},&quot;priority&quot;:25}'
+</code></pre>
+<p>La respuesta es <code>201 Created</code>, con cuerpo <code>{&quot;id&quot;:&quot;…&quot;}</code> y cabecera <code>Location: /api/runs/&lt;id&gt;</code>. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. Instala un runner para que las ejecuciones en cola puedan avanzar.</p>
+<h2 id="consultar-y-despertar">Consultar y despertar</h2>
+<table>
+<thead>
+<tr>
+<th>Método y ruta</th>
+<th>Respuesta o acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/runs/:id</code></td>
+<td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. ID desconocido o de lote devuelve 404.</td>
+</tr>
+<tr>
+<td><code>GET /api/state</code></td>
+<td>Snapshot global con <code>runs</code>, <code>queue</code>, <code>events</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>policy</code> y <code>resources</code>. El historial completo se ordena por <code>seq</code>.</td>
+</tr>
+<tr>
+<td><code>POST /api/wake</code></td>
+<td>Recibe <code>{&quot;id&quot;:&quot;…&quot;}</code>. Devuelve <code>{&quot;ok&quot;:true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td>
+</tr>
+</tbody>
+</table>
+<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<h2 id="configurar-capacidad-y-politica">Configurar capacidad y política</h2>
+<table>
+<thead>
+<tr>
+<th>Ruta POST</th>
+<th>Cuerpo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/api/limit</code></td>
+<td><code>{&quot;limit&quot;:8}</code>, entero de 1 a 64.</td>
+</tr>
+<tr>
+<td><code>/api/resources</code></td>
+<td>Campos opcionales: <code>maxSlots</code> de 0 a 64, <code>targetCpuPercent</code> entero de 1 a 100 y <code>minAvailableMemoryMiB</code> entero positivo. Cero cupos pausa las admisiones. Omitir un objetivo de recursos lo desactiva. Omitir el techo conserva su valor.</td>
+</tr>
+<tr>
+<td><code>/api/policy</code></td>
+<td>Política completa: <code>mode</code>, <code>order</code>, <code>quantum</code>, <code>reserved</code>, <code>urgentWeight</code> y <code>backgroundWeight</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Las tres rutas devuelven <code>200</code> con <code>{&quot;ok&quot;:true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<h2 id="lanzar-un-lote">Lanzar un lote</h2>
+<p><code>POST /api/batches</code> devuelve <code>201</code> con <code>{&quot;ids&quot;:[&quot;…&quot;]}</code>. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.</p>
+<table>
+<thead>
+<tr>
+<th>Campo</th>
+<th>Valores</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>quantity</code>, <code>steps</code></td>
+<td>Obligatorios. De 1 a 1.000 ejecuciones y de 1 a 100 pasos. Con un modelo real, los pasos fijan un máximo.</td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td>Obligatorio. <code>urgent</code> o <code>background</code>.</td>
+</tr>
+<tr>
+<td><code>stepMs</code></td>
+<td>Duración simulada de 1 a 60.000 ms. Por defecto 1.500 ms por HTTP.</td>
+</tr>
+<tr>
+<td><code>deadlineMs</code></td>
+<td>Plazo opcional desde el envío, de 1 a 86.400.000 ms.</td>
+</tr>
+<tr>
+<td><code>waitAfterStep</code>, <code>waitMs</code></td>
+<td>Paso de espera de 1 a <code>steps</code>. Añadir <code>waitMs</code> de 1 a 86.400.000 programa el despertar del simulador.</td>
+</tr>
+<tr>
+<td><code>model</code>, <code>prompt</code></td>
+<td>Para un agente real, referencia <code>proveedor/modelo</code> con credencial disponible e instrucción de hasta 20.000 caracteres.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="proveedores-y-credenciales">Proveedores y credenciales</h2>
+<p><code>GET /api/credentials</code> devuelve <code>proveedores</code> y <code>login</code>. Cada proveedor incluye su ID, nombre, tipo de credencial, suscripción y modelos disponibles. Durante OAuth, consulta <code>login.estado</code>, <code>eventos</code> y <code>pregunta</code> para continuar el flujo.</p>
+<table>
+<thead>
+<tr>
+<th>Ruta POST</th>
+<th>Cuerpo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/api/credentials/key</code></td>
+<td><code>{ &quot;provider&quot;: &quot;…&quot;, &quot;key&quot;: &quot;…&quot; }</code></td>
+<td>Guardar una clave de hasta 4.096 caracteres.</td>
+</tr>
+<tr>
+<td><code>/api/credentials/login</code></td>
+<td><code>{ &quot;provider&quot;: &quot;…&quot; }</code></td>
+<td>Iniciar OAuth en un proveedor compatible. Solo hay un flujo simultáneo.</td>
+</tr>
+<tr>
+<td><code>/api/credentials/answer</code></td>
+<td><code>{ &quot;value&quot;: &quot;…&quot; }</code></td>
+<td>Responder la pregunta pendiente.</td>
+</tr>
+<tr>
+<td><code>/api/credentials/cancel</code></td>
+<td><code>{}</code></td>
+<td>Cancelar el flujo actual.</td>
+</tr>
+<tr>
+<td><code>/api/credentials/logout</code></td>
+<td><code>{ &quot;provider&quot;: &quot;…&quot; }</code></td>
+<td>Cerrar la sesión del proveedor.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="errores">Errores</h2>
+<p>El cuerpo tiene la forma <code>{&quot;error&quot;:&quot;mensaje&quot;}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
+</article>
+<footer><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/docs/api.md">Ver Markdown ↗</a><a href="scheduler.html">Integración y runtime →</a></footer></main>
+<aside class="outline"><nav aria-label="Secciones"><h2>En esta página</h2><a href="#crear-una-ejecucion">Crear una ejecución</a><a href="#consultar-y-despertar">Consultar y despertar</a><a href="#configurar-capacidad-y-politica">Configurar capacidad y política</a><a href="#lanzar-un-lote">Lanzar un lote</a><a href="#proveedores-y-credenciales">Proveedores y credenciales</a><a href="#errores">Errores</a></nav></aside></div></body></html>

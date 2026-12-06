@@ -1,0 +1,323 @@
+:root {
+  color-scheme:light;
+  --ink:#252136;
+  --muted:#655f73;
+  --line:#dfdce5;
+  --accent:#5640af;
+  --paper:#fff;
+  --wash:#f6f5fa;
+  font-family:Inter,system-ui,-apple-system,sans-serif;
+  color:var(--ink);
+  background:var(--paper);
+}
+
+* {
+  box-sizing:border-box;
+}
+
+body {
+  margin:0;
+}
+
+a {
+  color:var(--accent);
+  text-underline-offset:.22em;
+}
+
+a:hover {
+  text-decoration:underline;
+}
+
+a:focus-visible {
+  outline:3px solid #8a7af3;
+  outline-offset:3px;
+}
+
+header {
+  background:#201d30;
+  color:white;
+}
+
+.bar,.layout {
+  max-width:1480px;
+  margin:auto;
+}
+
+.bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:19px clamp(18px,4vw,64px);
+}
+
+.brand,.repo {
+  color:inherit;
+  text-decoration:none;
+}
+
+.brand {
+  display:flex;
+  gap:14px;
+  align-items:center;
+  font-weight:700;
+  letter-spacing:-.025em;
+}
+
+.mark {
+  display:flex;
+  gap:3px;
+  align-items:center;
+}
+
+.mark i {
+  width:5px;
+  height:20px;
+  transform:skew(-16deg);
+  background:#ac9cfa;
+}
+
+.mark i:nth-child(2) {
+  height:29px;
+  background:#dbd3ff;
+}
+
+.mark i:last-child {
+  height:13px;
+  background:#8880cb;
+}
+
+.repo {
+  font-size:.85rem;
+  color:#ebe7ff;
+}
+
+.layout {
+  display:grid;
+  grid-template-columns:minmax(155px,205px) minmax(0,1fr) minmax(140px,205px);
+  gap:clamp(20px,3vw,52px);
+  padding:0 clamp(18px,4vw,64px);
+}
+
+aside nav {
+  position:sticky;
+  top:24px;
+}
+
+.sidebar,.outline {
+  padding-top:47px;
+}
+
+.sidebar h2,.outline h2 {
+  font:650 .83rem/1.4 Inter,system-ui,sans-serif;
+  margin:0 0 14px;
+}
+
+.sidebar nav a,.outline nav a {
+  display:block;
+  text-decoration:none;
+  line-height:1.45;
+  color:var(--muted);
+  font-size:.9rem;
+}
+
+.sidebar nav a {
+  padding:9px 12px;
+  border-radius:5px;
+}
+
+.sidebar nav a[aria-current] {
+  color:var(--accent);
+  font-weight:650;
+  background:#eeebfb;
+  box-shadow:inset 3px 0 var(--accent);
+}
+
+aside nav a:hover {
+  color:var(--accent);
+  background:var(--wash);
+}
+
+.outline nav {
+  border-left:1px solid var(--line);
+  padding-left:17px;
+}
+
+.outline nav a {
+  padding:5px 0;
+  font-size:.82rem;
+}
+
+main {
+  min-width:0;
+  padding:44px 0 34px;
+}
+
+.crumb {
+  color:var(--muted);
+  font-size:.78rem;
+}
+
+.crumb span {
+  color:#9891a5;
+  margin:0 5px;
+}
+
+article {
+  font-size:1rem;
+  line-height:1.72;
+  overflow-wrap:anywhere;
+}
+
+h1,h2,h3 {
+  line-height:1.2;
+  letter-spacing:-.035em;
+}
+
+h1 {
+  font-size:clamp(2.3rem,4vw,3.8rem);
+  margin:16px 0 18px;
+}
+
+h1+p {
+  font-size:1.13rem;
+  color:#514b60;
+}
+
+article h2 {
+  font-size:1.55rem;
+  border-top:1px solid var(--line);
+  padding-top:28px;
+  margin:38px 0 14px;
+  scroll-margin-top:18px;
+}
+
+h3 {
+  font-size:1.19rem;
+  margin-top:28px;
+}
+
+p,ul {
+  margin:13px 0;
+}
+
+ul {
+  padding-left:24px;
+}
+
+li {
+  margin:7px 0;
+}
+
+code {
+  font: .89em/1.5 'IBM Plex Mono',ui-monospace,monospace;
+  background:#f1eff6;
+  border-radius:4px;
+  padding:.12em .32em;
+}
+
+pre {
+  overflow-x:auto;
+  background:#232032;
+  color:#f0ecff;
+  padding:19px 22px;
+  border-radius:8px;
+  border-left:3px solid #a391ef;
+}
+
+pre code {
+  padding:0;
+  background:none;
+  font-size:.87rem;
+  line-height:1.65;
+}
+
+table {
+  display:block;
+  overflow-x:auto;
+  width:100%;
+  border-collapse:collapse;
+  font-size:.91rem;
+}
+
+th,td {
+  text-align:left;
+  padding:10px 13px;
+  border:1px solid var(--line);
+  vertical-align:top;
+}
+
+th {
+  background:var(--wash);
+}
+
+footer {
+  border-top:1px solid var(--line);
+  margin-top:38px;
+  padding-top:20px;
+  display:flex;
+  gap:18px;
+  justify-content:space-between;
+  font-size:.86rem;
+}
+
+.skip {
+  position:absolute;
+  left:-9999px;
+}
+
+.skip:focus {
+  left:10px;
+  top:10px;
+  background:white;
+  padding:10px;
+}
+
+@media(max-width:1080px) {
+  .layout {
+    grid-template-columns:175px minmax(0,1fr);
+  }
+  .outline {
+    display:none;
+  }
+}
+
+@media(max-width:700px) {
+  .layout {
+    display:block;
+  }
+  .sidebar {
+    padding:16px 0;
+    border-bottom:1px solid var(--line);
+  }
+  .sidebar nav {
+    display:flex;
+    gap:3px;
+    flex-wrap:wrap;
+  }
+  .sidebar h2 {
+    width:100%;
+    margin-bottom:6px;
+  }
+  .sidebar nav a {
+    padding:6px 8px;
+    font-size:.81rem;
+  }
+  main {
+    padding:24px 0;
+  }
+  .bar {
+    padding-block:14px;
+  }
+  h1 {
+    font-size:2.4rem;
+  }
+  pre {
+    padding:14px;
+  }
+  th,td {
+    padding:8px;
+  }
+  .brand {
+    font-size:.96rem;
+  }
+}
