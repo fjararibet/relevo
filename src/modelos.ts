@@ -124,7 +124,7 @@ export type EstadoProveedor = {
 	/** Tipo de la credencial guardada, o `env` si solo hay una variable de entorno. Nunca el secreto. */
 	credencial: Credential["type"] | "env" | null;
 	suscripcion: (typeof PROVEEDORES)[number]["suscripcion"];
-	modelos: string[];
+	modelos: { id: string; nombre: string }[];
 };
 
 export type EstadoLogin = {
@@ -161,7 +161,7 @@ export class Credenciales {
 				const provider = this.models.getProviders().find((p) => p.id === id)!;
 				let credencial: EstadoProveedor["credencial"] = guardadas.get(id) ?? null;
 				if (credencial === null) credencial = (await this.models.checkAuth(id).catch(() => undefined)) ? "env" : null;
-				return { id, nombre: provider.name, credencial, suscripcion, modelos: credencial ? this.models.getModels(id).map((m) => m.id) : [] };
+				return { id, nombre: provider.name, credencial, suscripcion, modelos: credencial ? this.models.getModels(id).map((m) => ({ id: m.id, nombre: m.name || m.id })) : [] };
 			}),
 		);
 		const login = this.#login && { proveedor: this.#login.proveedor, estado: this.#login.estado, eventos: this.#login.eventos, pregunta: this.#login.pregunta, ...(this.#login.error ? { error: this.#login.error } : {}) };

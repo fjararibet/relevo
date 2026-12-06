@@ -171,8 +171,8 @@ test("las credenciales quedan en un archivo 0600 y la página nunca ve el secret
 	const mistral = estado.proveedores.find((p) => p.id === "mistral")!;
 	assert.equal(mistral.credencial, "api_key");
 	assert.ok(mistral.modelos.length > 0);
-	const modelo = `mistral/${mistral.modelos[0]}`;
-	assert.deepEqual(await credenciales.validarModelo(modelo), { provider: "mistral", modelId: mistral.modelos[0] });
+	const modelo = `mistral/${mistral.modelos[0]!.id}`;
+	assert.deepEqual(await credenciales.validarModelo(modelo), { provider: "mistral", modelId: mistral.modelos[0]!.id });
 	assert.throws(() => credenciales.iniciarLogin("anthropic"), /no permite/);
 	await assert.rejects(credenciales.validarModelo("anthropic/no-existe"), /No existe/);
 	await credenciales.cerrarSesion("mistral");

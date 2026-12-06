@@ -137,11 +137,18 @@ async function refresh() {
 function bindForm(formId, path, payload, success) {
   const form = byId(formId);
   const button = form.querySelector("button[type=submit]");
-  const feedback = form.querySelector(".feedback");
+  const feedback = form.querySelector(":scope > .feedback");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled) return;
-    const data = payload(new FormData(form));
+    let data;
+    try {
+      data = payload(new FormData(form));
+    } catch (error) {
+      feedback.classList.add("error");
+      feedback.textContent = error.message;
+      return;
+    }
     button.disabled = true;
     feedback.classList.remove("error");
     feedback.textContent = "Enviando…";
@@ -167,6 +174,10 @@ bindForm("limit-form", "limit", (fields) => ({ limit: Number(fields.get("limit")
 bindForm("batch-form", "batches", (fields) => {
   const data = { priority: fields.get("priority") };
   if (fields.get("model")) {
+    if (!fields.get("prompt").trim()) {
+      byId("prompt").focus();
+      throw new Error("Escribe qué debe hacer el agente.");
+    }
     data.model = fields.get("model");
     data.prompt = fields.get("prompt");
   }
@@ -175,7 +186,11 @@ bindForm("batch-form", "batches", (fields) => {
     if (value !== "") data[name] = Number(value);
   }
   return data;
-}, () => "Lote enviado.");
+}, (data) => {
+  const n = data.quantity ?? 1;
+  byId("prompt").value = "";
+  return (n === 1 ? "Agente en cola" : n + " agentes en cola") + " con " + selected.nombre + " · " + selected.label + ".";
+});
 
 bindForm("wake-form", "wake", (fields) => ({ id: fields.get("id") }),
   () => "Señal de reanudación enviada.");
@@ -196,11 +211,17 @@ for (const view of ["events", "runs"]) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Modelos y credenciales
+// Selector de modelo del compositor (con conexión de proveedores en el mismo menú)
 // ---------------------------------------------------------------------------------------------------------------
 
+const SIM = { provider: "", nombre: "Simulado", id: "sim-1", label: "sim-1" };
+const credentialLabels = { api_key: "API key", oauth: "Suscripción", env: "Variable de entorno" };
+let providers = [];
+let login = null;
+let selected = SIM;
 let credentialTimer;
-let credentialsLoaded = false;
+let menuDirty = false;
+let expanded = null; // proveedor sin conectar cuyo formulario está abierto
 
 function element(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
@@ -208,7 +229,45 @@ function element(tag, props = {}, children = []) {
   return node;
 }
 
-async function credentialAction(path, data, feedback) {
+function remember(value) {
+  try { localStorage.setItem("modelo", value); } catch { /* sin almacenamiento */ }
+}
+function remembered() {
+  try { return localStorage.getItem("modelo") ?? ""; } catch { return ""; }
+}
+
+function isReal() {
+  return selected.provider !== "";
+}
+
+function select(choice, { focus = true } = {}) {
+  selected = choice;
+  byId("model-input").value = isReal() ? choice.provider + "/" + choice.id : "";
+  byId("model-provider").textContent = choice.nombre;
+  byId("model-label").textContent = choice.label;
+  byId("prompt").placeholder = isReal()
+    ? "Describe la tarea del agente…"
+    : "Opcional: el modelo simulado sigue un guion de prueba y no lee la instrucción.";
+  remember(byId("model-input").value);
+  renderMenu();
+  if (focus) {
+    closeMenu();
+    byId("prompt").focus();
+  }
+}
+
+function restoreSelection() {
+  const wanted = isReal() ? byId("model-input").value : remembered();
+  if (!wanted) return;
+  const [providerId, ...rest] = wanted.split("/");
+  const provider = providers.find((p) => p.id === providerId);
+  const model = provider?.modelos.find((m) => m.id === rest.join("/"));
+  if (provider && model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
+  else if (isReal()) select(SIM, { focus: false });
+}
+
+async function credentialAction(path, data) {
+  const feedback = byId("menu-feedback");
   feedback.classList.remove("error");
   feedback.textContent = "Enviando…";
   try {
@@ -220,76 +279,128 @@ async function credentialAction(path, data, feedback) {
     feedback.textContent = error.message;
     return false;
   } finally {
-    refreshCredentials();
+    await refreshCredentials();
   }
 }
 
-const credentialLabels = { api_key: "API key", oauth: "Suscripción", env: "Variable de entorno" };
-
-function providerCard(provider) {
-  const feedback = byId("models-feedback");
-  const connected = provider.credencial !== null;
-  const chip = element("span", { className: "chip" + (connected ? " ok" : ""), textContent: connected ? "Conectado · " + credentialLabels[provider.credencial] : "Sin credencial" });
-  const actions = element("div", { className: "provider-actions" });
-
-  const keyInput = element("input", { type: "password", name: "key", autocomplete: "off", required: true, placeholder: "Pegar API key" });
-  keyInput.setAttribute("aria-label", "API key de " + provider.nombre);
-  const keyForm = element("form", { hidden: true }, [element("div", { className: "inline" }, [keyInput, element("button", { type: "submit", textContent: "Guardar" })])]);
-  const keyButton = element("button", { type: "button", textContent: provider.credencial === "api_key" ? "Cambiar API key" : "Agregar API key" });
-  keyButton.addEventListener("click", () => {
-    keyButton.hidden = true;
-    keyForm.hidden = false;
-    keyInput.focus();
-  });
-  keyForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (await credentialAction("key", { provider: provider.id, key: keyInput.value }, feedback)) keyInput.value = "";
-  });
-  actions.append(keyButton, keyForm);
-
-  if (provider.suscripcion === "permitida" && provider.credencial !== "oauth") {
-    const login = element("button", { type: "button", textContent: "Iniciar sesión" });
-    login.addEventListener("click", () => credentialAction("login", { provider: provider.id }, feedback));
-    actions.append(login);
-  }
-  if (provider.credencial === "api_key" || provider.credencial === "oauth") {
-    const logout = element("button", { type: "button", className: "quiet", textContent: "Quitar credencial" });
-    logout.addEventListener("click", () => credentialAction("logout", { provider: provider.id }, feedback));
-    actions.append(logout);
-  }
-  const card = element("article", { className: "provider" + (connected ? " connected" : "") }, [
-    element("div", { className: "provider-name", textContent: provider.nombre }), chip, actions,
+function option(choice) {
+  const current = selected.provider === choice.provider && selected.id === choice.id;
+  const button = element("button", { type: "button", className: "model-option" + (current ? " current" : "") }, [
+    element("span", { textContent: choice.label }),
+    element("span", { className: "check", textContent: current ? "✓" : "" }),
   ]);
-  if (provider.suscripcion === "prohibida") {
-    card.append(element("p", { className: "note", textContent: "Solo API key: el proveedor no permite usar la suscripción en herramientas de terceros." }));
-  }
-  return card;
+  button.dataset.option = "";
+  button.setAttribute("aria-pressed", String(current));
+  button.addEventListener("click", () => select(choice));
+  return button;
 }
 
-function renderModels(providers) {
-  const select = byId("model-select");
-  const current = select.value;
-  const groups = providers.filter((p) => p.modelos.length).map((p) =>
-    element("optgroup", { label: p.nombre }, p.modelos.map((id) => element("option", { value: p.id + "/" + id, textContent: id }))));
-  select.replaceChildren(element("option", { value: "", textContent: "Simulado (sin credenciales)" }), ...groups);
-  select.value = [...select.options].some((o) => o.value === current) ? current : "";
-  byId("prompt-field").hidden = !select.value;
+function connectBlock(provider) {
+  const block = element("div", { className: "connect" });
+  const input = element("input", { type: "password", autocomplete: "off", placeholder: "Pegar API key" });
+  input.setAttribute("aria-label", "API key de " + provider.nombre);
+  const save = element("button", { type: "button", textContent: "Guardar" });
+  const submit = async () => {
+    if (!input.value.trim()) return input.focus();
+    if (await credentialAction("key", { provider: provider.id, key: input.value })) input.value = "";
+  };
+  save.addEventListener("click", submit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submit();
+    }
+  });
+  block.append(element("div", { className: "inline" }, [input, save]));
+  if (provider.suscripcion === "permitida") {
+    const signIn = element("button", { type: "button", className: "link", textContent: "o iniciar sesión con tu suscripción" });
+    signIn.addEventListener("click", () => credentialAction("login", { provider: provider.id }));
+    block.append(signIn);
+  } else if (provider.suscripcion === "prohibida") {
+    block.append(element("p", { className: "menu-note", textContent: "Solo API key: el proveedor no permite usar la suscripción en herramientas de terceros." }));
+  }
+  return block;
+}
+
+function renderMenu() {
+  const list = byId("model-list");
+  // No pisar lo que se está escribiendo (búsqueda aparte) en una clave o en la respuesta del login.
+  if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") {
+    menuDirty = true;
+    return;
+  }
+  menuDirty = false;
+  const query = byId("model-search").value.trim().toLowerCase();
+  const matches = (...texts) => !query || texts.some((t) => t.toLowerCase().includes(query));
+  const groups = [];
+  if (matches("simulado", "sim-1")) {
+    groups.push(element("section", { className: "model-group" }, [
+      element("header", {}, [element("strong", { textContent: "Simulado" }), element("span", { className: "chip ok", textContent: "Sin credenciales" })]),
+      option(SIM),
+    ]));
+  }
+  // Primero lo que se puede usar; los proveedores sin conectar quedan al final, plegados.
+  const ordered = [...providers].sort((a, b) => Number(a.credencial === null) - Number(b.credencial === null));
+  for (const provider of ordered) {
+    const models = provider.modelos.filter((m) => matches(provider.nombre, m.id, m.nombre));
+    const connected = provider.credencial !== null;
+    if (connected ? !models.length : !matches(provider.nombre)) continue;
+    const header = element("header", {}, [
+      element("strong", { textContent: provider.nombre }),
+      element("span", { className: "chip" + (connected ? " ok" : ""), textContent: connected ? credentialLabels[provider.credencial] : "Sin conectar" }),
+    ]);
+    if (provider.credencial === "api_key" || provider.credencial === "oauth") {
+      const remove = element("button", { type: "button", className: "link quiet", textContent: "Desconectar" });
+      remove.addEventListener("click", () => credentialAction("logout", { provider: provider.id }));
+      header.append(remove);
+    }
+    if (!connected && expanded !== provider.id) {
+      const connect = element("button", { type: "button", className: "link", textContent: "Conectar" });
+      connect.addEventListener("click", () => {
+        expanded = provider.id;
+        renderMenu();
+        byId("model-list").querySelector(".connect input")?.focus();
+      });
+      header.append(connect);
+    }
+    const body = connected
+      ? models.map((m) => option({ provider: provider.id, nombre: provider.nombre, id: m.id, label: m.nombre }))
+      : expanded === provider.id ? [connectBlock(provider)] : [];
+    groups.push(element("section", { className: "model-group" + (connected ? "" : " disconnected") }, [header, ...body]));
+  }
+  if (!groups.length) groups.push(element("p", { className: "empty", textContent: "Ningún modelo coincide." }));
+  list.replaceChildren(...groups);
+}
+
+function openMenu() {
+  byId("model-menu").hidden = false;
+  byId("model-button").setAttribute("aria-expanded", "true");
+  renderMenu();
+  byId("model-search").focus();
+  refreshCredentials();
+}
+
+function closeMenu() {
+  byId("model-menu").hidden = true;
+  byId("model-button").setAttribute("aria-expanded", "false");
+  byId("model-search").value = "";
 }
 
 function link(url, text) {
   return element("a", { href: url, target: "_blank", rel: "noopener", textContent: text });
 }
 
-function renderLogin(login) {
+function renderLogin() {
   const panel = byId("login-panel");
   panel.hidden = !login;
   if (!login) return;
   const running = login.estado === "en_curso";
+  const name = providers.find((p) => p.id === login.proveedor)?.nombre ?? login.proveedor;
   panel.classList.toggle("done", login.estado === "listo");
   panel.classList.toggle("failed", login.estado === "error");
-  byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + login.proveedor;
+  byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + name;
   const items = login.eventos.map((event) => {
-    if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), event.instructions ? ". " + event.instructions : ""]);
+    if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), " y vuelve aquí al terminar."]);
     if (event.type === "device_code") {
       return element("li", {}, ["Ingresa el código ", element("span", { className: "code", textContent: event.userCode }), " en ", link(event.verificationUri, event.verificationUri)]);
     }
@@ -315,34 +426,81 @@ function renderLogin(login) {
 
 async function refreshCredentials() {
   clearTimeout(credentialTimer);
-  let running = false;
   try {
     const data = await request("credentials");
-    credentialsLoaded = true;
-    if (renderChanged("providers", data.proveedores)) {
-      byId("providers").replaceChildren(...data.proveedores.map(providerCard));
-      renderModels(data.proveedores);
+    const finished = login?.estado === "en_curso" && data.login?.estado === "listo";
+    providers = data.proveedores;
+    login = data.login;
+    if (renderChanged("providers", providers)) {
+      restoreSelection();
+      renderMenu();
     }
-    if (renderChanged("login", data.login)) renderLogin(data.login);
-    running = data.login?.estado === "en_curso";
+    if (renderChanged("login", login)) renderLogin();
+    // Al terminar el login, el primer modelo del proveedor queda elegido.
+    if (finished) {
+      const provider = providers.find((p) => p.id === data.login.proveedor);
+      const model = provider?.modelos[0];
+      if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
+    }
   } catch {
-    if (!credentialsLoaded) byId("models-feedback").textContent = "No se pudo leer el estado de las credenciales.";
+    /* el indicador de conexión ya avisa */
   } finally {
-    credentialTimer = setTimeout(refreshCredentials, running ? 1000 : 5000);
+    const active = login?.estado === "en_curso" || !byId("model-menu").hidden;
+    credentialTimer = setTimeout(refreshCredentials, active ? 1000 : 10000);
   }
 }
 
-byId("model-select").addEventListener("change", (event) => {
-  byId("prompt-field").hidden = !event.target.value;
+byId("model-button").addEventListener("click", () => (byId("model-menu").hidden ? openMenu() : closeMenu()));
+byId("model-search").addEventListener("input", renderMenu);
+byId("model-search").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    byId("model-list").querySelector("[data-option]")?.click();
+  }
 });
-byId("login-answer").addEventListener("submit", (event) => {
+byId("model-list").addEventListener("focusout", () => setTimeout(() => menuDirty && renderMenu()));
+byId("model-menu").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeMenu();
+    byId("model-button").focus();
+  }
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const items = [...byId("model-list").querySelectorAll("[data-option]")];
+  if (!items.length) return;
   event.preventDefault();
-  const select = byId("login-options");
-  const value = select.hidden ? byId("login-value").value : select.value;
-  credentialAction("answer", { value }, byId("login-panel").querySelector(".feedback"));
+  const index = items.indexOf(document.activeElement);
+  const next = event.key === "ArrowDown" ? Math.min(items.length - 1, index + 1) : Math.max(0, index - 1);
+  items[index === -1 ? 0 : next].focus();
 });
-byId("login-cancel").addEventListener("click", () => credentialAction("cancel", {}, byId("login-panel").querySelector(".feedback")));
+document.addEventListener("pointerdown", (event) => {
+  if (!byId("model-menu").hidden && !event.target.closest(".picker")) closeMenu();
+});
+
+byId("login-send").addEventListener("click", () => {
+  const options = byId("login-options");
+  credentialAction("answer", { value: options.hidden ? byId("login-value").value : options.value });
+});
+byId("login-value").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    byId("login-send").click();
+  }
+});
+byId("login-cancel").addEventListener("click", () => credentialAction("cancel", {}));
 byId("login-close").addEventListener("click", () => { byId("login-panel").hidden = true; });
+
+// Compositor: etiqueta del botón y atajo de teclado.
+function updateLaunchLabel() {
+  const n = Math.max(1, Number(byId("quantity").value) || 1);
+  byId("launch-label").textContent = n === 1 ? "Lanzar agente" : "Lanzar " + n + " agentes";
+}
+byId("quantity").addEventListener("input", updateLaunchLabel);
+byId("prompt").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    byId("batch-form").requestSubmit();
+  }
+});
 
 refresh();
 refreshCredentials();

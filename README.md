@@ -17,9 +17,9 @@ Abrir la dirección que imprime el servidor. Por defecto escucha en `127.0.0.1:3
 
 ## Agentes con modelos reales
 
-En «Modelos y credenciales» se guarda una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o se inicia sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`.
+En «Nuevo agente», el botón del modelo abre un selector con búsqueda, como en T3 Code. Arriba aparecen los modelos de los proveedores conectados y, al final, los que faltan conectar: «Conectar» pide una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o permite iniciar sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza.
 
-Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Durable solo guarda el nombre del modelo, así que se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio. Al lanzar un lote, elegir el modelo y escribir la instrucción. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
+Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Durable solo guarda el nombre del modelo, así que se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
 
 Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si siguen, o si el proveedor informa un límite de uso del plan, la ejecución queda en espera durable con retroceso exponencial (30 s a 15 min), libera su cupo y repite el paso al despertar. «Despertar» en «Ejecuciones» adelanta el reintento.
 
