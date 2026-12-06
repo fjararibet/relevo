@@ -22,18 +22,28 @@ export function runStatus(value: SQLOutputValue): RunStatus {
   }
 }
 
+function storedWork(row: Row) {
+  switch (row.kind) {
+    case 'batch':
+      return { kind: 'batch' as const, steps: number(row.steps), stepMs: number(row.stepMs),
+        agent: row.agent === null ? null : text(row.agent),
+        waitAfterStep: row.waitAfterStep === null ? null : number(row.waitAfterStep),
+        waitMs: row.waitMs === null ? null : number(row.waitMs) }
+    case 'application':
+      return { kind: 'application' as const, submission: text(row.submission) }
+    case 'external':
+      return { kind: 'external' as const }
+    default: throw new Error('Invalid run kind in queue.sqlite')
+  }
+}
+
 export function storedRun(row: Row) {
   return {
     id: text(row.id), status: runStatus(row.status), priority: number(row.priority),
     checkpoint: number(row.checkpoint), preemptions: number(row.preemptions),
     deadline: row.deadline === null ? null : number(row.deadline),
     cacheExpiresAt: row.cacheExpiresAt === null ? null : number(row.cacheExpiresAt),
-    work: row.submission === null
-      ? { kind: 'batch' as const, steps: number(row.steps), stepMs: number(row.stepMs),
-          agent: row.agent === null ? null : text(row.agent),
-          waitAfterStep: row.waitAfterStep === null ? null : number(row.waitAfterStep),
-          waitMs: row.waitMs === null ? null : number(row.waitMs) }
-      : { kind: 'application' as const, submission: text(row.submission) },
+    work: storedWork(row),
   }
 }
 
@@ -44,6 +54,7 @@ export type ActiveTurn = StoredRun & { turnSteps: number }
 export function turnRequest(run: ActiveTurn, signal: AbortSignal): TurnRequest | { kind: 'invalid', error: string } {
   const common = { id: run.id, step: run.checkpoint + 1, priority: run.priority, signal }
   const work = run.work
+  if (work.kind === 'external') throw new Error('External sessions execute in the client')
   if (work.kind === 'batch') {
     return { ...work, ...common, deadline: run.deadline, agent: work.agent === null ? null : JSON.parse(work.agent) }
   }

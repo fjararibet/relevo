@@ -15,6 +15,7 @@ const labels = new Map(Object.entries({
   pause_requested: "Pausa solicitada", paused_at_checkpoint: "Pausada en punto seguro", manual_resume: "Pausa retirada",
   cancel_requested: "Cancelación solicitada", cancelling: "Cancelando", retry: "Reintento",
   runtime_error: "Error del runtime", recovery_error: "Error de recuperación",
+  lease_expired: "Permiso vencido", request_expired: "Solicitud vencida", withdrawn: "Solicitud retirada",
   queued: "En cola", ready: "Lista", running: "En curso", started: "Iniciada",
   step_started: "Inicio de paso", step_start: "Inicio de paso",
   step_completed: "Paso completado", yielded: "Cedió el cupo",

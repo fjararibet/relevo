@@ -27,6 +27,6 @@ Si se necesita limitar directamente a procesos que ya están ejecutando herramie
 - **Abrir Pi como siempre.** Pendiente de implementación: cada sesión interactiva debe adquirir un permiso del mismo servicio antes de cada turno. Validar con tres terminales y comprobar que cerrar una sesión en espera retira su solicitud.
 - **Recuperarse de una desconexión.** Pendiente: reconciliar sesiones y permisos ante cancelación o cierre inesperado sin duplicar concesiones ni perder el historial.
 
-## Validación pendiente de los turnos de Pi
+## Integración del lanzador Pi
 
-Comprobar en dos sesiones si los hooks de Pi pueden esperar antes de cada llamada y devolver el permiso tras persistir el turno, incluidas las herramientas paralelas. Implementar adquisición, cancelación y liberación idempotentes junto a la cola existente. Ensayar con tres terminales y trabajo de CPU en tramos cortos, medir cuánto tarda en bajar la carga y observar si un comando largo exige un control más fino.
+La [API de sesiones externas](../chapters/api.md#sesiones-externas) ya coordina solicitudes, permisos y devoluciones. El adaptador de Pi debe pedir el turno antes de ejecutar trabajo, mantener su latido y devolverlo al alcanzar el punto seguro. Queda validar esos hooks en sesiones interactivas, con herramientas paralelas, cancelación y pérdida de conexión.

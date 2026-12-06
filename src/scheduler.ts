@@ -3,7 +3,7 @@ import type { PiDurableRuntime, AgentSpec } from './durable.ts'
 import { HostCapacity, type Resource, type ResourceConfig, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { parseSubmission, SubmissionConflict, type RunRecord, type RunStatus, type Submission, type Outcome } from './runs.ts'
+import { type SessionRequest, type SessionCommand, parseSubmission, SubmissionConflict, type RunRecord, type RunStatus, type Submission, type Outcome } from './runs.ts'
 import { bandRanges, defaultPolicy, parsePolicy, type SchedulingPolicy } from './policy.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
@@ -24,7 +24,7 @@ export interface BatchOptions {
 type QueueEvent = 'wake' | 'yield' | 'retry' | 'paused_at_checkpoint'
 type EventType = QueueEvent | 'queued' | 'resume' | 'step_start' | 'limit' | 'wait'
   | 'finished' | 'failed' | 'cancelled' | 'cancel_requested' | 'pause_requested'
-  | 'manual_resume' | 'runtime_error' | 'recovery_error'
+  | 'manual_resume' | 'runtime_error' | 'recovery_error' | 'lease_expired' | 'request_expired' | 'withdrawn'
 
 export interface Snapshot {
   policy: SchedulingPolicy
@@ -41,7 +41,7 @@ export interface Snapshot {
     limitedBy: Resource | null
   }
   events: { seq: number, id: string, type: EventType, step: number, time: number }[]
-  runs: { id: string, status: RunStatus, priority: number, step: number, kind: 'batch' | 'application',
+  runs: { id: string, status: RunStatus, priority: number, step: number, kind: 'batch' | 'application' | 'external',
     model: string | null, title: string | null, manualHold: number }[]
 }
 
@@ -68,6 +68,9 @@ function compare(a: number[], b: number[]) {
   return 0
 }
 
+const heartbeatMs = 10_000
+const leaseTtlMs = 30_000
+const idleTtlMs = 600_000
 const maxTimer = 2 ** 31 - 1
 const active = "status IN ('running', 'cancelling')"
 const expirable = "status IN ('queued', 'running', 'waiting') AND deadline IS NOT NULL"
@@ -82,6 +85,7 @@ export class Scheduler {
   private timer?: ReturnType<typeof setTimeout>
   private host = new HostCapacity({}, 0)
   private resourceTimer?: ReturnType<typeof setInterval>
+  private waiters = new Map<string, Set<() => void>>()
   private closed = false
 
   constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime) {
@@ -89,6 +93,10 @@ export class Scheduler {
     this.runtime = runtime
     this.db = new DatabaseSync(dbPath)
     try {
+      const columns = this.db.prepare('PRAGMA table_info(runs)').all()
+      if (columns.length && !columns.some(column => column.name === 'kind')) {
+        throw new Error('Esquema de cola anterior. Conserva el directorio y arranca con un DATA_DIR nuevo.')
+      }
       this.db.exec(`
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS settings (
@@ -105,6 +113,8 @@ export class Scheduler {
           checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER, queuedAt INTEGER,
           preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
           waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
+          kind TEXT NOT NULL, client TEXT, label TEXT, lastSeen INTEGER, turnSteps INTEGER DEFAULT 0,
+          lastRelease INTEGER, lastWithdraw INTEGER, registration TEXT,
           cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS events (
@@ -114,7 +124,8 @@ export class Scheduler {
         CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
         CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
         CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL;
-        CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS leases ON runs(lastSeen) WHERE kind = 'external';
+        CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(kind, requestKey) WHERE requestKey IS NOT NULL;
       `)
       this.sql('INSERT OR IGNORE INTO settings (singleton, capacity) VALUES (1, ?)').run(initialLimit)
       const stored = this.sql('SELECT config FROM scheduling_policy WHERE singleton = 1').get()
@@ -122,7 +133,8 @@ export class Scheduler {
       else this.sql('INSERT INTO scheduling_policy (singleton, config, cursor) VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
       const targets = this.sql('SELECT config FROM resource_targets WHERE singleton = 1').get()
       if (targets) this.monitorResources(JSON.parse(String(targets.config)))
-      const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all().map(storedRun)
+      this.sql(`UPDATE runs SET lastSeen = ? WHERE kind = 'external' AND ${active}`).run(Date.now())
+      const interrupted = this.sql(`SELECT * FROM runs WHERE kind != 'external' AND ${active} ORDER BY rowid`).all().map(storedRun)
       for (const run of interrupted) this.recovering.add(run.id)
       for (const run of interrupted) this.launch({ ...run, turnSteps: 1 }, true)
       this.dispatch()
@@ -151,8 +163,8 @@ export class Scheduler {
       for (let i = 0; i < quantity; i++) {
         const id = randomUUID()
         const seq = this.event(id, 'queued', 0)
-        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, queuedAt, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
-          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, now, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
+        this.sql(`INSERT INTO runs(kind, id, priority, status, queueSeq, queuedAt, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
+          VALUES ('batch', ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, now, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
         ids.push(id)
       }
     })
@@ -164,7 +176,7 @@ export class Scheduler {
     const body = parseSubmission(request)
     const id = this.transaction(() => {
       if (key !== undefined) {
-        const existing = this.sql('SELECT id, submission FROM runs WHERE requestKey = ?').get(key)
+        const existing = this.sql("SELECT id, submission FROM runs WHERE kind = 'application' AND requestKey = ?").get(key)
         if (existing) {
           if (!isDeepStrictEqual(JSON.parse(String(existing.submission)), body)) throw new SubmissionConflict('Key already used for a different run')
           return String(existing.id)
@@ -173,13 +185,155 @@ export class Scheduler {
       const id = randomUUID()
       this.runtime.validateAgent(body)
       const seq = this.event(id, 'queued', 0)
-      this.sql(`INSERT INTO runs(id, status, priority, submission, queueSeq, queuedAt, steps, stepMs, deadline, requestKey)
-        VALUES (?, 'queued', ?, ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
+      this.sql(`INSERT INTO runs(kind, id, status, priority, submission, queueSeq, queuedAt, steps, stepMs, deadline, requestKey)
+        VALUES ('application', ?, 'queued', ?, ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
           seq, Date.now(), body.deadlineAt ? Date.parse(body.deadlineAt) : null, key ?? null)
       return id
     })
     this.dispatch()
     return id
+  }
+
+  openSession(body: SessionRequest, key?: string) {
+    const registration = JSON.stringify(body)
+    const id = this.transaction(() => {
+      const prior = key && this.sql("SELECT id, registration FROM runs WHERE kind='external' AND requestKey=?").get(key)
+      if (prior) {
+        if (prior.registration !== registration) throw new SubmissionConflict('Key already used for a different session')
+        return String(prior.id)
+      }
+      const id = randomUUID()
+      const now = Date.now()
+      const seq = this.event(id, body.turn ? 'queued' : 'wait', 0)
+      this.sql(`INSERT INTO runs(kind,id,status,priority,client,label,lastSeen,deadline,requestKey,registration,
+        queueSeq,queuedAt,steps,stepMs) VALUES ('external',?,?,?,?,?,?,?,?,?,?,?,0,0)`)
+        .run(id, body.turn ? 'queued' : 'waiting', body.priority, body.client, body.label, now,
+          body.deadlineAt ? Date.parse(body.deadlineAt) : null, key ?? null, registration, seq, now)
+      return id
+    })
+    this.dispatch()
+    this.renew(id)
+    return this.sessionView(id)!
+  }
+
+  private externalRow(id: string) {
+    return this.sql("SELECT * FROM runs WHERE kind='external' AND id=?").get(id)
+  }
+
+  private sessionView(id: string) {
+    const row = this.externalRow(id)
+    if (!row) return undefined
+    const status = runStatus(row.status)
+    let position: number | null = null
+    if (status === 'queued' && !row.manualHold) {
+      const order = this.queueOrder(Date.now())
+      const rank = this.sql(`SELECT position FROM (
+        SELECT id, row_number() OVER (ORDER BY ${order.sql}) - 1 AS position
+        FROM runs WHERE status='queued' AND manualHold=0) WHERE id=?`).get(...order.params, id)
+      position = rank ? Number(rank.position) : null
+    }
+    const ttl = status === 'waiting' ? idleTtlMs : leaseTtlMs
+    return {id, client: row.client, label: row.label, priority: row.priority, status,
+      turn: Number(row.checkpoint) + 1, manualHold: Boolean(row.manualHold), position, heartbeatMs,
+      leaseExpiresAt: ['finished','failed','cancelled'].includes(status) ? null : Number(row.lastSeen) + ttl,
+      ...(status === 'failed' && row.result ? JSON.parse(String(row.result)) as {error: string} : {})}
+  }
+
+  private renew(id: string) {
+    this.sql(`UPDATE runs SET lastSeen=? WHERE id=? AND kind='external'
+      AND status IN ('queued','waiting','running','cancelling')`).run(Date.now(), id)
+  }
+
+  async pollSession(id: string, wait: number, signal: AbortSignal) {
+    this.dispatch()
+    this.renew(id)
+    const view = this.sessionView(id)
+    if (!wait || view?.status !== 'queued' || signal.aborted) return view
+    await new Promise<void>(resolve => {
+      const listeners = this.waiters.get(id) ?? new Set()
+      const finish = () => {
+        clearTimeout(timer)
+        clearInterval(pulse)
+        signal.removeEventListener('abort', finish)
+        listeners.delete(finish)
+        if (!listeners.size) this.waiters.delete(id)
+        resolve()
+      }
+      const timer = setTimeout(finish, wait)
+      const pulse = setInterval(() => this.renew(id), heartbeatMs)
+      signal.addEventListener('abort', finish, {once: true})
+      listeners.add(finish)
+      this.waiters.set(id, listeners)
+    })
+    if (signal.aborted || this.closed) return undefined
+    this.dispatch()
+    return this.sessionView(id)
+  }
+
+  closeWaits() {
+    for (const listeners of this.waiters.values()) for (const finish of listeners) finish()
+  }
+
+  sessionCommand(id: string, cmd: SessionCommand) {
+    this.dispatch()
+    const row = this.externalRow(id)
+    if (!row) return {status: 404, body: {error: 'Unknown external session'}}
+    const run = storedRun(row)
+    const activeTurn = run.status === 'running' || run.status === 'cancelling'
+    const terminal = !activeTurn && run.status !== 'waiting' && run.status !== 'queued'
+    const current = run.checkpoint + 1
+    const reply = (status: number) => ({status, body: this.sessionView(id)!})
+    if (cmd.action === 'release' && cmd.turn === row.lastRelease && cmd.turn === run.checkpoint) return reply(200)
+    if (cmd.action === 'cancel' && cmd.turn === undefined && terminal) return reply(200)
+    if (cmd.action === 'cancel' && cmd.turn === run.checkpoint && row.lastWithdraw === cmd.turn) return reply(200)
+    if (terminal || (cmd.turn !== undefined && cmd.turn !== current)) return reply(409)
+    if (cmd.action === 'release') {
+      if (!activeTurn) return reply(409)
+      this.renew(id)
+      const outcome: Outcome = cmd.next === 'failed' ? {state: 'failed', error: cmd.error ?? 'External turn failed'}
+        : cmd.next === 'done' ? {state: 'completed', output: null}
+        : {state: cmd.next === 'idle' ? 'waiting' : 'ready'}
+      this.settle({...run, turnSteps: Number(row.turnSteps)}, outcome, false, run.status === 'cancelling')
+    } else if (cmd.action === 'cancel') {
+      if (activeTurn || (cmd.turn !== undefined && run.status !== 'queued')) return reply(409)
+      this.transaction(() => {
+        if (cmd.turn === undefined) this.end(run, 'cancelled')
+        else {
+          this.sql("UPDATE runs SET status='waiting', checkpoint=?, lastWithdraw=?, lastSeen=? WHERE id=?")
+            .run(current, current, Date.now(), id)
+          this.event(id, 'withdrawn', current)
+        }
+      })
+      this.dispatch()
+    } else {
+      this.renew(id)
+      if (cmd.action === 'turn' && run.status === 'waiting') {
+        this.transaction(() => this.enqueue(run, 'wake'))
+        this.dispatch()
+      }
+    }
+    return reply(200)
+  }
+
+  private expireSessions() {
+    const now = Date.now()
+    const stale = this.sql(`SELECT * FROM runs WHERE kind='external' AND
+      ((status IN ('running','cancelling','queued') AND lastSeen <= ?)
+      OR (status='waiting' AND lastSeen <= ?))`).all(now - leaseTtlMs, now - idleTtlMs)
+    if (!stale.length) return
+    this.transaction(() => {
+      for (const row of stale) {
+        const run = storedRun(row)
+        if (run.status === 'waiting') {
+          this.end(run, 'cancelled')
+          continue
+        }
+        const turn = run.checkpoint + 1
+        this.event(run.id, run.status === 'queued' ? 'request_expired' : 'lease_expired', turn)
+        if (run.status === 'cancelling') this.end(run, 'cancelled')
+        else this.sql("UPDATE runs SET status='waiting', checkpoint=?, lastSeen=? WHERE id=?").run(turn, now, run.id)
+      }
+    })
   }
 
   getRun(id: string): RunRecord | undefined {
@@ -247,7 +401,7 @@ export class Scheduler {
 
   wake(id: string, expectedStep?: number): boolean {
     const woke = this.transaction(() => {
-      const row = this.sql("SELECT * FROM runs WHERE id = ? AND status = 'waiting'").get(id)
+      const row = this.sql("SELECT * FROM runs WHERE id = ? AND kind != 'external' AND status = 'waiting'").get(id)
       const run = row && storedRun(row)
       if (!run || (expectedStep !== undefined && run.checkpoint !== expectedStep)) return false
       if (this.expired(run)) {
@@ -299,10 +453,10 @@ export class Scheduler {
         limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
       runs: this.sql(`SELECT id, status, priority, manualHold, checkpoint + (${active}) AS step,
-        CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
-        substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
+        kind,
+        substr(coalesce(label, submission ->> '$.input.title', submission ->> '$.input.name',
           CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
-        coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
+        coalesce(client, agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
           submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
@@ -312,6 +466,7 @@ export class Scheduler {
     this.closed = true
     clearTimeout(this.timer)
     clearInterval(this.resourceTimer)
+    this.closeWaits()
     this.db.close()
     if (options.abortActive !== false) {
       for (const controller of this.controllers.values()) controller.abort()
@@ -341,6 +496,8 @@ export class Scheduler {
   }
 
   private event(id: string, type: EventType, step: number) {
+    const waiting = this.waiters.get(id)
+    if (waiting) queueMicrotask(() => { for (const finish of waiting) finish() })
     return this.sql('INSERT INTO events(id, type, step, time) VALUES (?, ?, ?, ?)').run(id, type, step, Date.now()).lastInsertRowid
   }
 
@@ -375,7 +532,7 @@ export class Scheduler {
   private end(run: StoredRun, status: 'cancelled' | 'finished' | 'failed') {
     this.sql('UPDATE runs SET status = ?, manualHold = 0, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
-    if (status === 'cancelled') queueMicrotask(() => {
+    if (status === 'cancelled' && run.work.kind !== 'external') queueMicrotask(() => {
       if (!this.closed) void this.runtime.cancelParked(run.id).catch(error => console.error('Cancelación durable', run.id, error))
     })
   }
@@ -429,8 +586,8 @@ export class Scheduler {
     if (lo > hi) return undefined
     const order = this.queueOrder(now, aged)
     const row = this.sql(`SELECT * FROM runs WHERE status = 'queued' AND manualHold = 0 AND priority BETWEEN ? AND ?
-      AND (deadline IS NULL OR deadline > ?)
-      ORDER BY ${order.sql} LIMIT 1`).get(lo, hi, now, ...order.params)
+      AND (deadline IS NULL OR deadline > ?) AND (kind != 'external' OR lastSeen > ?)
+      ORDER BY ${order.sql} LIMIT 1`).get(lo, hi, now, now - leaseTtlMs, ...order.params)
     return row && storedRun(row)
   }
 
@@ -521,10 +678,12 @@ export class Scheduler {
   private start(choice: Choice): ActiveTurn {
     const { run, cursor } = choice
     if (cursor !== undefined) this.sql('UPDATE scheduling_policy SET cursor = ?').run(cursor)
-    this.sql("UPDATE runs SET status = 'running' WHERE id = ?").run(run.id)
+    const turnSteps = choice.kind === 'continue' ? choice.run.turnSteps + 1 : 1
+    this.sql("UPDATE runs SET status = 'running', turnSteps = ? WHERE id = ?").run(turnSteps, run.id)
+    if (run.work.kind === 'external') this.renew(run.id)
     if (choice.kind === 'admit' && run.checkpoint > 0) this.event(run.id, 'resume', run.checkpoint + 1)
     this.event(run.id, 'step_start', run.checkpoint + 1)
-    return { ...run, turnSteps: choice.kind === 'continue' ? choice.run.turnSteps + 1 : 1 }
+    return { ...run, turnSteps }
   }
 
   // ─── Ciclo de vida ─────────────────────────────────────────────────────────
@@ -532,6 +691,7 @@ export class Scheduler {
   private dispatch() {
     if (this.closed) return
     this.expireDue()
+    this.expireSessions()
     const wakes = this.sql("SELECT * FROM runs WHERE status = 'waiting' AND wakeAt <= ?").all(Date.now()).map(storedRun)
     if (wakes.length) this.transaction(() => {
       for (const run of wakes) this.markAwake(run)
@@ -572,6 +732,8 @@ export class Scheduler {
     clearTimeout(this.timer)
     const at = this.sql(`SELECT min(at) AS at FROM (
       SELECT min(deadline) AS at FROM runs WHERE ${expirable}
+      UNION ALL SELECT min(lastSeen) + ${leaseTtlMs} FROM runs WHERE kind='external' AND status IN ('queued','running','cancelling')
+      UNION ALL SELECT min(lastSeen) + ${idleTtlMs} FROM runs WHERE kind='external' AND status='waiting'
       UNION ALL SELECT min(wakeAt) FROM runs WHERE status = 'waiting' AND wakeAt IS NOT NULL
     )`).get()!.at as number | null
     if (at !== null) {
@@ -580,6 +742,7 @@ export class Scheduler {
   }
 
   private launch(run: ActiveTurn, recovery: boolean) {
+    if (run.work.kind === 'external') return
     const controller = new AbortController()
     this.controllers.set(run.id, controller)
     if (run.status === 'cancelling' || this.expired(run)) controller.abort()
@@ -612,9 +775,10 @@ export class Scheduler {
 
   private settle(run: ActiveTurn, outcome: Outcome, recovery: boolean, cancelled: boolean) {
     const again = this.transaction(() => {
-      const checkpointReached = outcome.state !== 'retry' && outcome.state !== 'limited' && outcome.state !== 'failed'
+      const checkpointReached = outcome.state !== 'retry' && outcome.state !== 'limited' && (outcome.state !== 'failed' || run.work.kind === 'external')
       if (checkpointReached) {
         run.checkpoint++
+        if (run.work.kind === 'external') this.sql('UPDATE runs SET lastRelease=? WHERE id=?').run(run.checkpoint, run.id)
         const expiry = outcome.state === 'ready' || outcome.state === 'waiting' ? outcome.cacheExpiresAt : undefined
         run.cacheExpiresAt = typeof expiry === 'number' && Number.isSafeInteger(expiry) ? expiry : null
         this.sql('UPDATE runs SET checkpoint = ?, cacheExpiresAt = ? WHERE id = ?').run(run.checkpoint, run.cacheExpiresAt, run.id)
@@ -634,7 +798,7 @@ export class Scheduler {
           return false
         case 'completed':
         case 'failed':
-          if (run.work.kind === 'application') {
+          if (run.work.kind !== 'batch') {
             const data = outcome.state === 'completed' ? { output: outcome.output } : { error: outcome.error }
             this.sql('UPDATE runs SET result = ? WHERE id = ?').run(JSON.stringify(data), run.id)
           }
