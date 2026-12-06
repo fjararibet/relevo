@@ -48,7 +48,7 @@ Alternativa sin OIDC: un token granular de npm como secret `NPM_TOKEN` y `env: N
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/fjararibet/relevo.git", "directory": "extensions" },
   "keywords": ["pi-package"],
-  "files": ["relevo.js", "CHANGELOG.md"],
+  "files": ["relevo.js", "turnos.js", "CHANGELOG.md"],
   "peerDependencies": { "@earendil-works/pi-tui": "*" },
   "pi": { "extensions": ["./relevo.js"] }
 }
