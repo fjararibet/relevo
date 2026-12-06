@@ -3,9 +3,9 @@
   --paper: #f8f8f8;
   --ink: #202020;
   --muted: #505050;
-  --accent: #424242;
-  --surface: #ebebeb;
-  --highlight: #cccccc;
+  --accent: #1e4e91;
+  --surface: #e8f0fc;
+  --highlight: #c1d8fb;
   --line: #d6d6d6;
   --gutter: clamp(1.25rem, 6vw, 7rem);
   font-family: "Avenir Next", Avenir, system-ui, sans-serif;
