@@ -35,7 +35,7 @@ def worker_active(directory, state):
     return False
 
 
-def launch(key, continuous, prompt, demo_index=None):
+def launch(key, continuous, prompt, demo_index=None, title=None):
     if not prompt.strip() or not key.strip():
         raise ValueError("Se necesita una clave y el encargo por stdin.")
     model = "relevo-demo/cpu-ram" if demo_index is not None else os.environ.get("RELEVO_PI_MODEL", "")
@@ -61,7 +61,7 @@ def launch(key, continuous, prompt, demo_index=None):
                     return handle("status", job)
                 if continuous:
                     (directory / "continuo").touch()
-                title = "Relevo · " + " ".join(prompt.split())[:75]
+                title = title or "Relevo · " + " ".join(prompt.split())[:75]
                 cmd = ["pi", "-p", "-e", str(EXTENSION), "--session-id", job, "--name", title]
                 if model:
                     cmd.extend(["--model", model])
@@ -112,9 +112,9 @@ def demo():
     with urlopen(Request(url, data=config, headers=headers), timeout=5) as response:
         response.read()
     jobs = []
-    for i, (name, _, mib, passes) in enumerate(tasks):
-        prompt = f"Demo {i+1:02} · {name}: {passes} pasadas por ciclo sobre {mib} MiB, en bucle."
-        jobs.append(launch(f"{batch}-{i}", True, prompt, i)["id"])
+    for i, (name, _, mib, passes, title) in enumerate(tasks):
+        prompt = f"{title}. Demo local de {name}: {passes} pasadas por ciclo sobre {mib} MiB, en bucle."
+        jobs.append(launch(f"{batch}-{i}", True, prompt, i, title)["id"])
     return {"agents": jobs}
 
 
