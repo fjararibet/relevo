@@ -1,12 +1,12 @@
 :root {
   color-scheme: light;
-  --paper: #f8f9f2;
-  --ink: #17241e;
-  --muted: #4d6056;
-  --accent: #216349;
-  --mint: #c9e9d4;
-  --lime: #d9f36b;
-  --line: #cbd5c9;
+  --paper: #f8f8f8;
+  --ink: #202020;
+  --muted: #505050;
+  --accent: #424242;
+  --surface: #ebebeb;
+  --highlight: #cccccc;
+  --line: #d6d6d6;
   --gutter: clamp(1.25rem, 6vw, 7rem);
   font-family: "Avenir Next", Avenir, system-ui, sans-serif;
   background: var(--paper);
@@ -46,7 +46,7 @@ body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }
   width: 1.8rem;
   height: 1.8rem;
   border-radius: 50%;
-  background: var(--lime);
+  background: var(--highlight);
 }
 
 main { flex: 1; display: grid; }
@@ -89,7 +89,7 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   gap: 6%;
   aspect-ratio: 5 / 4;
   padding: 10%;
-  background: var(--mint);
+  background: var(--surface);
   border-radius: 1.5rem;
 }
 .cover-art i {
@@ -99,7 +99,7 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   border-radius: 999px;
 }
 .cover-art i:nth-child(2) { margin-left: 12%; background: var(--accent); }
-.cover-art i:nth-child(3) { margin-left: 26%; background: var(--lime); }
+.cover-art i:nth-child(3) { margin-left: 26%; background: var(--highlight); }
 .cover-art i:nth-child(4) { margin-left: 38%; }
 
 .sequence, .timeline { padding: 0; list-style: none; }
@@ -120,10 +120,10 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   display: grid;
   gap: .3rem;
   padding: clamp(.8rem, 2vw, 1.6rem);
-  background: var(--mint);
+  background: var(--surface);
   border-radius: .7rem;
 }
-.timeline .urgent { background: var(--lime); }
+.timeline .urgent { background: var(--highlight); }
 .timeline strong { font-size: clamp(1.1rem, 2vw, 1.7rem); }
 
 .controls { justify-content: flex-end; border-top: 1px solid var(--line); }
@@ -138,7 +138,7 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   cursor: pointer;
 }
 .controls button:disabled { opacity: .4; cursor: default; }
-.controls button:hover:not(:disabled) { background: var(--mint); }
+.controls button:hover:not(:disabled) { background: var(--surface); }
 .controls output { font-variant-numeric: tabular-nums; padding: 0 .25rem; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
