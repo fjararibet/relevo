@@ -2,13 +2,13 @@
 
 Hack Infra Futuro 2026 · **Track 05: Infraestructura y Dev Tools**. Entrega: domingo 6 de diciembre a la 1:00 PM.
 
-Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica). Las razones de cada decisión, las cifras y los riesgos están en [`DECISIONES.md`](DECISIONES.md). Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../chapters/index.md).
+Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica), incluidas la prioridad única y las políticas editables. Las razones de cada decisión, las cifras y los riesgos están en [`DECISIONES.md`](DECISIONES.md). Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../chapters/index.md).
 
 ---
 
 ## 1. En una frase
 
-Pi Durable guarda el progreso de cada agente. **Nuestro scheduler decide entre agentes:** quién recibe el próximo cupo, quién cede el suyo y en qué orden vuelven. Cuando llega algo urgente y no quedan cupos, una ejecución de fondo cede el suyo al terminar el paso en curso y sigue después en el paso siguiente, sin perder trabajo.
+Pi Durable guarda el progreso de cada agente. **Nuestro scheduler decide entre agentes:** quién recibe el próximo cupo, quién cede el suyo y en qué orden vuelven. Cuando llega algo urgente y no quedan cupos, una ejecución de fondo cede el suyo al terminar el paso en curso y sigue después en el paso siguiente, sin perder trabajo. La política que lo decide se edita en vivo.
 
 ## 2. El problema
 
@@ -22,25 +22,26 @@ Un solo proceso Node.js en TypeScript, con el scheduler y Pi Durable 1.8.0 junto
 
 | Capacidad | Cómo funciona |
 |---|---|
-| **Cupos** | Un límite global de ejecuciones activas (1–64), ajustable en vivo desde el panel o la API. |
-| **Prioridad** | Un número de 0 a 100. **El menor pasa primero**, 50 por defecto y empates en orden de llegada. Los lotes de prueba usan urgente y de fondo. |
-| **Preempción cooperativa** | El scheduler solo decide en puntos seguros, entre pasos. Ahí el progreso está guardado y no queda nada en curso. Una ejecución de fondo cede el cupo antes de su paso siguiente, nunca a mitad de una llamada al modelo. |
+| **Cupos** | Un límite global de ejecuciones activas (0–64), ajustable en vivo desde el panel o la API. Cero pausa las admisiones. |
+| **Prioridad** | Un número de 0 a 100 y nada más. **El menor pasa primero**, 50 por defecto y empates en orden de llegada. «Urgente» (0) y «de fondo» (100) son etiquetas para personas. Los lotes de prueba y las ejecuciones de aplicación compiten bajo las mismas reglas. |
+| **Preempción cooperativa** | El scheduler solo decide en puntos seguros, entre pasos. Ahí el progreso está guardado y no queda nada en curso. La ejecución menos urgente cede el cupo antes de su paso siguiente, nunca a mitad de una llamada al modelo. Por defecto vuelve a su lugar original en la cola. |
 | **Esperas durables** | Un agente que espera una señal o un temporizador no ocupa cupo. Con 1.000 esperas, los 8 cupos quedaron libres. |
 | **Recuperación** | Tras un reinicio se recupera el último punto seguro, la prioridad, el orden de cola y el plazo. Solo se repite una operación interrumpida si es seguro repetirla. |
-| **Políticas** | Rotación por pasos (`quantum`), reparto ponderado entre clases, cupos reservados para urgentes, orden por vencimiento (`deadline`) y por caché (`cache`). |
-| **Orden por caché** | Entre ejecuciones con la misma prioridad pasa primero la que va a perder antes la caché de prompts del proveedor. |
-| **Capacidad adaptativa** | Objetivos de CPU y de memoria disponible para toda la máquina. El scheduler baja o sube cupos según las mediciones. |
+| **Políticas** | Una política global, editable en vivo. Combina cinco decisiones: reparto entre prioridades (estricto, ignorado o ponderado por tramos, con envejecimiento opcional), criterios de desempate, preempción (rotación y tope de desplazamientos), lugar al que vuelve quien cede y cupos reservados. Nueve recetas dan nombre a las combinaciones habituales. |
+| **Orden por caché** | Con el criterio `cache`, entre ejecuciones con la misma prioridad pasa primero la que va a perder antes la caché de prompts del proveedor. |
+| **Capacidad adaptativa** | Objetivos de CPU y de memoria disponible para toda la máquina, con un solo control. Recorta cupos en proporción al exceso, los devuelve de a uno y respeta un mínimo configurable. Al recortar, conservan su cupo las ejecuciones más urgentes. |
 | **Modelos reales** | API key o sesión de suscripción, donde el proveedor lo permite. Un límite de uso del proveedor es una espera durable, no un fallo. |
-| **Panel** | Cupos, cola por prioridad, historial en vivo de quién empieza, cede, se reanuda o termina, y una comparación de políticas con la misma carga. |
+| **Panel** | Cupos, una cola única en el orden de la política, historial en vivo de quién empieza, cede, se reanuda o termina, selector de receta con editor de las cinco decisiones, objetivos de la máquina y una comparación de políticas con la misma carga. |
 
 ## 4. Cómo lo usa otra aplicación
 
 **La aplicación es dueña del agente y el scheduler es dueño de la ejecución.**
 
-1. La aplicación envía `POST /api/runs` con `input`, `agent` (modelo, instrucciones, herramientas y skills, en un objeto opaco), `priority` y, si quiere, `deadlineAt`. Con `Idempotency-Key`, la misma solicitud da el mismo ID incluso tras un reinicio.
+1. La aplicación envía `POST /api/runs` con `input`, `agent` (modelo, instrucciones, herramientas y skills, en un objeto opaco), `priority` (de 0 a 100) y, si quiere, `deadlineAt`. Con `Idempotency-Key`, la misma solicitud da el mismo ID incluso tras un reinicio.
 2. El scheduler la encola y, cuando le toca, llama al runner de la aplicación, que se carga con `RUNNER_MODULE`.
 3. En cada punto seguro, el runner informa uno de cuatro estados: `ready`, `waiting`, `completed` con la salida o `failed` con el error. Puede añadir `cacheExpiresAt`.
 4. La aplicación consulta `GET /api/runs/:id` y despierta una espera con `POST /api/wake`.
+5. Quien opera la instalación consulta y cambia la política con `GET` y `POST /api/policy`.
 
 El scheduler no registra agentes ni conoce cuántos pasos dará uno. El contrato completo está en [`Referencia HTTP`](../chapters/api.md).
 
@@ -61,7 +62,7 @@ El scheduler no registra agentes ni conoce cuántos pasos dará uno. El contrato
 
 1. **Preempción con un cupo.** Se lanza un agente de fondo de 2 pasos de 5.000 ms y, durante el primero, uno urgente de 1 paso. El historial muestra que el de fondo cede al guardar su primer paso. El urgente corre y termina, y el de fondo sigue en su segundo paso.
 2. **Las esperas no ocupan nada.** Con 8 cupos se lanzan 1.000 agentes que esperan después del primer paso y quedan los 8 cupos libres. Se reinicia el proceso y se despierta uno solo. Los otros 999 siguen esperando.
-3. **Comparar políticas.** Con el botón del panel, la misma carga corre con cada política: 6 agentes de fondo de 4 pasos y 4 urgentes que llegan a los 200 ms. El panel muestra la espera urgente p95, la espera máxima del fondo y los pasos de fondo completados.
+3. **Comparar políticas.** Se elige una receta en el panel y, con el botón de comparación, la misma carga corre con cada política: 6 agentes de fondo de 4 pasos y 4 urgentes que llegan a los 200 ms. El panel muestra la espera urgente p95, la espera máxima del fondo y los pasos de fondo completados.
 4. **Agente real**, si hay credenciales: el mismo relevo con un modelo de verdad.
 
 Los pasos exactos están en el [`README.md`](../../README.md). Para desarrollar sin gastar, el modelo de prueba corre sin credenciales.
@@ -91,7 +92,9 @@ La idea del video y del primer plan era más amplia. Lo que sale y por qué:
 |---|---|---|
 | Varios workers, leases con época, candado por agente, migrar entre máquinas | **Un proceso en una máquina** | Pi Durable admite un solo proceso por base. Para la hackatón se probó la prioridad y la cesión de cupos con llamadas directas, sin diseñar un protocolo entre procesos. |
 | Scheduler en Go y Pi Durable en Node.js | **Todo en TypeScript** | Go no acorta la espera de lo urgente, que depende de cuánto tarda el agente en llegar al punto seguro. |
-| Prioridades P0–P5 con envejecimiento | **Número de 0 a 100**, el menor primero y lineal | Es predecible y sigue la convención de `nice`. La inanición es un riesgo aceptado. |
+| Prioridades P0–P5 con envejecimiento | **Número de 0 a 100**, el menor primero y lineal | Es predecible y sigue la convención de `nice`. El envejecimiento volvió como opción de la política, desactivada por defecto. |
+| Dos clases, urgente y de fondo, con reglas propias para los lotes | **El scheduler solo conoce el número.** Urgente y de fondo son etiquetas para personas | Los lotes y las ejecuciones de aplicación compiten bajo las mismas reglas, sin casos especiales. |
+| Una política con pocos parámetros; la ejecución desplazada vuelve al final de su cola | **Política editable de cinco decisiones, con recetas.** Por defecto, la desplazada vuelve a su lugar original | La simulación recomendó retomar primero el fondo pendiente. Las demás combinaciones quedan a un cambio de configuración. |
 | Agentes registrados por nombre en los workers | **La aplicación envía el agente completo en cada ejecución** | El scheduler no gestiona agentes. |
 | CLI `ap`, `ap drain`, Docker Compose, Caddy, Hono, React, WebSocket | **`node:http`, panel estático y API HTTP** | Menos piezas. El drenado sigue pendiente. |
 | Mistral como modelo principal | **Cualquier proveedor de pi-ai con credenciales**, y modelo local de prueba | El modelo se elige al lanzar cada lote. |
@@ -107,6 +110,7 @@ En el orden que se recomendó en el hilo:
 4. Ejecución diferida durable (`notBefore`).
 5. Drenado para desplegar: límite 0 e indicador «seguro para reiniciar».
 6. Cancelación por ID, eventos incrementales (SSE), reconciliación automática sin reabrir y autenticación por token.
+7. Políticas con código propio del usuario. Hoy una política solo combina las cinco decisiones.
 
 ## 10. Entrega
 

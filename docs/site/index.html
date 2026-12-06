@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-25d55e73.js";
+            window.path_to_searchindex_js = "searchindex-60c504f4.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -196,7 +196,11 @@ RUNNER_MODULE=./mi-runner.ts npm start
 <h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
 <p>Tu aplicación define el agente y ejecuta cada turno hasta un punto seguro. El scheduler conserva la solicitud, concede los turnos y registra el resultado. Consulta el <a href="scheduler.html">contrato del runner</a> y la <a href="api.html">referencia HTTP</a>.</p>
 <h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
-<p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La <a href="politicas-de-scheduling.html">guía de políticas</a> cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.</p>
+<p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. Cada ejecución tiene una prioridad de 0 a 100, donde 0 es la más urgente. El scheduler no conoce otra clase de urgencia.</p>
+<p>La política de scheduling decide cómo se reparten los cupos. Es global por instalación y se edita desde el panel o por HTTP. Combina cinco decisiones: el reparto entre prioridades, el desempate dentro de una prioridad, la preempción, el lugar al que vuelve quien cede y las reservas. Por defecto, lo más urgente desplaza en el siguiente punto seguro y la ejecución desplazada vuelve a su lugar original.</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/policy
+</code></pre>
+<p>La respuesta incluye la política vigente y las recetas: combinaciones con nombre, como «FIFO puro» o «Round-robin». La <a href="politicas-de-scheduling.html">guía de políticas</a> describe cada opción y los objetivos de CPU y memoria de la máquina.</p>
 <h2 id="operar-el-servicio"><a class="header" href="#operar-el-servicio">Operar el servicio</a></h2>
 <div class="table-wrapper">
 <table>

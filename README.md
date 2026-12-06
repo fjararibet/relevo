@@ -25,10 +25,20 @@ Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si si
 
 ## Observar la preempción
 
+Con la política por defecto:
+
 1. Ajustar el límite a **1**.
 2. Lanzar un agente **de fondo**, con **2 pasos** y **5.000 ms por paso**.
 3. Durante su primer paso, lanzar un agente **urgente** de **1 paso**.
 4. Seguir ambos identificadores en el historial. Al guardar el primer paso, el agente de fondo cede el cupo. El urgente ejecuta su paso y termina. El de fondo recupera el cupo y empieza su segundo paso.
+
+## Cambiar la política
+
+Cada ejecución tiene una prioridad de 0 a 100 y el menor número es el más urgente. El scheduler no conoce otra clase de urgencia: «Urgente» (0) y «De fondo» (100) son atajos del panel. Los lotes de prueba y las ejecuciones de aplicación (`POST /api/runs`) compiten bajo las mismas reglas.
+
+La política de scheduling es global y se cambia en vivo desde el panel o con `POST /api/policy`. Se puede elegir una receta, como «FIFO puro», «Round-robin» o «Reparto ponderado», o editar cada una de sus cinco decisiones: el reparto entre prioridades, el desempate dentro de una prioridad, la preempción, el lugar al que vuelve quien cede y las reservas. Por defecto rige «Preempción, retoma primero»: lo más urgente desplaza en el siguiente punto seguro y la ejecución desplazada vuelve a su lugar original.
+
+El panel también permite fijar objetivos de CPU y memoria para la máquina. El scheduler recorta o devuelve cupos según las mediciones. La [guía de políticas](docs/chapters/politicas-de-scheduling.md) describe cada opción.
 
 ## Probar la recuperación
 
@@ -42,11 +52,11 @@ npm run check
 
 Para ensayar un temporizador, indicar el paso de espera y la duración en «Despertar tras (ms)». El scheduler conserva su hora de vencimiento en SQLite. Dejar la duración vacía permite despertar el agente manualmente desde «Ejecuciones».
 
-Los lotes admiten de 1 a 1.000 agentes, de 1 a 100 pasos y hasta 64 cupos. La duración de cada paso se elige entre 1 ms y 60 s. El plazo opcional cuenta desde que se envía el lote e incluye el tiempo en cola.
+Los lotes admiten de 1 a 1.000 agentes, de 1 a 100 pasos, una prioridad de 0 a 100 y hasta 64 cupos. Un límite de 0 cupos pausa las admisiones. La duración de cada paso se elige entre 1 ms y 60 s. El plazo opcional cuenta desde que se envía el lote e incluye el tiempo en cola.
 
 ## Persistencia y puntos seguros
 
-El servidor mantiene dos bases en el mismo directorio. `queue.sqlite` registra el orden FIFO, las prioridades, los cupos, los plazos y el historial. `pi.sqlite` conserva las conversaciones, los resultados, las esperas y las señales de Pi Durable. Para recuperar una instalación se necesitan ambas bases.
+El servidor mantiene dos bases en el mismo directorio. `queue.sqlite` registra el orden de la cola, las prioridades, la política, los cupos, los plazos y el historial. `pi.sqlite` conserva las conversaciones, los resultados, las esperas y las señales de Pi Durable. Para recuperar una instalación se necesitan ambas bases.
 
 Cada paso impar es una llamada al modelo local y cada paso par es una ronda de una herramienta simulada. El runtime comprueba que Pi haya guardado el punto seguro antes de devolver el cupo. Al arrancar, el scheduler reconcilia cada autorización pendiente contra Pi antes de admitir otro paso. Un permiso identificado por ejecución y paso evita duplicaciones. El simulador incluye una herramienta repetible y otra que Pi marca como interrumpida si el proceso cae durante su ejecución.
 

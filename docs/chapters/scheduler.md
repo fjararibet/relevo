@@ -2,7 +2,7 @@
 
 El módulo [src/scheduler.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.
 
-Para configurar rotación, capacidad y orden por vencimiento, ver [Políticas de scheduling](politicas-de-scheduling.md).
+Para configurar la política y los objetivos de CPU y memoria, ver [Políticas de scheduling](politicas-de-scheduling.md).
 
 ## Envío de una ejecución
 
@@ -22,7 +22,7 @@ Para configurar rotación, capacidad y orden por vencimiento, ver [Políticas de
 ```
 
 - La respuesta `201` contiene `{"id":"…"}` y una cabecera `Location` con la URL de consulta. `GET /api/runs/:id` devuelve el estado y la prioridad. Al finalizar incluye `output` o, en caso de fallo, `error`.
-- La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto.
+- La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. Es lo único que el scheduler conoce de la urgencia de una ejecución. La [política](politicas-de-scheduling.md) decide cómo se usa. Con la política por defecto, en cada punto seguro recibe el cupo la ejecución elegible con el número más bajo y los empates se resuelven por orden de llegada. Las ejecuciones de aplicación y los lotes de prueba compiten bajo las mismas reglas.
 - `deadlineAt` es un instante opcional con zona horaria, por ejemplo `2026-12-07T18:00:00Z`. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.
 - `Idempotency-Key` es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve `409`.
 
@@ -34,8 +34,8 @@ Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts
 
 | Resultado | Acción |
 | --- | --- |
-| `{ state: "ready" }` | Evaluar quién recibe el siguiente turno. |
-| `{ state: "waiting" }` | Liberar el cupo hasta que la aplicación llame a `scheduler.wake(id, step)` o envíe `POST /api/wake` con `{"id":"…"}`. |
+| `{ state: "ready" }` | Evaluar quién recibe el siguiente turno, según la política. |
+| `{ state: "waiting" }` | Liberar el cupo hasta que la aplicación llame a `scheduler.wake(id, step)` o envíe `POST /api/wake` con `{"id":"…"}`. Al despertar, la ejecución vuelve al final de la cola. |
 | `{ state: "completed", output }` | Guardar el resultado JSON y finalizar. |
 | `{ state: "failed", error }` | Guardar el mensaje de error y finalizar. |
 
@@ -58,12 +58,46 @@ export default {
 
 Con `RUNNER_MODULE=./mi-runner.ts npm start`, el ejemplo de [creación de una ejecución](api.md) devuelve un ID. Consulta la ruta indicada en `Location` para leer el resultado.
 
-Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runner)`, luego `scheduler.submit(request, idempotencyKey?)` y `scheduler.getRun(id)`.
+## API embebida
 
-## Espera, capacidad y recuperación
+Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runner)`. El segundo argumento inicializa el techo de cupos de una base nueva. Las reaperturas recuperan el techo y la política guardados.
 
-- `wake(id, expectedStep?)` vuelve a encolar una ejecución en espera. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.
-- `setLimit(n)` guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro.
-- `snapshot()` incluye el límite configurado, los cupos ocupados y disponibles, la cola, las ejecuciones, el historial y la configuración de política y recursos.
+```ts
+import { Scheduler } from './src/scheduler.ts'
+import { recipes } from './src/policy.ts'
+
+const scheduler = new Scheduler('queue.sqlite', 2)
+
+// Los campos omitidos toman su valor por defecto.
+scheduler.setPolicy({ resume: 'tail', quantum: 2 })
+console.log(scheduler.getPolicy())
+
+// También se puede partir de una receta.
+scheduler.setPolicy(recipes.find(recipe => recipe.id === 'round-robin')!.policy)
+
+const ids = scheduler.batch({ quantity: 3, priority: 100, steps: 2, stepMs: 200 })
+const { queue, runs } = scheduler.snapshot()
+console.log(ids, queue, runs)
+
+scheduler.close()
+```
+
+### Ejecuciones
+
+- `submit(request, idempotencyKey?)` encola una ejecución de aplicación y devuelve su ID. `getRun(id)` devuelve su estado, prioridad y resultado.
+- `batch({ quantity, priority, steps, stepMs?, deadlineMs?, waitAfterStep?, waitMs? })` encola ejecuciones de prueba y devuelve sus ID en orden de entrada. `priority` es un entero de 0 a 100. Las etiquetas `"urgent"` y `"background"` solo existen en `POST /api/batches`. Sin runtime externo, cada paso tarda `stepMs` (por defecto, 1.000 ms).
+- `wake(id, expectedStep?)` vuelve a encolar una ejecución en espera, al final de la cola. Devuelve `true` si la despertó. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.
+
+### Política y capacidad
+
+- `setPolicy(policy)` valida y reemplaza la política. Acepta el mismo objeto que `POST /api/policy` y lanza `RangeError` si no es válido. Rige desde la siguiente concesión.
+- `getPolicy()` devuelve una copia de la política vigente.
+- [src/policy.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts) exporta el tipo `SchedulingPolicy`, las recetas (`recipes`), la política por defecto (`defaultPolicy`) y el validador `parsePolicy`.
+- `setLimit(n)` guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.
+- `setResourceTargets({ maxSlots?, targetCpuPercent?, minAvailableMemoryMiB?, minSlots? })` reemplaza los objetivos de CPU y memoria de la máquina.
+
+### Estado, historial y cierre
+
+- `snapshot()` devuelve el mismo objeto que [`GET /api/state`](api.md#estado-global): `policy`, `limit`, `occupied`, `available`, `queue`, `resources`, `events` y `runs`. `queue` es una lista de `{ id, priority }` ordenada según la política. Cada elemento de `runs` incluye `kind`: `"batch"` o `"application"`. `resources.limitedBy` indica el recurso que recorta los cupos, o `null`.
 - Cada evento contiene `seq`, `id`, `type`, `step` y `time` (milisegundos Unix). Por ejemplo, `yield` registra una cesión y `resume` la readmisión de la ejecución.
 - `close()` cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler llama a `recover` para reconciliar los turnos pendientes antes de admitir trabajo nuevo.

@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-25d55e73.js";
+            window.path_to_searchindex_js = "searchindex-60c504f4.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
-<p>Para configurar rotación, capacidad y orden por vencimiento, ver <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<p>Para configurar la política y los objetivos de CPU y memoria, ver <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
 <h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
 <p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
 <pre><code class="language-json">{
@@ -198,7 +198,7 @@
 </code></pre>
 <ul>
 <li>La respuesta <code>201</code> contiene <code>{"id":"…"}</code> y una cabecera <code>Location</code> con la URL de consulta. <code>GET /api/runs/:id</code> devuelve el estado y la prioridad. Al finalizar incluye <code>output</code> o, en caso de fallo, <code>error</code>.</li>
-<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto.</li>
+<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. Es lo único que el scheduler conoce de la urgencia de una ejecución. La <a href="politicas-de-scheduling.html">política</a> decide cómo se usa. Con la política por defecto, en cada punto seguro recibe el cupo la ejecución elegible con el número más bajo y los empates se resuelven por orden de llegada. Las ejecuciones de aplicación y los lotes de prueba compiten bajo las mismas reglas.</li>
 <li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
 <li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
 </ul>
@@ -211,8 +211,8 @@
 <tr><th>Resultado</th><th>Acción</th></tr>
 </thead>
 <tbody>
-<tr><td><code>{ state: "ready" }</code></td><td>Evaluar quién recibe el siguiente turno.</td></tr>
-<tr><td><code>{ state: "waiting" }</code></td><td>Liberar el cupo hasta que la aplicación llame a <code>scheduler.wake(id, step)</code> o envíe <code>POST /api/wake</code> con <code>{"id":"…"}</code>.</td></tr>
+<tr><td><code>{ state: "ready" }</code></td><td>Evaluar quién recibe el siguiente turno, según la política.</td></tr>
+<tr><td><code>{ state: "waiting" }</code></td><td>Liberar el cupo hasta que la aplicación llame a <code>scheduler.wake(id, step)</code> o envíe <code>POST /api/wake</code> con <code>{"id":"…"}</code>. Al despertar, la ejecución vuelve al final de la cola.</td></tr>
 <tr><td><code>{ state: "completed", output }</code></td><td>Guardar el resultado JSON y finalizar.</td></tr>
 <tr><td><code>{ state: "failed", error }</code></td><td>Guardar el mensaje de error y finalizar.</td></tr>
 </tbody>
@@ -232,12 +232,43 @@ export default {
 } satisfies RunRunner
 </code></pre>
 <p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="api.html">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
-<p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
-<h2 id="espera-capacidad-y-recuperación"><a class="header" href="#espera-capacidad-y-recuperación">Espera, capacidad y recuperación</a></h2>
+<h2 id="api-embebida"><a class="header" href="#api-embebida">API embebida</a></h2>
+<p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>. El segundo argumento inicializa el techo de cupos de una base nueva. Las reaperturas recuperan el techo y la política guardados.</p>
+<pre><code class="language-ts">import { Scheduler } from './src/scheduler.ts'
+import { recipes } from './src/policy.ts'
+
+const scheduler = new Scheduler('queue.sqlite', 2)
+
+// Los campos omitidos toman su valor por defecto.
+scheduler.setPolicy({ resume: 'tail', quantum: 2 })
+console.log(scheduler.getPolicy())
+
+// También se puede partir de una receta.
+scheduler.setPolicy(recipes.find(recipe =&gt; recipe.id === 'round-robin')!.policy)
+
+const ids = scheduler.batch({ quantity: 3, priority: 100, steps: 2, stepMs: 200 })
+const { queue, runs } = scheduler.snapshot()
+console.log(ids, queue, runs)
+
+scheduler.close()
+</code></pre>
+<h3 id="ejecuciones"><a class="header" href="#ejecuciones">Ejecuciones</a></h3>
 <ul>
-<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
-<li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro.</li>
-<li><code>snapshot()</code> incluye el límite configurado, los cupos ocupados y disponibles, la cola, las ejecuciones, el historial y la configuración de política y recursos.</li>
+<li><code>submit(request, idempotencyKey?)</code> encola una ejecución de aplicación y devuelve su ID. <code>getRun(id)</code> devuelve su estado, prioridad y resultado.</li>
+<li><code>batch({ quantity, priority, steps, stepMs?, deadlineMs?, waitAfterStep?, waitMs? })</code> encola ejecuciones de prueba y devuelve sus ID en orden de entrada. <code>priority</code> es un entero de 0 a 100. Las etiquetas <code>"urgent"</code> y <code>"background"</code> solo existen en <code>POST /api/batches</code>. Sin runtime externo, cada paso tarda <code>stepMs</code> (por defecto, 1.000 ms).</li>
+<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera, al final de la cola. Devuelve <code>true</code> si la despertó. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+</ul>
+<h3 id="política-y-capacidad"><a class="header" href="#política-y-capacidad">Política y capacidad</a></h3>
+<ul>
+<li><code>setPolicy(policy)</code> valida y reemplaza la política. Acepta el mismo objeto que <code>POST /api/policy</code> y lanza <code>RangeError</code> si no es válido. Rige desde la siguiente concesión.</li>
+<li><code>getPolicy()</code> devuelve una copia de la política vigente.</li>
+<li><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts">src/policy.ts</a> exporta el tipo <code>SchedulingPolicy</code>, las recetas (<code>recipes</code>), la política por defecto (<code>defaultPolicy</code>) y el validador <code>parsePolicy</code>.</li>
+<li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.</li>
+<li><code>setResourceTargets({ maxSlots?, targetCpuPercent?, minAvailableMemoryMiB?, minSlots? })</code> reemplaza los objetivos de CPU y memoria de la máquina.</li>
+</ul>
+<h3 id="estado-historial-y-cierre"><a class="header" href="#estado-historial-y-cierre">Estado, historial y cierre</a></h3>
+<ul>
+<li><code>snapshot()</code> devuelve el mismo objeto que <a href="api.html#estado-global"><code>GET /api/state</code></a>: <code>policy</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>queue</code>, <code>resources</code>, <code>events</code> y <code>runs</code>. <code>queue</code> es una lista de <code>{ id, priority }</code> ordenada según la política. Cada elemento de <code>runs</code> incluye <code>kind</code>: <code>"batch"</code> o <code>"application"</code>. <code>resources.limitedBy</code> indica el recurso que recorta los cupos, o <code>null</code>.</li>
 <li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
 <li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler llama a <code>recover</code> para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
 </ul>
