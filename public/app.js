@@ -22,10 +22,18 @@ const labels = new Map(Object.entries({
   blocked: "Bloqueada", woken: "Despertada", completed: "Completada",
   finished: "Finalizada", failed: "Fallida", cancelled: "Cancelada",
   canceled: "Cancelada", expired: "Plazo vencido", limit: "Límite de uso",
+  priority_changed: "Prioridad cambiada",
 }));
+const reasons = { manual: "por una persona", deadline: "plazo vencido", drain: "drenado" };
 
 let state;
 let runPriority = new Map(); // prioridad por id de ejecución, para el historial
+// `/api/state` trae solo lo más reciente. La página conserva lo que ya vio, por `seq`, y pide lo anterior con el
+// cursor del servidor (`/api/history/…`). `older` es ese cursor: `null` cuando no queda nada más antiguo.
+const seen = { events: new Map(), runs: new Map() };
+const listed = { events: [], runs: [] };
+const older = { events: undefined, runs: undefined };
+let newestEvent = 0;
 let limitEdited = false;
 let policyEdited = false;
 let resourcesEdited = false;
@@ -38,6 +46,15 @@ let refreshPending = false;
 
 function label(value) {
   return labels.get(value.toLowerCase().replaceAll("-", "_")) ?? value;
+}
+
+// Nombre del evento con su dato propio: quién canceló, el cambio de prioridad o el reintento pendiente.
+function eventLabel(event) {
+  const detail = event.detail;
+  const extra = !detail ? "" : detail.reason ? reasons[detail.reason] ?? detail.reason
+    : detail.from !== undefined ? detail.from + " → " + detail.to
+    : detail.attempt !== undefined ? "intento " + detail.attempt : "";
+  return label(event.type) + (extra ? " · " + extra : "");
 }
 
 function renderChanged(key, data) {
@@ -76,12 +93,12 @@ function renderResources(resources) {
 
 function renderPage(view) {
   if (!state) return;
-  const items = state[view];
+  const items = listed[view];
   const total = Math.max(1, Math.ceil(items.length / pageSize));
   const page = Math.max(0, Math.min(pages[view], total - 1));
   pages[view] = page;
   const rows = items.slice(page * pageSize, (page + 1) * pageSize).map((item) => view === "events"
-    ? [item.seq, timeFormat.format(item.time), item.id, runPriority.get(item.id) ?? "—", label(item.type), item.step]
+    ? [item.seq, timeFormat.format(item.time), item.id, runPriority.get(item.id) ?? "—", eventLabel(item), item.step]
     : [item.id, label(item.status), item.priority, item.model ?? (item.kind === "application" ? "Aplicación" : "Simulado"), item.step]);
   if (!renderChanged(view, [page, total, rows])) return;
   const body = document.createDocumentFragment();
@@ -99,12 +116,44 @@ function renderPage(view) {
   pager.querySelector("span").textContent = (page + 1) + " / " + total;
   pager.firstElementChild.disabled = page === 0;
   pager.lastElementChild.disabled = page === total - 1;
+  byId(view + "-older").hidden = older[view] == null;
+}
+
+// Suma a lo ya visto la lectura más reciente y deja las listas ordenadas: eventos del más nuevo al más antiguo y
+// ejecuciones por orden de creación.
+function accumulate(snapshot) {
+  // Entre dos lecturas hubo más eventos que el tope: lo acumulado ya no es continuo y se parte de nuevo.
+  if (newestEvent && snapshot.events.length && snapshot.events[0].seq > newestEvent + 1) {
+    seen.events.clear();
+    older.events = undefined;
+  }
+  newestEvent = snapshot.events.at(-1)?.seq ?? newestEvent;
+  for (const view of ["events", "runs"]) {
+    for (const item of snapshot[view]) seen[view].set(item.seq, item);
+    if (older[view] === undefined) older[view] = snapshot.history[view].before;
+  }
+  listed.events = [...seen.events.values()].sort((a, b) => b.seq - a.seq);
+  listed.runs = [...seen.runs.values()].sort((a, b) => a.seq - b.seq);
+  runPriority = new Map(listed.runs.map((run) => [run.id, run.priority]));
+}
+
+async function loadOlder(view, button) {
+  button.disabled = true;
+  try {
+    const page = await request("history/" + view + "?limit=200&before=" + older[view]);
+    for (const item of page[view]) if (!seen[view].has(item.seq)) seen[view].set(item.seq, item);
+    older[view] = page.next;
+    if (state) renderState(state);
+  } catch {
+    // La próxima lectura del estado avisa si se perdió la conexión; el botón queda para reintentar.
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderState(snapshot) {
-  snapshot.events.sort((a, b) => b.seq - a.seq);
   state = snapshot;
-  runPriority = new Map(state.runs.map((run) => [run.id, run.priority]));
+  accumulate(snapshot);
   byId("occupied").textContent = state.occupied;
   byId("available").textContent = state.available;
   renderResources(state.resources);
@@ -259,6 +308,7 @@ for (const view of ["events", "runs"]) {
       renderPage(view);
     });
   }
+  byId(view + "-older").querySelector("button").addEventListener("click", (event) => loadOlder(view, event.currentTarget));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
