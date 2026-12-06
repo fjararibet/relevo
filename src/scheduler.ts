@@ -4,6 +4,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 export type Priority = 'urgent' | 'background'
 
+/** Agente real (requisito 8): modelo de pi-ai e instrucción inicial. Sin él, corre el simulado. */
+export interface Agent {
+  provider: string
+  modelId: string
+  prompt: string
+}
+
 export interface BatchOptions {
   quantity: number
   priority: Priority
@@ -12,6 +19,7 @@ export interface BatchOptions {
   waitAfterStep?: number
   waitMs?: number
   stepMs?: number
+  agent?: Agent
 }
 
 export interface StepContext {
@@ -23,10 +31,15 @@ export interface StepContext {
   stepMs: number
   waitAfterStep: number | null
   waitMs: number | null
+  agent: Agent | null
   signal: AbortSignal
 }
 
-export type StepResult = 'completed' | 'waiting' | 'failed'
+/**
+ * `finished`: el agente respondió antes de agotar sus pasos. `limited`: límite de uso del proveedor; el paso no cuenta,
+ * el cupo se libera y la ejecución espera un despertar con su punto seguro actual para repetirlo.
+ */
+export type StepResult = 'completed' | 'waiting' | 'failed' | 'finished' | 'limited'
 export interface SchedulerRuntime {
   cancelParked?(id: string): Promise<void>
   runStep(context: StepContext): Promise<StepResult>
@@ -39,7 +52,7 @@ export interface Snapshot {
   available: number
   queue: { urgent: string[], background: string[] }
   events: { seq: number, id: string, type: string, step: number, time: number }[]
-  runs: { id: string, status: string, priority: Priority, step: number }[]
+  runs: { id: string, status: string, priority: Priority, step: number, model?: string | null }[]
 }
 
 interface Run {
@@ -52,6 +65,7 @@ interface Run {
   waitAfterStep: number | null
   stepMs: number
   waitMs: number | null
+  agent: string | null
 }
 
 function integer(name: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER) {
@@ -98,6 +112,7 @@ export class Scheduler {
       const columns = this.sql('PRAGMA table_info(runs)').all().map(row => row.name)
       if (!columns.includes('waitMs')) this.db.exec('ALTER TABLE runs ADD COLUMN waitMs INTEGER')
       if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
+      if (!columns.includes('agent')) this.db.exec('ALTER TABLE runs ADD COLUMN agent TEXT')
       this.db.exec("CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL")
       const adapter = runtime ? 'external' : 'simulation'
       this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
@@ -115,7 +130,7 @@ export class Scheduler {
   }
 
   batch(options: BatchOptions): string[] {
-    const { quantity, priority, steps, deadlineMs, waitAfterStep, waitMs, stepMs = 1000 } = options
+    const { quantity, priority, steps, deadlineMs, waitAfterStep, waitMs, stepMs = 1000, agent } = options
     integer('quantity', quantity, 1)
     integer('steps', steps, 1)
     integer('stepMs', stepMs, 0, maxTimer)
@@ -128,13 +143,14 @@ export class Scheduler {
     const now = Date.now()
     if (deadlineMs !== undefined) integer('deadlineMs', deadlineMs, 0, Number.MAX_SAFE_INTEGER - now)
     const deadline = deadlineMs === undefined ? null : now + deadlineMs
+    if (agent && !this.runtime) throw new RangeError('Real agents need a runtime')
     const ids: string[] = []
     this.transaction(() => {
       for (let i = 0; i < quantity; i++) {
         const id = randomUUID()
         const seq = this.event(id, 'queued', 0)
-        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs, waitMs)
-          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null)
+        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
+          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
         ids.push(id)
       }
     })
@@ -176,7 +192,8 @@ export class Scheduler {
     return {
       limit, occupied, available: Math.max(0, limit - occupied), queue,
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
-      runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+      runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step,
+        agent ->> '$.provider' || '/' || (agent ->> '$.modelId') AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
 
@@ -312,7 +329,8 @@ export class Scheduler {
     queueMicrotask(async () => {
       if (this.closed) return
       const step = run.checkpoint + 1
-      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, signal: controller.signal }
+      const agent = run.agent ? JSON.parse(run.agent) as Agent : null
+      const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs, waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, agent, signal: controller.signal }
       let result: StepResult | 'retry'
       try {
         if (!recovery && (this.expired(run) || controller.signal.aborted)) result = 'failed'
@@ -342,7 +360,7 @@ export class Scheduler {
 
   private settle(run: Run, result: StepResult | 'retry', recovery: boolean, cancelled: boolean) {
     const again = this.transaction(() => {
-      const checkpointReached = result === 'completed' || result === 'waiting'
+      const checkpointReached = result === 'completed' || result === 'waiting' || result === 'finished'
       if (checkpointReached) {
         run.checkpoint++
         this.sql('UPDATE runs SET checkpoint = ? WHERE id = ?').run(run.checkpoint, run.id)
@@ -353,6 +371,16 @@ export class Scheduler {
       }
       if (result === 'retry' && recovery) {
         this.enqueue(run, 'retry')
+        return false
+      }
+      if (result === 'finished') {
+        this.end(run, 'finished')
+        return false
+      }
+      if (result === 'limited') {
+        // The provider asked to wait: release the slot without counting the step; the runtime wakes the run later.
+        this.sql("UPDATE runs SET status = 'waiting', wakeAt = NULL WHERE id = ?").run(run.id)
+        this.event(run.id, 'limit', run.checkpoint + 1)
         return false
       }
       if (result !== 'completed' && result !== 'waiting') {

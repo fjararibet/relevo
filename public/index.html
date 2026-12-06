@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#153e35">
+  <meta name="theme-color" content="#161227">
   <title>Panel de agentes · Pi Durable</title>
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
@@ -19,7 +19,7 @@
     <h1>Panel de agentes</h1>
     <section class="capacity" aria-labelledby="capacity-title">
       <div>
-        <h2 id="capacity-title">Capacidad</h2>
+        <p class="eyebrow" id="capacity-title">Capacidad</p>
         <div class="metrics">
           <div><strong id="occupied">—</strong><span>Ocupados</span></div>
           <div><strong id="available">—</strong><span>Disponibles</span></div>
@@ -37,29 +37,58 @@
 
     <div class="grid">
       <section class="card" aria-labelledby="batch-title">
-        <h2 id="batch-title">Nuevo lote</h2>
-        <form id="batch-form">
-          <div class="fields">
-            <label>Cantidad de agentes<input name="quantity" type="number" max="1000" min="1" step="1" value="1" required></label>
-            <label>Prioridad<select name="priority"><option value="background">De fondo</option><option value="urgent">Urgente</option></select></label>
-            <label>Pasos por agente<input name="steps" type="number" max="100" min="1" step="1" value="2" required></label>
-            <label>Plazo (ms)<input name="deadlineMs" type="number" max="86400000" min="1" step="1" placeholder="Sin plazo"></label>
+        <h2 id="batch-title">Nuevo agente</h2>
+        <form id="batch-form" class="composer">
+          <label for="prompt" class="sr-only">Instrucción del agente</label>
+          <textarea id="prompt" name="prompt" rows="4" maxlength="20000" placeholder="Describe la tarea del agente…"></textarea>
+          <div class="composer-bar">
+            <div class="picker">
+              <button type="button" id="model-button" class="model-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu">
+                <span class="model-provider" id="model-provider">Simulado</span><span id="model-label">sim-1</span><span aria-hidden="true" class="caret">▾</span>
+              </button>
+              <input type="hidden" name="model" id="model-input" value="">
+              <div id="model-menu" class="menu" role="dialog" aria-label="Elegir modelo" hidden>
+                <input type="search" id="model-search" placeholder="Buscar modelo o proveedor…" autocomplete="off" aria-label="Buscar modelo">
+                <div id="model-list" class="model-list"></div>
+                <div id="login-panel" class="login" hidden aria-live="polite">
+                  <h3 id="login-title"></h3>
+                  <ul id="login-events"></ul>
+                  <div id="login-answer" hidden>
+                    <label for="login-value" id="login-question"></label>
+                    <div class="inline"><input id="login-value" autocomplete="off"><select id="login-options" hidden></select><button type="button" id="login-send">Enviar</button></div>
+                  </div>
+                  <div class="inline"><button type="button" id="login-cancel">Cancelar</button><button type="button" id="login-close" hidden>Listo</button></div>
+                  <p class="feedback" role="status"></p>
+                </div>
+                <p class="feedback" id="menu-feedback" role="status"></p>
+                <p class="menu-note">Las credenciales se guardan en <code>DATA_DIR/credenciales.json</code>, fuera del repositorio y del estado durable.</p>
+              </div>
+            </div>
+            <div class="segmented" role="radiogroup" aria-label="Prioridad">
+              <label><input type="radio" name="priority" value="background" checked><span>De fondo</span></label>
+              <label><input type="radio" name="priority" value="urgent"><span>Urgente</span></label>
+            </div>
+            <label class="compact" title="Cantidad de agentes">×<input name="quantity" id="quantity" type="number" max="1000" min="1" step="1" value="1" required aria-label="Cantidad de agentes"></label>
+            <label class="compact" title="Pasos máximos por agente">Pasos<input name="steps" type="number" max="100" min="1" step="1" value="2" required aria-label="Pasos máximos por agente"></label>
+            <button class="primary launch" type="submit"><span id="launch-label">Lanzar agente</span> <span aria-hidden="true">↗</span></button>
           </div>
           <details>
-            <summary>Opciones de prueba</summary>
+            <summary>Más opciones</summary>
             <div class="fields">
-              <label>Duración del paso (ms)<input name="stepMs" type="number" max="60000" min="1" step="1" placeholder="Por defecto"></label>
+              <label>Plazo (ms)<input name="deadlineMs" type="number" max="86400000" min="1" step="1" placeholder="Sin plazo"></label>
+              <label>Duración del paso simulado (ms)<input name="stepMs" type="number" max="60000" min="1" step="1" placeholder="Por defecto"></label>
               <label>Esperar tras el paso<input name="waitAfterStep" type="number" max="100" min="1" step="1" placeholder="Sin espera"></label>
               <label>Despertar tras (ms)<input name="waitMs" type="number" min="1" max="86400000" step="1" placeholder="Señal manual"></label>
             </div>
           </details>
-          <button class="primary" type="submit">Lanzar lote <span aria-hidden="true">↗</span></button>
           <p class="feedback" role="status"></p>
+          <p class="hint"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> lanza · los pasos son el máximo: un agente real termina antes si responde.</p>
         </form>
       </section>
 
       <section class="card queue-card" aria-labelledby="queue-title">
         <h2 id="queue-title">Cola por prioridad</h2>
+        <div class="lanes">
         <div class="lane">
           <h3><span class="dot urgent"></span>Urgente <span class="count" id="urgent-count">—</span></h3>
           <div id="urgent-queue" class="queue-content">Esperando datos…</div>
@@ -67,6 +96,7 @@
         <div class="lane">
           <h3><span class="dot background"></span>De fondo <span class="count" id="background-count">—</span></h3>
           <div id="background-queue" class="queue-content">Esperando datos…</div>
+        </div>
         </div>
       </section>
     </div>
@@ -91,7 +121,7 @@
           <p class="feedback" role="status"></p>
         </form>
         <div class="table-wrap">
-          <table aria-label="Estado de las ejecuciones"><thead><tr><th>Ejecución</th><th>Estado</th><th>Prioridad</th><th>Paso</th></tr></thead><tbody id="runs-body"></tbody></table>
+          <table aria-label="Estado de las ejecuciones"><thead><tr><th>Ejecución</th><th>Estado</th><th>Prioridad</th><th>Modelo</th><th>Paso</th></tr></thead><tbody id="runs-body"></tbody></table>
         </div>
         <p id="runs-empty" class="empty">Esperando datos…</p>
         <div class="pager" id="runs-pager" hidden><button type="button" data-offset="-1">Anterior</button><span></span><button type="button" data-offset="1">Siguiente</button></div>

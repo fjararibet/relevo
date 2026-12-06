@@ -136,14 +136,14 @@ test('El panel muestra al urgente entre los dos pasos de fondo', {timeout:60000}
       page.waitForResponse(r => r.url().endsWith('/api/limit') && r.ok()),
       page.locator('#limit-form button').click()
     ]);
-    await page.locator('details summary').click();
+    await page.locator('#batch-form details summary').click();
     async function launch(priority: string, steps: number, ms: number) {
-      await page.locator('[name=priority]').selectOption(priority);
+      await page.locator(`#batch-form [name=priority][value=${priority}]`).check({force:true});
       await page.locator('[name=steps]').fill(String(steps));
       await page.locator('[name=stepMs]').fill(String(ms));
       await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/api/batches') && r.ok()),
-        page.locator('#batch-form button').click()
+        page.locator('#batch-form button.launch').click()
       ]);
       const latest = (await app.state()).runs.at(-1);
       assert.ok(latest);
