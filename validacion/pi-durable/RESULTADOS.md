@@ -30,4 +30,3 @@ Mide solo el overhead del runtime durable: no hay red ni tokens. Datos completos
 ## Lo que no mide
 
 - Un modelo real: falta medir latencia de API y `cache_read_input_tokens` al retomar.
-- La comunicación HTTP entre el scheduler en Go y el proceso de Pi Durable que propone `REQUISITOS.md`, probablemente ~1 ms por mensaje en local.
