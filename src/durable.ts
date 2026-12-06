@@ -97,8 +97,6 @@ import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission }
  * declarar `replay`, para que Pi nunca la repita sola. También debe estacionarse en el permiso, como `gatedTool`.
  * El simulador pide una herramienta por ronda; con varias llamadas por ronda, cada llamada pediría su propio permiso.
  */
-import type { Agent as AgentSpec, StepContext as SchedulerStep, StepResult } from "./scheduler.ts";
-export type { Agent as AgentSpec, StepResult } from "./scheduler.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { getPromptCacheTtlMs, type AssistantMessage, type Message, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -962,10 +960,33 @@ export class PiDurableAdapter {
 // Integración de Pi Durable con el scheduler SQLite
 // ---------------------------------------------------------------------------------------------------------------
 
+export type AgentSpec = {
+	provider: string;
+	modelId: string;
+	instructions?: string;
+	tools?: string[];
+	prompt: string;
+}
+
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
-type OptionalSettings = "stepMs" | "waitAfterStep" | "waitMs" | "agent";
-export type StepContext = Omit<SchedulerStep, OptionalSettings | "steps"> &
-	Partial<Pick<SchedulerStep, OptionalSettings>> & { steps: number | null };
+export interface StepContext {
+	id: string;
+	step: number;
+	signal: AbortSignal;
+	priority: number;
+	deadline: number | null;
+	steps: number | null;
+	agent?: AgentSpec | null;
+	stepMs?: number;
+	waitAfterStep?: number | null;
+	waitMs?: number | null;
+}
+
+export type TurnRequest =
+	| ({ kind: "application" } & Grant)
+	| ({ kind: "batch"; steps: number } & StepContext);
+
+export type StepResult = "completed" | "waiting" | "failed" | "finished" | "limited";
 
 /** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
 export type WakeHandler = (id: string, step: number) => boolean;
@@ -1021,7 +1042,16 @@ export class PiDurableRuntime {
 		return agent;
 	}
 
-	async advance(grant: Grant, recovering: boolean): Promise<Outcome | "retry" | "limited"> {
+	async advance(grant: TurnRequest, recovering: boolean): Promise<Outcome> {
+		if (grant.kind === "batch") {
+			const result = recovering ? await this.recoverStep(grant) : await this.runStep(grant);
+			switch (result) {
+				case "retry": case "limited": case "waiting": return { state: result };
+				case "failed": return { state: "failed", error: "Simulator step failed" };
+				case "finished": return { state: "completed", output: null };
+				case "completed": return grant.step === grant.steps ? { state: "completed", output: null } : { state: "ready" };
+			}
+		}
 		let agent: AgentSpec;
 		try {
 			agent = this.validateAgent(grant);
@@ -1032,7 +1062,7 @@ export class PiDurableRuntime {
 		const context = { id: grant.id, step: grant.step, steps: null, agent,
 			priority: grant.priority, deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
 		const result = recovering ? await this.recoverStep(context) : await this.runStep(context);
-		if (result === "retry" || result === "limited") return result;
+		if (result === "retry" || result === "limited") return { state: result };
 		if (result === "failed") return { state: "failed", error: (await this.adapter.state(grant.id))?.detail ?? "Pi Durable execution failed" };
 		if (result === "finished") {
 			const message = await this.adapter.lastAssistantMessage(grant.id);

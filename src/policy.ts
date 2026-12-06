@@ -29,11 +29,11 @@ export interface Reservation {
   maxPriority: number
 }
 
-export interface SchedulingPolicy {
-  /** `strict`: el menor número pasa primero. `ignore`: la prioridad no cuenta. `weighted`: turnos por tramo. */
-  priority: 'strict' | 'ignore' | 'weighted'
-  /** Tramos contiguos desde 0; el último llega a 100. Solo rigen con `priority: 'weighted'`. */
-  bands: Band[]
+type PriorityPolicy =
+  | { priority: 'strict' | 'ignore', bands: Band[] }
+  | { priority: 'weighted', bands: [Band, Band, ...Band[]] }
+
+export type SchedulingPolicy = PriorityPolicy & {
   /** Envejecimiento: cada tantos segundos en cola, la prioridad mejora un punto. 0 lo desactiva. */
   agingSeconds: number
   order: Criterion[]
@@ -63,7 +63,9 @@ const base: SchedulingPolicy = {
 }
 
 const recipe = (id: string, name: string, description: string, changes: Partial<SchedulingPolicy>): Recipe =>
-  ({ id, name, description, policy: { ...base, ...changes } })
+  ({ id, name, description, policy: parsePolicy(changes) })
+
+const maxEntries = 10
 
 /** Combinaciones con nombre. Las cuatro primeras equivalen a políticas comparadas en `validacion/sim.py`. */
 export const recipes: readonly Recipe[] = [
@@ -93,8 +95,6 @@ export const recipes: readonly Recipe[] = [
 
 export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze(recipes[0].policy)
 
-const fields = Object.keys(base)
-const maxEntries = 10
 
 function integer(name: string, value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
@@ -125,7 +125,7 @@ function list(name: string, value: unknown, keys: readonly string[]): Record<str
 export function parsePolicy(value: unknown): SchedulingPolicy {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RangeError('La política debe ser un objeto.')
   const input = { ...base, ...value as Record<string, unknown> }
-  const unknown = Object.keys(input).find(key => !fields.includes(key))
+  const unknown = Object.keys(input).find(key => !Object.hasOwn(base, key))
   if (unknown) throw new RangeError(`Campo de política desconocido: ${unknown}.`)
 
   const priority = oneOf('priority', input.priority, ['strict', 'ignore', 'weighted'] as const)
@@ -136,7 +136,8 @@ export function parsePolicy(value: unknown): SchedulingPolicy {
     throw new RangeError('Los tramos deben ir en orden creciente de prioridad.')
   }
   if (bands.length && bands[bands.length - 1].upTo !== 100) throw new RangeError('El último tramo debe llegar a 100.')
-  if (priority === 'weighted' && bands.length < 2) throw new RangeError('El reparto ponderado necesita al menos dos tramos.')
+  const [first, second, ...remaining] = bands
+  if (priority === 'weighted' && (!first || !second)) throw new RangeError('El reparto ponderado necesita al menos dos tramos.')
 
   if (!Array.isArray(input.order) || new Set(input.order).size !== input.order.length) {
     throw new RangeError('order debe ser una lista de criterios sin repetir.')
@@ -152,8 +153,11 @@ export function parsePolicy(value: unknown): SchedulingPolicy {
     throw new RangeError('Cada reserva debe usar un corte de prioridad distinto.')
   }
 
+  const priorityPolicy: PriorityPolicy = priority === 'weighted'
+    ? { priority, bands: [first, second, ...remaining] }
+    : { priority, bands }
   return {
-    priority, bands, order, reservations,
+    ...priorityPolicy, order, reservations,
     agingSeconds: integer('agingSeconds', input.agingSeconds, 0, 86400),
     preempt: input.preempt,
     quantum: integer('quantum', input.quantum, 0, 100),

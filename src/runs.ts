@@ -1,20 +1,27 @@
 // Each submission carries the input and the complete agent definition for Pi Durable.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+export interface AgentDefinition {
+  [key: string]: Json
+  model: { provider: string, modelId: string, [key: string]: Json }
+  instructions: string
+  tools: 'anotar'[]
+  skills: { instructions: string, [key: string]: Json }[]
+}
+
 export interface Submission {
   input: Json
-  agent: { [key: string]: Json }
+  agent: AgentDefinition
   /** 0 is most urgent, 100 is least urgent. Defaults to 50. */
   priority?: number
   deadlineAt?: string
 }
 
-export interface RunRecord {
-  id: string
-  status: 'queued' | 'running' | 'waiting' | 'cancelling' | 'finished' | 'failed' | 'cancelled'
-  priority: number
-  output?: Json
-  error?: string
-}
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'cancelling' | 'finished' | 'failed' | 'cancelled'
+export type RunRecord = { id: string, priority: number } & (
+  | { status: 'finished', output: Json }
+  | { status: 'failed', error: string }
+  | { status: Exclude<RunStatus, 'finished' | 'failed'> }
+)
 
 export interface Grant extends Submission {
   id: string
@@ -24,6 +31,8 @@ export interface Grant extends Submission {
 }
 
 export type Outcome =
+  | { state: 'retry' }
+  | { state: 'limited' }
   | { state: 'ready' | 'waiting', cacheExpiresAt?: number }
   | { state: 'completed', output: Json }
   | { state: 'failed', error: string }
@@ -31,7 +40,7 @@ export type Outcome =
 export class InvalidSubmission extends Error {}
 export class SubmissionConflict extends Error {}
 
-export function piAgent({ agent, input }: Submission) {
+function validateAgent(agent: Record<string, Json>): asserts agent is AgentDefinition {
   const { model, instructions, tools, skills } = agent
   if (!model || typeof model !== 'object' || Array.isArray(model) ||
       typeof model.provider !== 'string' || !model.provider || typeof model.modelId !== 'string' || !model.modelId) {
@@ -41,29 +50,32 @@ export function piAgent({ agent, input }: Submission) {
     throw new InvalidSubmission('Expected instructions, tools and skills in agent')
   }
   if (tools.some(tool => tool !== 'anotar')) throw new InvalidSubmission('Available tool: anotar')
-  const sections = skills.map(skill => {
+  for (const skill of skills) {
     if (!skill || typeof skill !== 'object' || Array.isArray(skill) || typeof skill.instructions !== 'string') {
       throw new InvalidSubmission('Each inline skill requires instructions')
     }
-    return skill.instructions
-  })
+  }
+}
+
+export function piAgent({ agent, input }: Submission) {
+  const { model, instructions, skills, tools } = agent
   const prompt = typeof input === 'string' ? input : JSON.stringify(input)
-  if (!prompt.trim()) throw new InvalidSubmission('Input must contain text')
   return { provider: model.provider, modelId: model.modelId, prompt,
-    instructions: [instructions, ...sections].join('\n\n'), tools: tools as string[] }
+    instructions: [instructions, ...skills.map(skill => skill.instructions)].join('\n\n'), tools }
 }
 
 export function parseSubmission(value: unknown): Submission & { priority: number } {
   if (!value || typeof value !== 'object') throw new InvalidSubmission('Expected a run object')
-  const body = value as Submission
+  const body = value as Record<string, Json>
   if (!Object.hasOwn(body, 'input') || body.input === undefined) throw new InvalidSubmission('Missing input')
   if (!body.agent || typeof body.agent !== 'object' || Array.isArray(body.agent)) throw new InvalidSubmission('Expected an agent definition')
   if (Object.keys(body).some(key => !['input', 'agent', 'priority', 'deadlineAt'].includes(key))) {
     throw new InvalidSubmission('Unknown submission field')
   }
-  piAgent(body)
+  validateAgent(body.agent)
+  if (typeof body.input === 'string' && !body.input.trim()) throw new InvalidSubmission('Input must contain text')
   const priority = body.priority === undefined ? 50 : body.priority
-  if (!Number.isInteger(priority) || priority < 0 || priority > 100) throw new InvalidSubmission('Priority must be an integer from 0 to 100')
+  if (typeof priority !== 'number' || !Number.isInteger(priority) || priority < 0 || priority > 100) throw new InvalidSubmission('Priority must be an integer from 0 to 100')
   const { deadlineAt } = body
   if (deadlineAt !== undefined && (typeof deadlineAt !== 'string' ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(deadlineAt) ||

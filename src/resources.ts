@@ -9,6 +9,8 @@ export interface ResourceTargets {
   minSlots?: number
 }
 
+export interface ResourceConfig extends ResourceTargets { maxSlots?: number }
+
 export type Resource = 'cpu' | 'memory'
 
 function cpuTimes() {

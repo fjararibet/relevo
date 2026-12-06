@@ -1,4 +1,4 @@
-import type {ResourceTargets} from './resources.ts';
+import type {ResourceConfig} from './resources.ts';
 import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
 import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
@@ -32,7 +32,7 @@ export interface Controls {
   policy(): {policy: SchedulingPolicy; recipes: readonly Recipe[]};
   /** Valida la política completa; lanza `RangeError` si no es válida. */
   setPolicy(policy: unknown): void;
-  setResourceTargets(config: ResourceTargets & {maxSlots?: number}): void;
+  setResourceTargets(config: ResourceConfig): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
   hold(id:string,pause:boolean):boolean;
