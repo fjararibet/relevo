@@ -75,7 +75,8 @@ export function coordinarTurnos(pi, api, onStatus) {
     // Registrar primero en espera permite recuperar el número antes de solicitar capacidad.
     const id = ctx.sessionManager.getSessionId();
     const suffix = id.length <= 110 ? " · #" + id : "";
-    const label = ("Pi · " + basename(ctx.cwd)).slice(0, 120 - suffix.length) + suffix;
+    const demoTitle = process.env.RELEVO_DEMO_INDEX !== undefined && ctx.sessionManager.getSessionName();
+    const label = (demoTitle || "Pi · " + basename(ctx.cwd)).slice(0, 120 - suffix.length) + suffix;
     session = await api("sessions", { client: "pi", label, priority: savedPriority(ctx) });
     signal.throwIfAborted();
     return api(path(session.id, "turn"), { turn: session.turn });
