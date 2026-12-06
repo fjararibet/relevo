@@ -50,10 +50,11 @@ export class HostCapacity {
   constructor(targets: ResourceTargets, occupied: number) {
     this.targets = Object.freeze({ ...targets })
     this.slots = Math.max(1, occupied, targets.minSlots ?? 0)
-    if (targets.targetCpuPercent !== undefined) this.previous = cpuTimes()
-    // La memoria se conoce al instante: si ya falta, el recorte no espera a la primera muestra.
+    // La memoria se conoce al instante: si ya falta, el recorte no espera a la primera muestra. La CPU necesita dos
+    // lecturas separadas, así que su referencia se toma después y la primera medición llega con la primera muestra.
     const pressure = this.measure()
     if (pressure) this.cut(pressure, occupied)
+    if (targets.targetCpuPercent !== undefined) this.previous = cpuTimes()
   }
 
   get enabled() {

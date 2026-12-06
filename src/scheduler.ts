@@ -217,7 +217,8 @@ export class Scheduler {
       this.sql('INSERT INTO scheduling_policy VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
       return
     }
-    const saved: unknown = JSON.parse(String(stored.config))
+    let saved: unknown
+    try { saved = JSON.parse(String(stored.config)) } catch { /* `upgradePolicy` restablece la política por defecto. */ }
     this.policy = upgradePolicy(saved)
     if (!isDeepStrictEqual(saved, this.policy)) {
       this.sql('UPDATE scheduling_policy SET config = ?, cursor = 0').run(JSON.stringify(this.policy))
@@ -361,7 +362,8 @@ export class Scheduler {
       queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
       resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
-        availableMemoryMiB: this.host.availableMemoryMiB, limitedBy: this.host.limitedBy },
+        availableMemoryMiB: this.host.availableMemoryMiB,
+        limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
       runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step,
         CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
@@ -463,14 +465,15 @@ export class Scheduler {
 
   /**
    * `ORDER BY` de la cola: el mismo orden que `rankKey`, con la llegada como último desempate. Con `aged`, cada
-   * ejecución compite con su prioridad mejorada por el tiempo que lleva esperando (`policy.agingSeconds`).
+   * ejecución compite con su prioridad mejorada en un punto entero por cada `policy.agingSeconds` de espera. Los
+   * puntos son enteros para que dos ejecuciones igual de envejecidas sigan desempatando por `order` y por llegada.
    */
   private queueOrder(now: number, aged = true): { sql: string, params: SqlValue[] } {
     const terms: string[] = []
     const params: SqlValue[] = []
     if (this.policy.priority !== 'ignore') {
       if (aged && this.policy.agingSeconds) {
-        terms.push('max(0, priority - (? - coalesce(queuedAt, ?)) / ?)')
+        terms.push('max(0, priority - max(0, CAST((? - coalesce(queuedAt, ?)) / ? AS INTEGER)))')
         params.push(now, now, this.policy.agingSeconds * 1000)
       } else terms.push('priority')
     }

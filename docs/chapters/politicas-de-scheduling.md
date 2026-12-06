@@ -58,7 +58,7 @@ curl -s http://127.0.0.1:3000/api/policy \
   -d '{"resume":"tail","maxPreemptions":3,"reservations":[{"slots":1,"maxPriority":49}]}'
 ```
 
-La política nueva rige desde la siguiente concesión. Los pasos en curso conservan su cupo. La política se guarda en SQLite y sobrevive al reinicio. Una base con el formato anterior se convierte al abrirse: urgente pasa a 0, de fondo a 100 y el corte entre ambas queda en 49.
+La política nueva rige desde la siguiente concesión. Los pasos en curso conservan su cupo. La política se guarda en SQLite y sobrevive al reinicio. Una base con el formato anterior se convierte al abrirse: urgente pasa a 0, de fondo a 100 y el corte entre ambas queda en 49. La conversión reinicia el ciclo del reparto ponderado, y una ejecución que tenía un cupo al cerrarse la base anterior vuelve al final de su prioridad.
 
 ## Recetas
 
@@ -101,11 +101,11 @@ Las cuatro primeras equivalen a políticas que compara el simulador `validacion/
 
 SQLite guarda el cursor junto con la concesión. Cambiar `priority` o `bands` inicia un ciclo nuevo. Cambiar cualquier otro campo conserva la posición.
 
-Ejemplo con un cupo, la receta `weighted` recién aplicada, seis ejecuciones de prioridad 0 con un paso (U1 a U6) y una de prioridad 100 con tres pasos (F): el orden de los pasos es U1, U2, U3, U4, F, U5, U6, F, F.
+Ejemplo con un cupo, la receta `weighted` recién aplicada y todas las ejecuciones en cola antes de la primera concesión: seis ejecuciones de prioridad 0 con un paso (U1 a U6) y una de prioridad 100 con tres pasos (F): el orden de los pasos es U1, U2, U3, U4, F, U5, U6, F, F.
 
 ### Envejecimiento
 
-Con `agingSeconds` mayor que cero, una ejecución en cola compite como si su prioridad mejorara un punto por cada `agingSeconds` segundos de espera, hasta llegar a 0.
+Con `agingSeconds` mayor que cero, una ejecución en cola compite como si su prioridad mejorara un punto por cada `agingSeconds` segundos completos de espera, hasta llegar a 0. Dos ejecuciones con los mismos puntos siguen desempatando por `order` y por llegada.
 
 - El tiempo se cuenta desde la última entrada en la cola: al llegar, al despertar o al ceder. Al recibir un cupo, la ejecución vuelve a competir con su número propio.
 - Solo cambia el orden de la cola. El número guardado, el tramo del reparto ponderado y el corte de las reservas usan siempre la prioridad propia.

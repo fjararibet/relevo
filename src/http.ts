@@ -115,6 +115,7 @@ export function createHttp(controls: Controls) {
           return json(200, {ok:true});
         }
         if (route === '/api/limit') {
+          if (Object.keys(input).some(key => key !== 'limit')) throw new RequestError(400, 'Solo se admite el campo limit.');
           controls.setLimit(integer(input.limit, 'limit', 0, 64));
           return json(200, {ok:true});
         }

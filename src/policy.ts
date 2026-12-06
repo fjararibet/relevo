@@ -108,11 +108,13 @@ function oneOf<T extends string>(name: string, value: unknown, options: readonly
   return value as T
 }
 
-function list(name: string, value: unknown): Record<string, unknown>[] {
+function list(name: string, value: unknown, keys: readonly string[]): Record<string, unknown>[] {
   if (!Array.isArray(value) || value.length > maxEntries ||
       value.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
     throw new RangeError(`${name} debe ser una lista de hasta ${maxEntries} objetos.`)
   }
+  const unknown = value.flatMap(item => Object.keys(item)).find(key => !keys.includes(key))
+  if (unknown) throw new RangeError(`Campo desconocido en ${name}: ${unknown}.`)
   return value
 }
 
@@ -127,7 +129,7 @@ export function parsePolicy(value: unknown): SchedulingPolicy {
   if (unknown) throw new RangeError(`Campo de política desconocido: ${unknown}.`)
 
   const priority = oneOf('priority', input.priority, ['strict', 'ignore', 'weighted'] as const)
-  const bands = list('bands', input.bands).map(band => ({
+  const bands = list('bands', input.bands, ['upTo', 'turns']).map(band => ({
     upTo: integer('bands.upTo', band.upTo, 0, 100), turns: integer('bands.turns', band.turns, 1, 1000),
   }))
   if (bands.some((band, i) => i > 0 && band.upTo <= bands[i - 1].upTo)) {
@@ -142,7 +144,7 @@ export function parsePolicy(value: unknown): SchedulingPolicy {
   const order = input.order.map(criterion => oneOf('order', criterion, criteria))
 
   if (typeof input.preempt !== 'boolean') throw new RangeError('preempt debe ser true o false.')
-  const reservations = list('reservations', input.reservations).map(reservation => ({
+  const reservations = list('reservations', input.reservations, ['slots', 'maxPriority']).map(reservation => ({
     slots: integer('reservations.slots', reservation.slots, 1, 64),
     maxPriority: integer('reservations.maxPriority', reservation.maxPriority, 0, 99),
   }))
@@ -173,7 +175,7 @@ export function upgradePolicy(stored: unknown): SchedulingPolicy {
       priority: old.mode === 'weighted' ? 'weighted' : 'strict',
       bands: [{ upTo: 49, turns: old.urgentWeight }, { upTo: 100, turns: old.backgroundWeight }],
       order: old.order === 'deadline' || old.order === 'cache' ? [old.order, 'arrival'] : ['arrival'],
-      quantum: old.quantum,
+      quantum: Math.min(100, Number(old.quantum) || 0),
       reservations: reserved > 0 ? [{ slots: Math.min(64, reserved), maxPriority: 49 }] : [],
     })
   } catch {
