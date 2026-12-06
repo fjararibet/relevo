@@ -9,9 +9,6 @@ const timeFormat = new Intl.DateTimeFormat("es", {
 });
 const numberFormat = new Intl.NumberFormat("es");
 const queueShown = 200;
-const criterionLabels = {
-  arrival: "Llegada", deadline: "Vencimiento más próximo", cache: "Caché que vence antes", leastSteps: "Menos pasos hechos",
-};
 const targetNames = ["targetCpuPercent", "minAvailableMemoryMiB", "minSlots"];
 const labels = new Map(Object.entries({
   yield: "Cedió el cupo", resume: "Reanudada", wait: "En espera", wake: "Despertada",
@@ -29,11 +26,11 @@ const labels = new Map(Object.entries({
 
 let state;
 let runPriority = new Map(); // prioridad por id de ejecución, para el historial
-let recipes; // llegan del servidor con la primera respuesta
 let limitEdited = false;
 let policyEdited = false;
 let resourcesEdited = false;
-const policyForm = byId("policy-form");
+// El editor de la política vive en `politica.js`, compartido con Ciruela.
+const policyEditor = PolicyEditor.create(byId("policy-form"), { onEdit: () => { policyEdited = true; } });
 const resourcesForm = byId("resources-form");
 let pollTimer;
 let polling = false;
@@ -115,7 +112,7 @@ function renderState(snapshot) {
   if (!resourcesEdited) {
     for (const name of targetNames) resourcesForm.elements[name].value = state.resources[name] ?? (name === "minSlots" ? 0 : "");
   }
-  if (!policyEdited && renderChanged("policy", state.policy)) fillPolicy(state.policy);
+  if (!policyEdited && renderChanged("policy", state.policy)) policyEditor.fill(state.policy);
   renderQueue(state.queue);
   renderPage("events");
   renderPage("runs");
@@ -150,7 +147,7 @@ async function refresh() {
   }
   polling = true;
   try {
-    if (!recipes) loadRecipes((await request("policy")).recipes);
+    if (!policyEditor.recipes) policyEditor.loadRecipes((await request("policy")).recipes);
     renderState(await request("state"));
     connection(true);
   } catch {
@@ -536,180 +533,10 @@ byId("prompt").addEventListener("keydown", (event) => {
 refresh();
 
 // ---------------------------------------------------------------------------------------------------------------
-// Política de scheduling: recetas del servidor y un grupo de campos por decisión
+// Política de scheduling: el editor está en `politica.js`; aquí solo se envía y se compara
 // ---------------------------------------------------------------------------------------------------------------
 
-const recipeSelect = byId("recipe");
-const bandsEditor = byId("bands-editor");
-const orderList = byId("order");
-const orderItems = new Map();
-
-/** Filas editables de números con texto intercalado: «[N] cupos solo para prioridad [X] o menor · Quitar». */
-function rowEditor(container, addButton, parts) {
-  function add(values = {}) {
-    const row = element("div", { className: "row" });
-    for (const part of parts) {
-      if (typeof part === "string") {
-        row.append(element("span", { textContent: part }));
-        continue;
-      }
-      const input = element("input", { type: "number", min: part.min, max: part.max, step: 1, required: true, value: values[part.key] ?? "" });
-      input.dataset.key = part.key;
-      input.setAttribute("aria-label", part.label);
-      row.append(input);
-    }
-    const remove = element("button", { type: "button", className: "link quiet", textContent: "Quitar" });
-    remove.addEventListener("click", () => {
-      const neighbour = row.nextElementSibling ?? row.previousElementSibling;
-      row.remove();
-      (neighbour?.querySelector("input") ?? addButton).focus();
-      policyChanged();
-    });
-    row.append(remove);
-    container.append(row);
-    return row;
-  }
-  addButton.addEventListener("click", () => {
-    add().querySelector("input").focus();
-    policyChanged();
-  });
-  return {
-    set(list) {
-      container.replaceChildren();
-      list.forEach(add);
-    },
-    read: () => [...container.children].map((row) => Object.fromEntries(
-      [...row.querySelectorAll("input")].map((input) => [input.dataset.key, numeric(input)]))),
-  };
-}
-
-// Un campo vacío no es un 0: viaja como `null` y el servidor lo rechaza con su mensaje.
-function numeric(input) {
-  return input.value === "" ? NaN : Number(input.value);
-}
-
-const bands = rowEditor(byId("bands"), byId("add-band"), [
-  "Hasta prioridad", { key: "upTo", label: "Hasta prioridad", min: 0, max: 100 },
-  "con", { key: "turns", label: "Turnos por ciclo", min: 1, max: 1000 }, "turnos por ciclo",
-]);
-const reservations = rowEditor(byId("reservations"), byId("add-reservation"), [
-  { key: "slots", label: "Cupos reservados", min: 1, max: 64 }, "cupos solo para prioridad",
-  { key: "maxPriority", label: "Prioridad máxima de la reserva", min: 0, max: 99 }, "o menor",
-]);
-
-function orderItem(criterion) {
-  let item = orderItems.get(criterion);
-  if (item) return item;
-  const name = criterionLabels[criterion] ?? criterion;
-  const buttons = [["Subir ", "↑", -1], ["Bajar ", "↓", 1]].map(([action, text, offset]) => {
-    const button = element("button", { type: "button", textContent: text });
-    button.setAttribute("aria-label", action + name);
-    button.addEventListener("click", () => {
-      // Se mueve el vecino, no esta fila: así el botón pulsado conserva el foco.
-      if (offset < 0) item.after(item.previousElementSibling);
-      else item.before(item.nextElementSibling);
-      policyChanged();
-      if (button.disabled) buttons.find((other) => !other.disabled)?.focus();
-      const position = [...orderList.children].indexOf(item) + 1;
-      byId("order-status").textContent = name + ": posición " + position + " de " + orderList.children.length + ".";
-    });
-    return button;
-  });
-  item = element("li", {}, [
-    element("label", { className: "toggle" }, [element("input", { type: "checkbox", value: criterion }), name]),
-    ...buttons,
-  ]);
-  orderItems.set(criterion, item);
-  return item;
-}
-
-function readPolicy() {
-  const fields = policyForm.elements;
-  return {
-    priority: fields.priority.value,
-    bands: fields.priority.value === "weighted" ? bands.read() : [],
-    agingSeconds: numeric(fields.agingSeconds),
-    order: [...orderList.querySelectorAll("input:checked")].map((input) => input.value),
-    preempt: fields.preempt.checked,
-    quantum: numeric(fields.quantum),
-    maxPreemptions: numeric(fields.maxPreemptions),
-    resume: fields.resume.value,
-    reservations: reservations.read(),
-  };
-}
-
-/** Receta equivalente a la política: ignora lo que no rige (tramos sin reparto ponderado, criterios tras la llegada). */
-function matchRecipe(policy) {
-  const key = (p) => {
-    const arrival = p.order.indexOf("arrival");
-    return JSON.stringify([
-      p.priority, p.priority === "weighted" ? p.bands.map((band) => [band.upTo, band.turns]) : [], p.agingSeconds,
-      arrival === -1 ? p.order : p.order.slice(0, arrival), p.preempt, p.quantum, p.maxPreemptions, p.resume,
-      p.reservations.map((reservation) => [reservation.slots, reservation.maxPriority]),
-    ]);
-  };
-  const wanted = key(policy);
-  return (recipes ?? []).find((recipe) => key(recipe.policy) === wanted);
-}
-
-/** Ajusta lo que depende de los campos: tramos visibles, campos sin efecto, botones del orden y receta mostrada. */
-function syncPolicy() {
-  const fields = policyForm.elements;
-  bandsEditor.hidden = bandsEditor.disabled = fields.priority.value !== "weighted";
-  fields.quantum.disabled = fields.maxPreemptions.disabled = !fields.preempt.checked;
-  let applies = true;
-  const items = [...orderList.children];
-  items.forEach((item, index) => {
-    const box = item.querySelector("input");
-    item.classList.toggle("unused", !(box.checked && applies));
-    if (box.checked && box.value === "arrival") applies = false;
-    const [up, down] = item.querySelectorAll("button");
-    up.disabled = index === 0;
-    down.disabled = index === items.length - 1;
-  });
-  const recipe = matchRecipe(readPolicy());
-  recipeSelect.value = recipe?.id ?? "";
-  byId("recipe-description").textContent = recipe?.description ?? "Combinación propia: no coincide con ninguna receta.";
-}
-
-function fillPolicy(policy) {
-  const fields = policyForm.elements;
-  for (const name of ["priority", "agingSeconds", "quantum", "maxPreemptions", "resume"]) fields[name].value = policy[name];
-  fields.preempt.checked = policy.preempt;
-  bands.set(policy.bands);
-  reservations.set(policy.reservations);
-  // Primero los criterios incluidos, en su orden; después el resto, sin marcar.
-  for (const criterion of [...policy.order, ...Object.keys(criterionLabels).filter((c) => !policy.order.includes(c))]) {
-    const item = orderItem(criterion);
-    item.querySelector("input").checked = policy.order.includes(criterion);
-    orderList.append(item);
-  }
-  syncPolicy();
-}
-
-function policyChanged() {
-  policyEdited = true;
-  syncPolicy();
-}
-
-function loadRecipes(list) {
-  recipes = list;
-  recipeSelect.append(...recipes.map((recipe) => element("option", { value: recipe.id, textContent: recipe.name })));
-}
-
-policyForm.addEventListener("input", (event) => {
-  if (event.target === recipeSelect) {
-    policyEdited = true;
-    fillPolicy(recipes.find((recipe) => recipe.id === recipeSelect.value).policy);
-    return;
-  }
-  // Al pasar a ponderada sin tramos, parte de los de la receta ponderada del servidor.
-  if (event.target === policyForm.elements.priority && event.target.value === "weighted" && !byId("bands").children.length) {
-    bands.set(recipes.find((recipe) => recipe.policy.priority === "weighted")?.policy.bands ?? []);
-  }
-  policyChanged();
-});
-bindForm("policy-form", "policy", readPolicy, () => {
+bindForm("policy-form", "policy", policyEditor.read, () => {
   policyEdited = false;
   lastRender.delete("policy"); // el próximo sondeo vuelve a cargar la política vigente
   return "Política actualizada.";
@@ -767,7 +594,7 @@ byId("scenario").addEventListener("click", async event => {
       if (runs.some(r => ["cancelled", "failed"].includes(r.status))) throw new Error("Una ejecución no completó el escenario.");
       if (runs.every(r => r.status === "finished")) {
         const item = document.createElement("li");
-        item.textContent = [matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
+        item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
           scenarioMetrics(current.events, background, urgent)].join(" · ");
         byId("scenario-results").prepend(item);
         status.textContent = "Escenario completado.";

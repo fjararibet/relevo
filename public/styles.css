@@ -125,7 +125,7 @@ legend { padding: 0 6px; font-weight: 700; color: var(--label); }
 .queue-content, .empty { color: var(--muted); font-size: .9rem; }
 .queue-content { margin-top: 12px; max-height: 16rem; overflow: auto; }
 .queue-content ol { padding-left: 2.8em; margin: 0; }
-.queue-content li { padding-block: 3px; overflow-wrap: anywhere; }
+.queue-content li { position: relative; padding-block: 3px; overflow-wrap: anywhere; }
 .queue-content .chip { justify-content: center; min-width: 2.9em; margin-right: 8px; background: #fff; color: var(--label); font-variant-numeric: tabular-nums; }
 .queue-content p { margin-top: 6px; padding-left: 2.8em; }
 
