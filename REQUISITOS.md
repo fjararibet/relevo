@@ -23,8 +23,10 @@ El MVP debe atender solicitudes urgentes en una sola máquina y aprovechar la ca
 5. Permitir un plazo por ejecución. Al vencer, solicitar la cancelación del paso activo, impedir nuevos pasos y liberar el cupo cuando cese la actividad.
 6. Ofrecer una página web local para ajustar el límite de cupos y lanzar lotes de agentes de prueba mientras otros siguen en curso. Para cada lote se podrán elegir cantidad, prioridad, plazo y número de pasos.
 7. Mostrar en la página los cupos ocupados y disponibles, la cola por prioridad y un historial en vivo que identifique qué ejecución inicia cada paso, cede un cupo, se reanuda o termina.
+8. Cada lote puede usar un modelo real autenticado con API key o con sesión de suscripción, si el proveedor lo permite. Las credenciales quedan fuera del repositorio y del estado durable. Un límite de uso del proveedor es una espera durable, no un fallo.
 
 ## Aceptación
 
 - Desde la página, configurar un cupo, lanzar un agente de fondo de dos pasos y lanzar uno urgente durante el primer paso. El historial debe mostrar que el urgente obtiene el cupo antes del segundo paso de fondo y que, al terminar, el de fondo se reanuda en ese segundo paso.
 - Con 1.000 ejecuciones en espera durable, todos los cupos deben quedar disponibles. Tras reiniciar y despertar una ejecución, solo esa debe volver a competir por un cupo.
+- Con API key y con sesión de ChatGPT, un agente real termina tras reiniciar el servidor a mitad de ejecución, sin volver a iniciar sesión.

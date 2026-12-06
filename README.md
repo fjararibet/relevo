@@ -15,6 +15,14 @@ npm start
 
 Por defecto el servidor escucha en `0.0.0.0:3000`. En la misma máquina, abrir la dirección local que imprime el servidor. Desde otro equipo de la red, abrir `http://<IP-del-servidor>:3000`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
 
+## Agentes con modelos reales
+
+En «Nuevo agente», el botón del modelo abre un selector con búsqueda, como en T3 Code. Arriba aparecen los modelos de los proveedores conectados y, al final, los que faltan conectar: «Conectar» pide una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o permite iniciar sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza.
+
+Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Durable solo guarda el nombre del modelo, así que se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
+
+Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si siguen, o si el proveedor informa un límite de uso del plan, la ejecución queda en espera durable con retroceso exponencial (30 s a 15 min), libera su cupo y repite el paso al despertar. «Despertar» en «Ejecuciones» adelanta el reintento.
+
 ## Observar la preempción
 
 1. Ajustar el límite a **1**.
