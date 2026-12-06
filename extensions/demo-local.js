@@ -3,7 +3,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { setImmediate as yieldCPU } from "node:timers/promises";
-import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 
 export default function demoLocal(pi) {
   const tasks = JSON.parse(readFileSync(new URL("./demo.json", import.meta.url), "utf8"));
@@ -22,16 +23,22 @@ export default function demoLocal(pi) {
           stream.push({ type: "start", partial: msg });
           stream.push({ type: "text_start", contentIndex: 0, partial: msg });
           const memory = Buffer.alloc(mib * 1024 * 1024, Number(process.env.RELEVO_DEMO_INDEX) + 1);
-          const hash = createHash(algorithm === "deflate" ? "sha256" : algorithm);
-          for (let pass = 0; pass < passes; pass++) {
-            for (let offset = 0; offset < memory.length; offset += 1024 * 1024) {
-              options?.signal?.throwIfAborted();
-              const chunk = memory.subarray(offset, offset + 1024 * 1024);
-              hash.update(algorithm === "deflate" ? deflateRawSync(chunk) : chunk);
-              await yieldCPU();
+          const marker = join(process.env.RELEVO_LIVE_DIR, "continuo");
+          let cycle = 0, text;
+          do {
+            const hash = createHash(algorithm === "deflate" ? "sha256" : algorithm);
+            for (let pass = 0; pass < passes; pass++) {
+              for (let offset = 0; offset < memory.length; offset += 1024 * 1024) {
+                options?.signal?.throwIfAborted();
+                const chunk = memory.subarray(offset, offset + 1024 * 1024);
+                hash.update(algorithm === "deflate" ? deflateRawSync(chunk) : chunk);
+                await yieldCPU();
+              }
             }
-          }
-          const text = name + " · " + passes + " pasadas por " + mib + " MiB · " + hash.digest("hex");
+            cycle++;
+            text = name + " · ciclo " + cycle + " completado · " + passes + " pasadas por " + mib + " MiB · " + hash.digest("hex");
+            pi.events.emit("relevo:demo-progress", text);
+          } while (existsSync(marker));
           msg.content[0].text = text;
           stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: msg });
           stream.push({ type: "text_end", contentIndex: 0, content: text, partial: msg });

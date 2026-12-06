@@ -35,6 +35,9 @@ export function publicarActividad(pi, dir, owns) {
     } catch { /* La vista es opcional durante el trabajo. */ }
   }
   function schedule() { timer ??= setTimeout(publish, 150); }
+  if (process.env.RELEVO_DEMO_INDEX !== undefined) {
+    pi.events.on("relevo:demo-progress", text => { message = text; schedule(); });
+  }
   pi.on("message_update", (event, ctx) => {
     if (!owns(ctx) || event.message.role !== "assistant") return;
     message = content(event.message.content).slice(-8000);
