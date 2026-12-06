@@ -1,5 +1,6 @@
 import {isLoopback, loadAccess} from './access.ts';
 import {createHostMonitor} from './resources.ts';
+import {exampleTitle, samples} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -38,7 +39,6 @@ await runtime.connect((id, step) => {
 });
 // Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
 if (process.env.SAMPLE_FLEET === '1') {
-  const {samples} = await import('./sample-work.ts');
   const known = new Set(scheduler.snapshot().runs.map(run => run.title));
   for (const item of samples) {
     if (known.has(item.title)) continue;
@@ -58,7 +58,12 @@ const server = createHttp({
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
   setLimit: n => scheduler.setLimit(n),
-  batch: async ({model, prompt, ...input}) => {
+  batch: async ({model, prompt, sample, ...input}) => {
+    if (sample !== undefined) {
+      const title = exampleTitle(sample);
+      if (!title) throw new RangeError('Caso de ejemplo desconocido.');
+      return scheduler.batch({...input, agent: {provider: 'sim', modelId: 'sim-1', prompt: title}});
+    }
     if (model === undefined) return scheduler.batch(input);
     const ref = await credentials.validarModelo(model);
     return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? ''}});

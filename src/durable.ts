@@ -131,7 +131,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { num, obj, str } from "@earendil-works/pi-schema";
-import {samples,conclusion} from "./sample-work.ts";
+import { conclusion, evidence, exampleFor } from "./sample-work.ts";
 import { esLimiteDeUso } from "./limites.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -344,15 +344,15 @@ export function simProvider(timeScale = 1): Provider {
 			const input = context.messages.findLast(message => message.role === "user");
 			return fauxAssistantMessage(input ? messageText(input) : "");
 		}
-		// Casos de ejemplo de la flota: consulta el registro, anota la conclusión y responde.
+		// Casos de ejemplo: consulta sus registros, anota la conclusión y responde.
 		const first = context.messages.find(m => m.role === "user");
-		const record = first && samples.find(r => r.title === messageText(first));
-		if (record) {
+		const example = first && exampleFor(messageText(first));
+		if (example) {
 			await sleep(1100 * timeScale, options?.signal);
 			const n = context.messages.filter(m => m.role === "toolResult").length;
-			if (n === 0) return fauxAssistantMessage(fauxToolCall("consultar_registro", { referencia: record.id }, { id: "registro_1" }), { stopReason: "toolUse" });
-			if (n === 1) return fauxAssistantMessage(fauxToolCall("anotar", { texto: conclusion(record.id) }, { id: "nota_2" }), { stopReason: "toolUse" });
-			return fauxAssistantMessage(conclusion(record.id));
+			if (n < example.lookups.length) return fauxAssistantMessage(fauxToolCall("consultar_registro", { referencia: example.lookups[n] }, { id: `registro_${n + 1}` }), { stopReason: "toolUse" });
+			if (n === example.lookups.length) return fauxAssistantMessage(fauxToolCall("anotar", { texto: conclusion(example.id) }, { id: `nota_${n + 1}` }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(conclusion(example.id));
 		}
 		const spec = specFromContext(context.messages);
 		const step = 2 * context.messages.filter((m) => m.role === "assistant").length + 1;
@@ -1268,7 +1268,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		return external ? `efecto externo del paso ${args.step}` : `paso ${args.step}: ${args.ms} ms`;
 	};
 	/** Herramienta de los agentes reales: guarda un avance en la conversación. Sin efectos externos. */
-	const consultar = gatedTool("consultar_registro","Consulta un registro ficticio del conjunto de ejemplo.",obj({ referencia:str() }),true,async ({referencia})=>JSON.stringify(samples.find(r=>r.id===referencia)?.evidence??{error:"Sin registro"}));
+	const consultar = gatedTool("consultar_registro","Consulta un registro ficticio del conjunto de ejemplo.",obj({ referencia:str() }),true,async ({referencia})=>JSON.stringify(evidence(referencia)??{error:"Sin registro"}));
 	const anotar = gatedTool("anotar", "Registra un avance intermedio del trabajo.", obj({ texto: str() }), true, async ({ texto }: { texto: string }) => `Anotado: ${texto}`);
 
 	/**

@@ -19,6 +19,8 @@ export interface Batch {
   /** `proveedor/modelo`; sin él, el agente simulado. */
   model?: string;
   prompt?: string;
+  /** Identificador de un caso de ejemplo local, que corre con el modelo simulado. Excluye a `model`. */
+  sample?: string;
 }
 
 export interface Controls {
@@ -169,8 +171,11 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
             : integer(input.priority, 'priority', 0, 100);
           const steps = integer(input.steps, 'steps', 1, 100);
           if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
-          let agent: Pick<Batch, 'model' | 'prompt'> = {};
-          if (input.model != null) {
+          let agent: Pick<Batch, 'model' | 'prompt' | 'sample'> = {};
+          if (input.sample != null) {
+            if (typeof input.sample !== 'string' || input.model != null) throw new RequestError(400, 'Indica un caso de ejemplo o un modelo, no ambos.');
+            agent = {sample: input.sample};
+          } else if (input.model != null) {
             if (typeof input.model !== 'string') throw new RequestError(400, 'Modelo inválido.');
             if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 20000) {
               throw new RequestError(400, 'Escribe la instrucción del agente (hasta 20.000 caracteres).');
