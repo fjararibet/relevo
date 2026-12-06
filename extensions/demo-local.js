@@ -1,6 +1,6 @@
 // Proveedor local exclusivo de los hijos de /demo: un turno de Pi, con carga reproducible.
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { setImmediate as yieldCPU } from "node:timers/promises";
 import { join } from "node:path";
@@ -22,7 +22,18 @@ export default function demoLocal(pi) {
         try {
           stream.push({ type: "start", partial: msg });
           stream.push({ type: "text_start", contentIndex: 0, partial: msg });
-          const memory = Buffer.alloc(mib * 1024 * 1024, Number(process.env.RELEVO_DEMO_INDEX) + 1);
+          // Datos reproducibles con páginas distintas para que la compresión de RAM
+          // del sistema no reduzca el conjunto de trabajo a unas pocas páginas.
+          const memory = Buffer.allocUnsafe(mib * 1024 * 1024);
+          const block = Buffer.alloc(1024 * 1024);
+          const seed = Buffer.alloc(32, Number(process.env.RELEVO_DEMO_INDEX) + 1);
+          const generator = createCipheriv("aes-256-ctr", seed, Buffer.alloc(16));
+          for (let offset = 0; offset < memory.length; offset += block.length) {
+            options?.signal?.throwIfAborted();
+            generator.update(block).copy(memory, offset);
+            await yieldCPU();
+          }
+          generator.final();
           const marker = join(process.env.RELEVO_LIVE_DIR, "continuo");
           let cycle = 0, text;
           do {
