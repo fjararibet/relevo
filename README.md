@@ -29,6 +29,12 @@ HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm start
 
 Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambiar la política y gestionar las credenciales de los proveedores. Al escuchar en la red sin clave, el servidor lo avisa al arrancar.
 
+## Panel Relevo en Pi
+
+Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
+
+Usa ↑↓ para elegir un ajuste y ←→ para mover el slider de cupos eco. Enter aplica el cambio y Esc descarta la selección. **Volver al modo normal** retira el techo temporal. Los límites se aplican a las ejecuciones gestionadas por el servidor. La coordinación automática de turnos de Pi está descrita en el [plan de la extensión](docs/producto/EXTENSION-PI.md).
+
 ## Agentes con modelos reales
 
 En «Nuevo agente», el botón del modelo abre un selector con búsqueda, como en T3 Code. Arriba aparecen los modelos de los proveedores conectados y, al final, los que faltan conectar: «Conectar» pide una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o permite iniciar sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza.

@@ -57,6 +57,7 @@ const server = createHttp({
   policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
+  setEcoLimit: n => scheduler.setEcoLimit(n),
   setLimit: n => scheduler.setLimit(n),
   batch: async ({model, prompt, sample, ...input}) => {
     if (sample !== undefined) {
