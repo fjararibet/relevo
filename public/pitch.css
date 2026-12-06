@@ -62,14 +62,15 @@ strong { font-weight: 800; }
 
 /* El relevo animado: la traza completa está a la vista desde el principio y una línea vertical, el tiempo, la
    recorre en 8 segundos. A su paso llega lo urgente, entran sus tres pasos y el titular se enciende palabra por
-   palabra, cada una con su color. Los retardos son la posición en la traza (33, 40, 47, 54 y 61 %) por 8 s, más .6 s. */
+   palabra, cada una con su color. Los retardos son la posición en la traza (33, 40, 47, 54 y 61 %) por 8 s, más .6 s.
+   No termina: las filas se apagan a los 10 s («vuelta») y pitch.js vuelve a poner la clase «gira». */
 .verbos [data-verbo="guarda"] { color: var(--ocre); }
 .verbos [data-verbo="releva"] { color: var(--burdeos); }
 .verbos [data-verbo="retoma"] { color: var(--verde); }
-.escena.en .verbos span { animation: encender .5s backwards; }
-.escena.en .verbos [data-verbo="guarda"] { animation-delay: 3.8s; }
-.escena.en .verbos [data-verbo="releva"] { animation-delay: 4.1s; }
-.escena.en .verbos [data-verbo="retoma"] { animation-delay: 5.5s; }
+.escena.gira .verbos span { animation: encender .5s backwards; }
+.escena.gira .verbos [data-verbo="guarda"] { animation-delay: 3.8s; }
+.escena.gira .verbos [data-verbo="releva"] { animation-delay: 4.1s; }
+.escena.gira .verbos [data-verbo="retoma"] { animation-delay: 5.5s; }
 @keyframes encender { from { color: var(--regla); } }
 .traza { position: relative; display: grid; gap: 22px; margin-top: 110px; }
 .traza .fila-nombre { font-size: 30px; line-height: 120px; font-weight: 700; }
@@ -79,13 +80,15 @@ strong { font-weight: 800; }
 .traza .tag.arriba { top: auto; bottom: calc(100% + 12px); }
 .tag.chip { padding: 2px 14px; background: var(--burdeos); font-weight: 700; color: var(--papel); }
 .cursor { position: absolute; z-index: 2; top: -16px; bottom: 28px; left: 100%; border-left: 4px solid var(--burdeos); opacity: 0; }
-.escena.en .cursor { animation: recorrer 8s linear .6s backwards; }
+.escena.gira .cursor { animation: recorrer 8s linear .6s backwards; }
 @keyframes recorrer { from { left: 270px; opacity: 1; } 96% { opacity: 1; } to { left: 100%; opacity: 0; } }
-.escena.en .traza .chip { animation: aparece .3s 3.24s backwards; }
-.escena.en .traza .seg.urgente { animation: entrar .35s var(--suave) calc(3.8s + var(--i) * .56s) backwards; }
-.escena.en .traza .tag.guardado { animation: aparece .3s 3.8s backwards; }
-.escena.en .traza .tag.bien { animation: aparece .3s 5.5s backwards; }
+.escena.gira .traza .chip { animation: aparece .3s 3.24s backwards; }
+.escena.gira .traza .seg.urgente { animation: entrar .35s var(--suave) calc(3.8s + var(--i) * .56s) backwards; }
+.escena.gira .traza .tag.guardado { animation: aparece .3s 3.8s backwards; }
+.escena.gira .traza .tag.bien { animation: aparece .3s 5.5s backwards; }
 @keyframes entrar { from { opacity: 0; transform: translateY(-40px); } }
+.escena.gira .traza .fila { animation: vuelta 10s both; }
+@keyframes vuelta { 0%, 100% { opacity: 0; } 4%, 96% { opacity: 1; } }
 #demo h1 { margin-top: 220px; }
 #demo h1::after { content: none; }
 a { pointer-events: auto; color: var(--burdeos); text-decoration-thickness: 6px; text-underline-offset: 14px; }
@@ -176,9 +179,9 @@ a { pointer-events: auto; color: var(--burdeos); text-decoration-thickness: 6px;
 .cifras p > span { display: block; margin-top: 22px; font-size: 28px; line-height: 1.32; }
 .cifras small { display: block; margin-top: 12px; font-size: 20px; color: var(--gris); }
 
-/* La parte difícil: el agente pausado baja del cupo al disco (23 KB) y vuelve al cupo (1,47 ms). Se dibuja en un
-   tablero de 544 px de ancho y se agranda entero. */
-.prueba { width: 544px; margin: 110px 0 0; transform: scale(1.75); transform-origin: 0 0; }
+/* La parte difícil: el agente pausado baja del cupo al disco (23 KB), vuelve al cupo (1,47 ms) y sigue con sus
+   pasos, uno por segundo, hasta el 13. Se dibuja en un tablero de 976 px de ancho y se agranda entero. */
+.prueba { width: 976px; margin: 110px 0 0; transform: scale(1.75); transform-origin: 0 0; }
 .tabla { position: relative; height: 320px; border-bottom: 3px dashed var(--ocre); }
 .tabla::before { content: ""; position: absolute; left: 0; right: 0; top: 160px; border-top: 3px solid var(--regla); }
 .tabla .b {
@@ -191,14 +194,17 @@ a { pointer-events: auto; color: var(--burdeos); text-decoration-thickness: 6px;
 .carril.arriba { top: 4px; }
 .carril.abajo { top: 166px; color: var(--ocre); }
 .dato { position: absolute; left: 172px; font-size: 56px; line-height: 1; font-weight: 800; letter-spacing: -.045em; word-spacing: -.22em; white-space: nowrap; }
-.dato.kb { top: 228px; color: var(--ocre); }
-.dato.ms { top: 68px; color: var(--verde); }
+.dato.kb { top: 212px; color: var(--ocre); }
+.dato.ms { top: 52px; color: var(--verde); }
 .escena.en .baja { animation: bajar 1s var(--suave) .8s backwards; }
 .escena.en .kb { animation: aparece .4s 1.8s backwards; }
 .escena.en .sube { animation: subir .9s var(--suave) 2.8s backwards; }
 .escena.en .ms { animation: aparece .4s 3.6s backwards; }
 @keyframes bajar { from { transform: translateY(-160px); border-color: var(--tinta); color: var(--tinta); } }
 @keyframes subir { from { transform: translateY(160px); opacity: 0; } }
+.dato small { display: block; margin-top: 6px; font-size: 22px; line-height: 28px; font-weight: 500; letter-spacing: 0; word-spacing: 0; }
+.escena.en .llega { animation: llegar .4s var(--suave) calc(4.6s + var(--i) * 1s) backwards; }
+@keyframes llegar { from { opacity: 0; transform: translateX(-40px); } }
 @keyframes aparece { from { opacity: 0; } }
 
 /* Qué sigue (anexo): el mismo cupo en tres lugares. */
