@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "check": "tsc --noEmit",
-    "docs:build": "node scripts/build-docs.mjs"
+    "docs:build": "mdbook build docs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",
@@ -18,7 +18,6 @@
   },
   "devDependencies": {
     "@types/node": "^24",
-    "markdown-it": "^14.3.3",
     "typescript": "~5.9.3"
   }
 }

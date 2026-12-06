@@ -1,0 +1,11 @@
+[book]
+title = "Scheduler de agentes"
+language = "es"
+src = "chapters"
+
+[build]
+build-dir = "site"
+
+[output.html]
+git-repository-url = "https://github.com/fjararibet/redesigned-waffle"
+edit-url-template = "https://github.com/fjararibet/redesigned-waffle/edit/main/docs/{path}"

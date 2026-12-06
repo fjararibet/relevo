@@ -2,7 +2,7 @@
 
 Hack Infra Futuro 2026 · **Track 05: Infraestructura y Dev Tools**. Entrega: domingo 6 de diciembre a la 1:00 PM.
 
-Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica). Las razones de cada decisión, las cifras y los riesgos están en [`DECISIONES.md`](DECISIONES.md). Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../index.md).
+Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica). Las razones de cada decisión, las cifras y los riesgos están en [`DECISIONES.md`](DECISIONES.md). Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../chapters/index.md).
 
 ---
 
@@ -42,7 +42,7 @@ Un solo proceso Node.js en TypeScript, con el scheduler y Pi Durable 1.8.0 junto
 3. En cada punto seguro, el runner informa uno de cuatro estados: `ready`, `waiting`, `completed` con la salida o `failed` con el error. Puede añadir `cacheExpiresAt`.
 4. La aplicación consulta `GET /api/runs/:id` y despierta una espera con `POST /api/wake`.
 
-El scheduler no registra agentes ni conoce cuántos pasos dará uno. El contrato completo está en [`docs/api.md`](../api.md).
+El scheduler no registra agentes ni conoce cuántos pasos dará uno. El contrato completo está en [`Referencia HTTP`](../chapters/api.md).
 
 ## 5. Para quién
 

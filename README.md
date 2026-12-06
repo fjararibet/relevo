@@ -54,16 +54,23 @@ El panel consulta el historial una vez por segundo. Los identificadores y númer
 
 ## Documentación
 
-El [sitio estático](docs/site/index.html) se genera desde las guías Markdown de `docs/`. Para publicarlo, sirve el contenido de `docs/site/` en cualquier alojamiento estático. El punto de entrada es `index.html`. Los enlaces relativos permiten usar un subdirectorio y las páginas funcionan sin el proceso del scheduler.
+El [sitio estático](docs/site/index.html) se construye con **mdBook 0.5.2**. Edita los capítulos en `docs/chapters/` y su orden en [SUMMARY.md](docs/chapters/SUMMARY.md).
 
-Después de editar las guías, ejecuta `npm ci` y `npm run docs:build`. Incluye el HTML actualizado en el mismo commit. En un servicio de alojamiento con compilación, usa `npm ci && npm run docs:build` como comando y `docs/site` como directorio de publicación.
+Desde la raíz del repositorio:
 
-[Guía de inicio](docs/index.md) · [Referencia HTTP](docs/api.md) · [Políticas de scheduling](docs/politicas-de-scheduling.md)
+```sh
+cargo install mdbook --version 0.5.2 --locked
+mdbook build docs
+```
+
+Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para editar con recarga automática, usa `mdbook serve docs --hostname 127.0.0.1 --port 8001`. Para publicar, sirve el contenido de `docs/site/` o configura `mdbook build docs` como comando de compilación y `docs/site` como directorio de salida. Incluye el sitio regenerado en el commit de cada cambio a la guía.
+
+[Guía de inicio](docs/chapters/index.md) · [Referencia HTTP](docs/chapters/api.md) · [Políticas de scheduling](docs/chapters/politicas-de-scheduling.md)
 
 | Documento | Qué responde |
 |---|---|
 | [`REQUISITOS.md`](REQUISITOS.md) | **Qué construimos.** Definiciones, requisitos y criterios de aceptación del MVP |
-| [`docs/`](docs/index.md) | **Cómo se usa.** Guía de inicio, referencia HTTP, políticas y API del scheduler. Se publica como sitio en `docs/site/` |
+| [`docs/`](docs/chapters/index.md) | **Cómo se usa.** Guía de inicio, referencia HTTP, políticas y API del scheduler. Se publica como sitio en `docs/site/` |
 | [`docs/producto/IDEA.md`](docs/producto/IDEA.md) | **Qué es y cómo se presenta.** Propuesta, uso desde otra aplicación, demo, pitch y siguientes pasos |
 | [`docs/producto/DECISIONES.md`](docs/producto/DECISIONES.md) | **Por qué es así.** Cada decisión de diseño con su razón, validaciones, competencia, riesgos y respuestas para el jurado |
 | [`validacion/`](validacion/) | Simulador de políticas (`sim.py`) y benchmark de Pi Durable, con sus resultados |

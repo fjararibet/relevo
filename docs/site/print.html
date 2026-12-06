@@ -1,0 +1,483 @@
+<!DOCTYPE HTML>
+<html lang="es" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Scheduler de agentes</title>
+        <meta name="robots" content="noindex">
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-2459343d.css">
+        <link rel="stylesheet" href="css/chrome-ae938929.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-59ddaf75.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-2a2c8d87.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Scheduler de agentes</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/fjararibet/redesigned-waffle" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
+<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
+<h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
+<p>Desde la raíz del repositorio, con Node.js 24.12 o posterior:</p>
+<pre><code class="language-sh">npm ci
+npm start
+</code></pre>
+<p>Abre <code>http://127.0.0.1:3000</code>. En una base nueva hay dos cupos. Para ver una ejecución sin configurar credenciales, envía un lote simulado desde otra terminal:</p>
+<pre><code class="language-sh">curl -sS http://127.0.0.1:3000/api/batches \
+  -H 'Content-Type: application/json' \
+  -d '{"quantity":1,"priority":"background","steps":2,"stepMs":500}'
+</code></pre>
+<p>La respuesta contiene <code>ids</code>. Busca el identificador en el panel o consulta <code>GET /api/state</code>. El historial registra <code>step_start</code> al autorizar cada paso y <code>finished</code> al completar el lote.</p>
+<h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
+<p>Para trabajo propio, usa <code>POST /api/runs</code> con la entrada y la definición completa del agente. El runner de tu aplicación informa cuándo termina. Puedes <a href="#scheduler-sqlite">conectar un runner</a> y consultar los <a href="#referencia-http">campos, respuestas y errores HTTP</a>.</p>
+<h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
+<p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La <a href="#políticas-de-scheduling">guía de políticas</a> cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.</p>
+<h2 id="operar-el-servicio"><a class="header" href="#operar-el-servicio">Operar el servicio</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Variable</th><th>Uso</th></tr>
+</thead>
+<tbody>
+<tr><td><code>PORT</code></td><td>Puerto HTTP. Por defecto, 3000.</td></tr>
+<tr><td><code>DATA_DIR</code></td><td>Directorio de persistencia. Por defecto, <code>./data</code>. Usa una instancia por directorio.</td></tr>
+<tr><td><code>RUNNER_MODULE</code></td><td>Ruta al módulo de ejecución de la aplicación. Exporta un runner por defecto.</td></tr>
+</tbody>
+</table>
+</div>
+<p>El proceso escucha en <code>0.0.0.0</code>. La API incluye operaciones de configuración y credenciales y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
+<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> para retomar el trabajo tras un reinicio. El servidor reconcilia los pasos interrumpidos antes de conceder nuevos permisos. Las credenciales locales de proveedores se almacenan por separado en <code>credenciales.json</code>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="referencia-http"><a class="header" href="#referencia-http">Referencia HTTP</a></h1>
+<p>Los ejemplos usan el servicio local en <code>http://127.0.0.1:3000</code>. Cada POST recibe un objeto JSON con <code>Content-Type: application/json</code>. Las respuestas de la API son JSON.</p>
+<h2 id="crear-una-ejecución"><a class="header" href="#crear-una-ejecución">Crear una ejecución</a></h2>
+<p><code>POST /api/runs</code> guarda la solicitud antes de devolver su identificador. Admite un cuerpo de hasta 1 MiB. Los demás POST admiten hasta 64 KiB.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Tipo</th><th>Contrato</th></tr>
+</thead>
+<tbody>
+<tr><td><code>input</code></td><td>JSON</td><td>Obligatorio. La aplicación define su contenido.</td></tr>
+<tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. La aplicación resuelve el modelo, las instrucciones, herramientas y habilidades.</td></tr>
+<tr><td><code>priority</code></td><td>entero</td><td>De 0 a 100. Por defecto 50. Se concede el turno al menor valor elegible.</td></tr>
+<tr><td><code>deadlineAt</code></td><td>cadena</td><td>Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola.</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: revision-8472' \
+  -d '{"input":"Revisa el ticket 8472","agent":{"model":"soporte","instructions":"Cita la evidencia","tools":["tickets.read"],"skills":[]},"priority":25}'
+</code></pre>
+<p>La respuesta es <code>201 Created</code>, con cuerpo <code>{"id":"…"}</code> y cabecera <code>Location: /api/runs/&lt;id&gt;</code>. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. Instala un runner para que las ejecuciones en cola puedan avanzar.</p>
+<h2 id="consultar-y-despertar"><a class="header" href="#consultar-y-despertar">Consultar y despertar</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Método y ruta</th><th>Respuesta o acción</th></tr>
+</thead>
+<tbody>
+<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. ID desconocido o de lote devuelve 404.</td></tr>
+<tr><td><code>GET /api/state</code></td><td>Snapshot global con <code>runs</code>, <code>queue</code>, <code>events</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>policy</code> y <code>resources</code>. El historial completo se ordena por <code>seq</code>.</td></tr>
+<tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<h2 id="configurar-capacidad-y-política"><a class="header" href="#configurar-capacidad-y-política">Configurar capacidad y política</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Ruta POST</th><th>Cuerpo</th></tr>
+</thead>
+<tbody>
+<tr><td><code>/api/limit</code></td><td><code>{"limit":8}</code>, entero de 1 a 64.</td></tr>
+<tr><td><code>/api/resources</code></td><td>Campos opcionales: <code>maxSlots</code> de 0 a 64, <code>targetCpuPercent</code> entero de 1 a 100 y <code>minAvailableMemoryMiB</code> entero positivo. Cero cupos pausa las admisiones. Omitir un objetivo de recursos lo desactiva. Omitir el techo conserva su valor.</td></tr>
+<tr><td><code>/api/policy</code></td><td>Política completa: <code>mode</code>, <code>order</code>, <code>quantum</code>, <code>reserved</code>, <code>urgentWeight</code> y <code>backgroundWeight</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Las tres rutas devuelven <code>200</code> con <code>{"ok":true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
+<h2 id="lanzar-un-lote"><a class="header" href="#lanzar-un-lote">Lanzar un lote</a></h2>
+<p><code>POST /api/batches</code> devuelve <code>201</code> con <code>{"ids":["…"]}</code>. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Valores</th></tr>
+</thead>
+<tbody>
+<tr><td><code>quantity</code>, <code>steps</code></td><td>Obligatorios. De 1 a 1.000 ejecuciones y de 1 a 100 pasos. Con un modelo real, los pasos fijan un máximo.</td></tr>
+<tr><td><code>priority</code></td><td>Obligatorio. <code>urgent</code> o <code>background</code>.</td></tr>
+<tr><td><code>stepMs</code></td><td>Duración simulada de 1 a 60.000 ms. Por defecto 1.500 ms por HTTP.</td></tr>
+<tr><td><code>deadlineMs</code></td><td>Plazo opcional desde el envío, de 1 a 86.400.000 ms.</td></tr>
+<tr><td><code>waitAfterStep</code>, <code>waitMs</code></td><td>Paso de espera de 1 a <code>steps</code>. Añadir <code>waitMs</code> de 1 a 86.400.000 programa el despertar del simulador.</td></tr>
+<tr><td><code>model</code>, <code>prompt</code></td><td>Para un agente real, referencia <code>proveedor/modelo</code> con credencial disponible e instrucción de hasta 20.000 caracteres.</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="proveedores-y-credenciales"><a class="header" href="#proveedores-y-credenciales">Proveedores y credenciales</a></h2>
+<p><code>GET /api/credentials</code> devuelve <code>proveedores</code> y <code>login</code>. Cada proveedor incluye su ID, nombre, tipo de credencial, suscripción y modelos disponibles. Durante OAuth, consulta <code>login.estado</code>, <code>eventos</code> y <code>pregunta</code> para continuar el flujo.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Ruta POST</th><th>Cuerpo</th><th>Acción</th></tr>
+</thead>
+<tbody>
+<tr><td><code>/api/credentials/key</code></td><td><code>{ "provider": "…", "key": "…" }</code></td><td>Guardar una clave de hasta 4.096 caracteres.</td></tr>
+<tr><td><code>/api/credentials/login</code></td><td><code>{ "provider": "…" }</code></td><td>Iniciar OAuth en un proveedor compatible. Solo hay un flujo simultáneo.</td></tr>
+<tr><td><code>/api/credentials/answer</code></td><td><code>{ "value": "…" }</code></td><td>Responder la pregunta pendiente.</td></tr>
+<tr><td><code>/api/credentials/cancel</code></td><td><code>{}</code></td><td>Cancelar el flujo actual.</td></tr>
+<tr><td><code>/api/credentials/logout</code></td><td><code>{ "provider": "…" }</code></td><td>Cerrar la sesión del proveedor.</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
+<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
+<p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
+<pre><code class="language-ts">import { Scheduler } from './src/scheduler.ts'
+
+const scheduler = new Scheduler('./scheduler.db', 1)
+const [fondo] = scheduler.batch({ quantity: 1, priority: 'background', steps: 2, stepMs: 1000 })
+scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
+// El historial mostrará los pasos fondo/1, urgente/1 y fondo/2.
+</code></pre>
+<p>Para configurar rotación, pesos, reserva y orden por vencimiento, ver <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
+<h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
+<p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
+<pre><code class="language-json">{
+  "input": "Revisa el ticket 8472.",
+  "agent": {
+    "model": { "provider": "internal", "modelId": "support" },
+    "instructions": "Cita la evidencia del ticket.",
+    "tools": ["tickets.read"],
+    "skills": []
+  },
+  "priority": 75
+}
+</code></pre>
+<ul>
+<li>La respuesta <code>201</code> contiene <code>{"id":"…"}</code> y una cabecera <code>Location</code> con la URL de consulta. <code>GET /api/runs/:id</code> devuelve el estado y la prioridad. Al finalizar incluye <code>output</code> o, en caso de fallo, <code>error</code>.</li>
+<li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. En cada punto seguro se autoriza la ejecución de aplicación elegible con el número más bajo. Esta regla también se aplica a las ejecuciones ya en cola, que conservan su número original. FIFO resuelve empates por defecto. Los lotes del simulador comparten el límite global y conservan sus políticas de reparto y reserva. Su candidato urgente compite como 0 y el de fondo como 100, con preferencia para el simulador en caso de empate entre ambos tipos de trabajo.</li>
+<li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
+<li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
+</ul>
+<h3 id="runner-de-la-aplicación"><a class="header" href="#runner-de-la-aplicación">Runner de la aplicación</a></h3>
+<p>Para ejecutar los trabajos, inicia el servidor con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>. El módulo exporta por defecto un objeto que implementa <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/runs.ts">RunRunner</a>. Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.</p>
+<p><code>run(grant)</code> recibe la definición original, la entrada, la prioridad, el plazo si existe, y <code>{ id, step, signal }</code>. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Resultado</th><th>Acción</th></tr>
+</thead>
+<tbody>
+<tr><td><code>{ state: "ready" }</code></td><td>Evaluar quién recibe el siguiente turno.</td></tr>
+<tr><td><code>{ state: "waiting" }</code></td><td>Liberar el cupo hasta que la aplicación llame a <code>scheduler.wake(id, step)</code> o envíe <code>POST /api/wake</code> con <code>{"id":"…"}</code>.</td></tr>
+<tr><td><code>{ state: "completed", output }</code></td><td>Guardar el resultado JSON y finalizar.</td></tr>
+<tr><td><code>{ state: "failed", error }</code></td><td>Guardar el mensaje de error y finalizar.</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>recover(grant)</code> recibe el mismo ID y número de turno tras una interrupción. Debe consultar el estado durable y devolver el resultado o indicar <code>"retry"</code> si es seguro repetir el turno. Un error de transporte deja pendiente la autorización hasta la reconciliación. Si la aplicación estaciona actividad externa, puede implementar <code>cancelParked(id)</code> para cerrarla al vencer el plazo.</p>
+<p>Este runner mínimo devuelve la entrada como resultado. Como su única operación es una lectura de la solicitud, es seguro repetirla al recuperar el proceso. Guarda el ejemplo en <code>mi-runner.ts</code> en la raíz del repositorio.</p>
+<pre><code class="language-ts">import type { RunRunner } from './src/runs.ts'
+
+export default {
+  async run({ input }) {
+    return { state: 'completed', output: input }
+  },
+  async recover() {
+    return 'retry'
+  },
+} satisfies RunRunner
+</code></pre>
+<p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="#referencia-http">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
+<p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
+<h2 id="api-para-la-página-local"><a class="header" href="#api-para-la-página-local">API para la página local</a></h2>
+<ul>
+<li><code>batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs?, agent? })</code> devuelve los ID en orden de entrada. Las prioridades son <code>urgent</code> y <code>background</code>. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.</li>
+<li><code>agent: { provider, modelId, prompt }</code> ejecuta un agente real con un modelo de pi-ai (requiere runtime externo). En ese caso <code>steps</code> es el máximo de pasos: si el modelo responde antes, la ejecución termina. <code>snapshot().runs[].model</code> muestra <code>proveedor/modelo</code>.</li>
+<li>El simulador tarda <code>stepMs</code> por paso (por defecto, 1.000 ms). Con <code>waitAfterStep: 1</code>, guarda el primer paso y queda en espera durable. Ambos parámetros corresponden al simulador. Un adaptador externo controla la duración y comunica sus propias esperas.</li>
+<li><code>wake(id, expectedStep?)</code> devuelve <code>true</code> al consumir una espera vigente. Una señal o un temporizador durable deben llamar a este método al despertar la ejecución. Con el número de paso, una señal duplicada o tardía solo puede despertar su espera original. La ejecución vuelve al final de su cola. Si esperaba después del último paso, termina al despertar.</li>
+<li><code>setLimit(n)</code> guarda el nuevo límite. Cero pausa las admisiones. Al reducirlo, los pasos activos conservan sus cupos hasta llegar al punto seguro. Por eso <code>occupied</code> puede superar temporalmente el nuevo límite y <code>available</code> vale cero.</li>
+<li><code>snapshot()</code> devuelve <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>queue</code>, <code>events</code>, <code>runs</code>, <code>policy</code> y <code>resources</code>. La cola incluye <code>urgent</code>, <code>background</code> y, cuando hay solicitudes de aplicación en cola, <code>application</code>. Los estados son <code>queued</code>, <code>running</code>, <code>cancelling</code>, <code>waiting</code>, <code>finished</code>, <code>failed</code> y <code>cancelled</code>. En los estados activos, <code>step</code> identifica el paso autorizado, numerado desde 1. En los demás, indica el último paso confirmado, o cero antes del primero.</li>
+<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo <code>seq</code> supere el último mostrado. <code>step_start</code> registra la autorización, <code>yield</code> la cesión y <code>resume</code> la readmisión para el siguiente paso. <code>wait</code>, <code>wake</code>, <code>limit</code> (límite de uso del proveedor), <code>cancel_requested</code> y los eventos terminales registran los demás cambios de actividad.</li>
+<li><code>close()</code> cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. <code>initialLimit</code> inicializa una base nueva. Las reaperturas recuperan su límite guardado.</li>
+</ul>
+<h2 id="callbacks-del-runtime"><a class="header" href="#callbacks-del-runtime">Callbacks del runtime</a></h2>
+<p>Para conectar Pi Durable, se pasa un tercer argumento al constructor que implementa <code>SchedulerRuntime</code>. Sus métodos reciben <code>{ id, priority, step, steps, deadline, agent, signal }</code>. La pareja <code>(id, step)</code> identifica la misma operación a través de reinicios. <code>deadline</code> es una fecha absoluta en milisegundos Unix o <code>null</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Callback</th><th>Obligación del adaptador</th></tr>
+</thead>
+<tbody>
+<tr><td><code>runStep(context)</code></td><td>Ejecutar solo el paso autorizado. Vincular <code>signal</code> a la cancelación de la operación real. Resolver la promesa cuando el runtime haya guardado el progreso y toda actividad del paso haya cesado o esté en espera durable.</td></tr>
+<tr><td><code>recoverStep(context)</code></td><td>Consultar el estado durable de esa autorización. Si la operación sigue activa, observarla hasta que alcance un punto seguro y atender la cancelación, incluso si la señal llega ya abortada. Resolver con el resultado observado.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Ambos callbacks devuelven <code>'completed'</code> para confirmar un paso, <code>'waiting'</code> para confirmar el paso y liberar el cupo hasta una señal, <code>'finished'</code> cuando el agente respondió antes de su último paso, <code>'limited'</code> ante un límite de uso del proveedor (el paso no cuenta, el cupo se libera y la ejecución espera un <code>wake(id, checkpoint)</code> para repetirlo), o <code>'failed'</code> para terminar con fallo después de que la actividad haya cesado. Al vencer un plazo, el scheduler solicita la cancelación mediante <code>AbortSignal</code>. Mantiene el cupo hasta recibir el acuse del adaptador. Si el paso cesó sin checkpoint, el adaptador devuelve <code>'failed'</code> y el scheduler registra <code>cancelled</code>.</p>
+<p>Solo <code>recoverStep</code> puede devolver <code>'retry'</code>. Debe hacerlo únicamente cuando el intento anterior haya cesado y el runtime pueda demostrar que es seguro repetir la operación. El scheduler conserva el checkpoint anterior y vuelve a encolar el mismo paso. Las admisiones quedan suspendidas durante la reconciliación de todas las autorizaciones interrumpidas. Un error de transporte que impida conocer el resultado debe rechazar la promesa. El historial registra <code>runtime_error</code> o <code>recovery_error</code> y conserva el cupo. Al restablecer el acceso al runtime, cerrar y reabrir el scheduler permite volver a consultar el estado.</p>
+<p>El adaptador debe conservar sus señales y temporizadores pendientes en almacenamiento durable. Si una señal llega antes de que el scheduler registre la espera, puede entregarla de nuevo con <code>wake(id, step)</code> después del checkpoint. Las bases creadas con un adaptador externo requieren un adaptador externo al reabrirse.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="políticas-de-scheduling"><a class="header" href="#políticas-de-scheduling">Políticas de scheduling</a></h1>
+<p>Las políticas se aplican al autorizar el primer paso de una ejecución y al llegar a cada punto seguro. Un turno ponderado equivale a autorizar un paso. Los pasos en curso mantienen su cupo hasta terminar o entrar en espera durable.</p>
+<h2 id="rotación-por-pasos"><a class="header" href="#rotación-por-pasos">Rotación por pasos</a></h2>
+<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando hay otra lista de la misma clase y con el mismo orden de preferencia. Al alcanzar el límite, la ejecución pasa al final de su cola. Si es la única candidata, continúa. Con un cupo, tres agentes listos y quantum 1, el orden es A1, B1, C1, A2, B2, C2. Con quantum 2, A puede empezar sus dos primeros pasos seguidos. El valor 0 desactiva la rotación. Una readmisión empieza un turno nuevo.</p>
+<h2 id="reparto-ponderado-entre-prioridades"><a class="header" href="#reparto-ponderado-entre-prioridades">Reparto ponderado entre prioridades</a></h2>
+<p><code>mode: "strict"</code> da preferencia a las urgentes. En modo <code>weighted</code>, si ambas clases pueden recibir el cupo, el scheduler concede <code>urgentWeight</code> pasos urgentes y después <code>backgroundWeight</code> de fondo por ciclo. Con pesos 4 y 1, el quinto paso corresponde al fondo. Con varios cupos se cuentan las autorizaciones en su orden global, incluso cuando una ejecución conserva su cupo para otro paso.</p>
+<p>Cuando solo una clase es elegible, recibe el cupo y el ciclo conserva su posición. SQLite guarda el cursor junto con la autorización del paso. Cambiar de modo o de pesos inicia un ciclo nuevo. Los pesos miden pasos. La fracción de tiempo depende de la duración de cada uno.</p>
+<h2 id="reserva-para-urgentes"><a class="header" href="#reserva-para-urgentes">Reserva para urgentes</a></h2>
+<p><code>reserved</code> es la cantidad de cupos exclusivos para urgentes. Con 8 cupos y reserva 1 pueden correr hasta 7 ejecuciones de fondo. Las urgentes pueden ocupar cualquiera de los 8. Una reserva disponible permanece libre si solo hay fondo en cola.</p>
+<p>Al aumentar la reserva o reducir el límite global, los pasos de fondo ya autorizados pueden terminar. Si la reserva iguala o supera el límite, el fondo permanece en cola hasta que haya capacidad compartida. El contador «Disponibles» incluye los cupos exclusivos que están libres.</p>
+<h2 id="orden-por-vencimiento"><a class="header" href="#orden-por-vencimiento">Orden por vencimiento</a></h2>
+<p><code>order: "deadline"</code> selecciona dentro de la clase el plazo absoluto más próximo. Los trabajos sin plazo van al final. Ante el mismo vencimiento, se usa el orden de cola y se aplica la rotación configurada. Un trabajo que llega con vencimiento anterior puede desplazar al actual en el siguiente punto seguro. La cancelación al vencer sigue vigente, incluso durante la espera en cola. <code>fifo</code> mantiene el orden de llegada para elegir entre trabajos encolados.</p>
+<h2 id="configuración-y-combinación"><a class="header" href="#configuración-y-combinación">Configuración y combinación</a></h2>
+<p>En el panel, usar <strong>Política de scheduling</strong> y <strong>Aplicar política</strong>. El núcleo expone <code>scheduler.setPolicy(policy)</code>. La API acepta la configuración completa mediante <code>POST /api/policy</code> y la devuelve en <code>GET /api/state</code>, campo <code>policy</code>. Las bases existentes adoptan los valores siguientes al abrirse. Los cambios se conservan tras reiniciar.</p>
+<pre><code class="language-json">{
+  "mode": "strict",
+  "quantum": 0,
+  "urgentWeight": 4,
+  "backgroundWeight": 1,
+  "reserved": 0,
+  "order": "fifo"
+}
+</code></pre>
+<p>El panel y HTTP admiten quantum de 0 a 100, reserva de 0 a 64 y pesos de 1 a 1.000. Primero se comprueba la capacidad global y reservada, luego se elige la clase y finalmente se resuelve el orden dentro de ella. Por ejemplo, si todos los cupos libres están reservados, un turno ponderado de fondo espera hasta la próxima oportunidad compartida.</p>
+<h2 id="comparar-dos-configuraciones"><a class="header" href="#comparar-dos-configuraciones">Comparar dos configuraciones</a></h2>
+<p>Con el scheduler inactivo y al menos un cupo compartido, abrir <strong>Comparar políticas con la misma carga</strong>. El botón lanza seis agentes de fondo de cuatro pasos. Tras encolar ese lote, el navegador espera 200 ms y envía dos urgentes con plazo de 60 s y otros dos con plazo de 30 s. Los urgentes tienen un paso y la duración configurada es de 450 ms por paso. Cada prueba ejecuta trabajo real del modelo de demostración con los cupos del panel.</p>
+<p>Al terminar se añade una fila con la configuración y tres mediciones del historial de esa tanda.</p>
+<ul>
+<li><strong>Espera urgente p95</strong> desde la entrada en cola hasta la primera autorización de cada urgente, usando el rango más próximo por exceso. Con cuatro observaciones coincide con el máximo.</li>
+<li><strong>Máxima espera de fondo</strong> entre entrar o volver a la cola y obtener el siguiente cupo.</li>
+<li><strong>Pasos de fondo en 3 s</strong> confirmados durante los tres primeros segundos desde que entra el primer agente del escenario.</li>
+</ul>
+<p>Aplicar otra política y repetir en la misma pestaña para comparar filas. La carga y sus intervalos solicitados son fijos. Los tiempos observados incluyen la latencia del navegador, el servidor y Pi Durable. La comparación se interrumpe si detecta otros trabajos o cambios de configuración durante la tanda.</p>
+<h2 id="reanudar-antes-de-perder-el-caché"><a class="header" href="#reanudar-antes-de-perder-el-caché">Reanudar antes de perder el caché</a></h2>
+<p>Con <code>order: "cache"</code>, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. El runner puede devolver <code>{ state: "ready", cacheExpiresAt }</code> o incluir el mismo campo en <code>waiting</code>. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.</p>
+<p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
+<h2 id="objetivos-de-cpu-y-memoria-de-la-máquina"><a class="header" href="#objetivos-de-cpu-y-memoria-de-la-máquina">Objetivos de CPU y memoria de la máquina</a></h2>
+<p><code>POST /api/resources</code> y <code>scheduler.setResourceTargets(config)</code> reemplazan los objetivos globales. Ejemplo:</p>
+<pre><code class="language-json">{ "maxSlots": 8, "targetCpuPercent": 70, "minAvailableMemoryMiB": 2048 }
+</code></pre>
+<p><code>maxSlots</code> actualiza el mismo techo que <code>setLimit</code>; omitirlo conserva el techo actual. Los objetivos son opcionales e independientes. Omitir uno lo desactiva. Enviar <code>{}</code> desactiva ambos. SQLite conserva la configuración al reiniciar. Por defecto rige solo el techo de cupos.</p>
+<p>Con control de CPU, se empieza con un cupo o con los ya ocupados. Cada dos segundos se calcula el uso agregado de todos los núcleos a partir de sus contadores de tiempo. Se suaviza cada lectura con la anterior. Por encima del objetivo se reduce un cupo por muestra, hasta cero. Con trabajo en cola y uso por debajo del 95 % del objetivo se recupera un cupo por muestra, hasta el techo. Desde cero se puede volver a uno en cuanto el uso cae al objetivo.</p>
+<p>Si la memoria disponible baja del mínimo, se suspenden los permisos nuevos en la siguiente muestra, incluidos los de continuación. Los pasos en curso conservan su cupo hasta un punto seguro. Para reanudar se exige un margen adicional del 10 % del mínimo. Se usa MemAvailable de Linux cuando está disponible y la estimación de memoria libre del sistema en otras plataformas. Son objetivos de admisión: un paso activo puede consumir más memoria entre muestras.</p>
+<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos, el techo configurado, el límite efectivo, la CPU suavizada, la memoria disponible en MiB y el indicador <code>memoryPaused</code>. Una medición desactivada o aún pendiente aparece como <code>null</code>. La prioridad, el caché y las reservas siguen decidiendo a quién dar los cupos efectivos.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-c2a407aa.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-a0b12cfe.js"></script>
+
+        <!-- Custom JS scripts -->
+
+        <script>
+        window.addEventListener('load', function() {
+            window.setTimeout(window.print, 100);
+        });
+        </script>
+
+
+    </div>
+    </body>
+</html>

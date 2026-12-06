@@ -1,6 +1,6 @@
 # Scheduler SQLite
 
-El módulo [src/scheduler.ts](../src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.
+El módulo [src/scheduler.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.
 
 ```ts
 import { Scheduler } from './src/scheduler.ts'
@@ -37,7 +37,7 @@ Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Polític
 
 ### Runner de la aplicación
 
-Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts npm start`. El módulo exporta por defecto un objeto que implementa [RunRunner](../src/runs.ts). Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.
+Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts npm start`. El módulo exporta por defecto un objeto que implementa [RunRunner](https://github.com/fjararibet/redesigned-waffle/blob/main/src/runs.ts). Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.
 
 `run(grant)` recibe la definición original, la entrada, la prioridad, el plazo si existe, y `{ id, step, signal }`. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:
 
