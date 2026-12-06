@@ -6,6 +6,7 @@
  *   (`host`) cada dos segundos. Los cambios seguidos se juntan: sale como mucho un `state` cada `minIntervalMs`.
  * - `GET /api/runs/:id/events`: el registro de una ejecución de aplicación (`run`) al conectar y cada vez que cambia.
  *   La conexión se cierra cuando la ejecución termina.
+ * - `GET /api/credentials/login/events`: el avance de una conexión con un proveedor (`login`), hasta que termina.
  *
  * Sin nadie conectado no se calcula nada.
  */
@@ -16,15 +17,22 @@ export interface AvisosOptions {
   state(): unknown;
   /** Lecturas de la máquina, que cambian sin que cambie ninguna ejecución. */
   host(): unknown;
-  /** Lo mismo que entrega `GET /api/runs/:id`, o `undefined` si la ejecución no existe. */
-  run(id: string): {status: string} | undefined;
   minIntervalMs?: number;
   hostIntervalMs?: number;
 }
 
 type Watcher = {res: ServerResponse; /** El cliente no ha leído lo enviado. */ blocked: boolean; /** Se le debe un estado. */ stale: boolean};
 
-const ended = new Set(['finished', 'failed', 'cancelled']);
+/** Un registro que se sigue hasta que termina: una ejecución o una conexión con un proveedor. */
+export interface Seguido<T> {
+  /** Nombre del evento con que se envía. */
+  event: string;
+  /** El registro vigente, o `undefined` si ya no existe. */
+  read(): T | undefined;
+  /** `true` cuando el registro no va a cambiar más: se envía y se cierra la conexión. */
+  ended(record: T): boolean;
+}
+
 const frame = (event: string, data: string) => 'event: ' + event + '\ndata: ' + data + '\n\n';
 /** Comentario que mantiene viva la conexión ante intermediarios que cortan las inactivas. */
 const keepAlive = ': sigue\n\n';
@@ -40,8 +48,10 @@ export class Avisos {
   #minIntervalMs: number;
   #hostIntervalMs: number;
   #watchers = new Set<Watcher>();
-  #followers = new Map<ServerResponse, {id: string; last: string}>();
+  #followers = new Map<ServerResponse, {source: Seguido<unknown>; last: string}>();
   #pending?: ReturnType<typeof setTimeout>;
+  /** El cambio pendiente toca el estado del scheduler, no solo a los registros seguidos. */
+  #stateChanged = false;
   #hostTimer?: ReturnType<typeof setInterval>;
   #aliveTimer?: ReturnType<typeof setInterval>;
   #sentAt = 0;
@@ -53,10 +63,14 @@ export class Avisos {
     this.#hostIntervalMs = options.hostIntervalMs ?? 2000;
   }
 
-  /** Algo cambió. Solo programa el aviso: el estado se lee después, así que puede llamarse dentro de una transacción. */
-  changed(): void {
-    if (this.#pending || this.#closed || (!this.#watchers.size && !this.#followers.size)) return;
-    this.#pending = setTimeout(() => this.#flush(), Math.max(0, this.#sentAt + this.#minIntervalMs - Date.now()));
+  /**
+   * Algo cambió. Solo programa el aviso: lo que cambió se lee después, así que puede llamarse dentro de una
+   * transacción. Con `state` en `false`, el cambio no toca el estado del scheduler: solo se revisan los registros seguidos.
+   */
+  changed(state = true): void {
+    if (this.#closed || (!this.#watchers.size && !this.#followers.size)) return;
+    this.#stateChanged ||= state;
+    this.#pending ??= setTimeout(() => this.#flush(), Math.max(0, this.#sentAt + this.#minIntervalMs - Date.now()));
   }
 
   /** Suscribe la respuesta al estado del scheduler. */
@@ -83,18 +97,18 @@ export class Avisos {
     }, this.#hostIntervalMs);
   }
 
-  /** Suscribe la respuesta a una ejecución de aplicación. Devuelve `false`, sin responder, si no existe. */
-  follow(id: string, res: ServerResponse): boolean {
-    const record = this.#options.run(id);
-    if (!record) return false;
+  /** Suscribe la respuesta a un registro hasta que termina. Devuelve `false`, sin responder, si no existe. */
+  follow<T>(res: ServerResponse, source: Seguido<T>): boolean {
+    const record = source.read();
+    if (record === undefined) return false;
     open(res);
     const last = JSON.stringify(record);
-    res.write(frame('run', last));
-    if (ended.has(record.status)) {
+    res.write(frame(source.event, last));
+    if (source.ended(record)) {
       res.end();
       return true;
     }
-    this.#followers.set(res, {id, last});
+    this.#followers.set(res, {source: source as Seguido<unknown>, last});
     res.on('close', () => {
       this.#followers.delete(res);
       if (!this.#followers.size) {
@@ -127,19 +141,21 @@ export class Avisos {
     this.#pending = undefined;
     if (this.#closed) return;
     this.#sentAt = Date.now();
-    if (this.#watchers.size) {
+    if (this.#stateChanged && this.#watchers.size) {
       const text = frame('state', JSON.stringify(this.#options.state()));
       for (const watcher of this.#watchers) this.#send(watcher, text);
     }
+    this.#stateChanged = false;
     for (const [res, follower] of this.#followers) {
-      const record = this.#options.run(follower.id);
-      const text = record && JSON.stringify(record);
-      if (text && text !== follower.last) {
+      const {source} = follower;
+      const record = source.read();
+      const text = record === undefined ? undefined : JSON.stringify(record);
+      if (text !== undefined && text !== follower.last) {
         follower.last = text;
-        res.write(frame('run', text));
+        res.write(frame(source.event, text));
       }
-      // Sin registro, la retención ya la borró: no habrá más cambios que avisar.
-      if (!record || ended.has(record.status)) res.end();
+      // Sin registro ya no existe (la retención borró la ejecución): no habrá más cambios que avisar.
+      if (record === undefined || source.ended(record)) res.end();
     }
   }
 }

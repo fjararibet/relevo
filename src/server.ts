@@ -22,6 +22,11 @@ const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
+const observeHost = createHostMonitor();
+const state = () => ({...scheduler.snapshot(), host: observeHost()});
+// Quien mira el estado se entera de cada cambio sin preguntar. El scheduler y las credenciales se crean después.
+const avisos: Avisos = new Avisos({state, host: () => ({host: observeHost(), resources: scheduler.resources()})});
+const ended = new Set(['finished', 'failed', 'cancelled']);
 // Lo aprendido de cada cuenta vive junto a su credencial: el catálogo que informa el proveedor y los modelos que rechazó.
 const catalogos = new ArchivoCatalogos(join(directory, 'catalogos.json'));
 const rechazos = await ModelosRechazados.abrir(join(directory, 'modelos-rechazados.json'));
@@ -33,7 +38,8 @@ if (!device) {
   device = randomUUID();
   await writeFile(devicePath, device, {mode: 0o600});
 }
-const credentials = new Credenciales(models, store, () => device, {catalogos, rechazos});
+const credentials: Credenciales = new Credenciales(models, store, () => device,
+  {catalogos, rechazos, alAvanzarLogin: () => avisos.changed(false)});
 // Primero el catálogo guardado de cada cuenta, sin red; la consulta al proveedor sigue en segundo plano.
 await models.refresh({allowNetwork: false});
 void credentials.refrescarCatalogos();
@@ -49,14 +55,6 @@ const workspaces = join(directory, 'workspaces');
 const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models, tools: toolbox.registrations, workspaceRoot: workspaces});
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
-const observeHost = createHostMonitor();
-const state = () => ({...scheduler.snapshot(), host: observeHost()});
-// Quien mira el estado se entera de cada cambio sin preguntar. El scheduler se crea después y avisa desde su constructor.
-const avisos: Avisos = new Avisos({
-  state,
-  host: () => ({host: observeHost(), resources: scheduler.resources()}),
-  run: id => scheduler.getRun(id),
-});
 const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
   {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed()});
 for (const {execId} of adapter.recovered) {
@@ -92,7 +90,9 @@ const server = createHttp({
   steer: (id, text, key) => adapter.steer(id, text, key),
   state,
   watch: res => avisos.watch(res),
-  follow: (id, res) => avisos.follow(id, res),
+  follow: (id, res) => avisos.follow(res, {event: 'run', read: () => scheduler.getRun(id), ended: run => ended.has(run.status)}),
+  // Sin conexión iniciada el registro es `null`: se envía y se cierra.
+  followLogin: res => void avisos.follow(res, {event: 'login', read: () => credentials.estadoLogin(), ended: login => login?.estado !== 'en_curso'}),
   policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),

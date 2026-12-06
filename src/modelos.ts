@@ -234,16 +234,19 @@ export class Credenciales {
 	readonly #dispositivo: () => string;
 	readonly #catalogos: ModelsStore | undefined;
 	readonly #rechazos: ModelosRechazados | undefined;
+	/** Avisa cada avance de la conexión en curso, para quien sigue `estadoLogin()` sin consultarlo con temporizador. */
+	readonly #alAvanzar: () => void;
 	#login: LoginEnCurso | null = null;
 	#catalogosAl = 0;
 
 	constructor(models: Models, store: CredentialStore, dispositivo: () => string = () => randomUUID(),
-		options: { catalogos?: ModelsStore; rechazos?: ModelosRechazados } = {}) {
+		options: { catalogos?: ModelsStore; rechazos?: ModelosRechazados; alAvanzarLogin?: () => void } = {}) {
 		this.models = models;
 		this.#store = store;
 		this.#dispositivo = dispositivo;
 		this.#catalogos = options.catalogos;
 		this.#rechazos = options.rechazos;
+		this.#alAvanzar = options.alAvanzarLogin ?? (() => {});
 	}
 
 	#proveedor(id: unknown): Proveedor {
@@ -328,7 +331,7 @@ export class Credenciales {
 
 	/**
 	 * Inicia una conexión que avanza por preguntas: el OAuth del proveedor (`oauth`) o su conexión de varios datos
-	 * (`api_key`). Responde enseguida; la página sigue el avance con `estadoLogin()`.
+	 * (`api_key`). Responde enseguida; la página sigue el avance con `estadoLogin()`, que cambia con cada aviso de `alAvanzarLogin`.
 	 */
 	iniciarLogin(proveedor: unknown, tipo: unknown = "oauth"): void {
 		const { id, suscripcion, conexion } = this.#proveedor(proveedor);
@@ -339,17 +342,23 @@ export class Credenciales {
 		const cancelar = new AbortController();
 		const login: LoginEnCurso = { proveedor: id, tipo, estado: "en_curso", eventos: [], pregunta: null, cancelar };
 		this.#login = login;
+		this.#alAvanzar();
 		const interaccion: AuthInteraction = {
 			signal: cancelar.signal,
-			notify: (evento) => void login.eventos.push(traducirEvento(evento)),
+			notify: (evento) => {
+				login.eventos.push(traducirEvento(evento));
+				this.#alAvanzar();
+			},
 			prompt: (pregunta) =>
 				new Promise<string>((resolve, reject) => {
 					const opciones = pregunta.type === "select" ? pregunta.options.map((o) => ({ id: o.id, label: traducir(o.label) })) : undefined;
 					const ejemplo = pregunta.type === "select" ? undefined : pregunta.placeholder;
 					login.pregunta = { tipo: pregunta.type, mensaje: traducir(pregunta.message), ...(ejemplo ? { ejemplo } : {}), ...(opciones ? { opciones } : {}) };
+					this.#alAvanzar();
 					const terminar = () => {
 						login.pregunta = null;
 						login.responder = undefined;
+						this.#alAvanzar();
 					};
 					login.responder = (valor) => {
 						terminar();
@@ -379,6 +388,7 @@ export class Credenciales {
 			})
 			.finally(() => {
 				login.pregunta = null;
+				this.#alAvanzar();
 			});
 	}
 

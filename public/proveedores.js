@@ -8,6 +8,8 @@
  * el enlace de autorización y la pregunta que hay que responder), cancelar, desconectar y volver a ofrecer los
  * modelos que el proveedor había rechazado. Cada página define el aspecto de las clases `prov-*`.
  *
+ * El avance de una conexión en curso llega por avisos del servidor (`GET /api/credentials/login/events`).
+ *
  * Opciones: `onChange({ providers, login })` con cada estado nuevo del servidor y `onLoginDone(provider)` cuando
  * termina bien un inicio de sesión hecho desde esta página.
  * Devuelve `{ refresh() }`, que vuelve a leer el estado y resuelve cuando ya está en pantalla.
@@ -60,7 +62,7 @@ const Proveedores = (() => {
     let open = null;          // id del proveedor desplegado
     let watching = false;     // esta página vio en curso la conexión actual: solo entonces muestra cómo terminó
     let dismissed = false;    // la persona cerró el aviso de la conexión terminada
-    let timer;
+    let stream = null;
     let reads = Promise.resolve();
     const rows = new Map();   // id → { item, signature }
 
@@ -370,13 +372,12 @@ const Proveedores = (() => {
      * Lee el estado completo, o solo el avance de la conexión (`full` en `false`) mientras está en curso. Las lecturas
      * van en fila para que una acción y el temporizador no se pisen.
      */
-    function refresh(full = true) {
+    function refresh(full = true, pushed) {
       reads = reads.then(async () => {
-        clearTimeout(timer);
         const wasRunning = login?.estado === "en_curso";
         try {
           if (!full) {
-            login = await request("/login");
+            login = pushed;
             full = login?.estado !== "en_curso"; // terminó: hay que releer proveedores y modelos
           }
           if (full) {
@@ -401,10 +402,32 @@ const Proveedores = (() => {
         } catch (error) {
           say("No se pudo leer el estado de los proveedores. " + reason(error), true);
         } finally {
-          if (login?.estado === "en_curso") timer = setTimeout(() => refresh(false), 1000);
+          if (login?.estado === "en_curso") followLogin();
         }
       });
       return reads;
+    }
+
+    /** Mientras hay una conexión en curso, el servidor avisa cada avance: la página no lo consulta con temporizador. */
+    function followLogin() {
+      if (stream) return;
+      const source = stream = new EventSource("/api/credentials/login/events");
+      const stop = () => {
+        source.close();
+        if (stream === source) stream = null;
+      };
+      source.addEventListener("login", (event) => {
+        const state = JSON.parse(event.data);
+        // El servidor cierra al terminar. Se cierra también aquí para que el navegador no reconecte.
+        if (state?.estado !== "en_curso") stop();
+        refresh(false, state);
+      });
+      source.onerror = () => {
+        if (source.readyState !== EventSource.CLOSED) return; // el navegador reconecta solo
+        // El servidor rechazó la conexión (por ejemplo, falta la clave de acceso): se relee el estado más tarde.
+        stop();
+        setTimeout(refresh, 3000);
+      };
     }
 
     // --- Eventos del esqueleto ---------------------------------------------------------------------------------------

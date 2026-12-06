@@ -54,6 +54,8 @@ export interface Controls {
   watch(res: ServerResponse): void;
   /** Deja la respuesta abierta y envía cada cambio de una ejecución. `false`, sin responder, si no existe. */
   follow(id: string, res: ServerResponse): boolean;
+  /** Deja la respuesta abierta y envía el avance de la conexión con un proveedor, hasta que termina. */
+  followLogin(res: ServerResponse): void;
   credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'olvidarRechazos' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
 
@@ -156,6 +158,7 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
           const record = controls.getRun(run[1]);
           return record ? json(200, record) : json(404, {error:'Unknown run'});
         }
+        if (route === '/api/credentials/login/events' && controls.credentials) return controls.followLogin(res);
         if (route === '/api/credentials/login' && controls.credentials) return json(200, controls.credentials.estadoLogin());
         if (route === '/api/credentials' && controls.credentials) return json(200, await controls.credentials.estado());
         const name = route === '/' ? 'index.html' : route.slice(1);
