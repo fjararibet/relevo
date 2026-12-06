@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Relevo · Hack Infra Futuro 2026</title>
+  <link rel="stylesheet" href="pitch-fuentes.css">
+  <link rel="stylesheet" href="pitch.css">
+  <script src="pitch.js" defer></script>
+</head>
+<body>
+<!-- Lienzo fijo de 1920×1080 que se escala a la pantalla. El deck no toca el scheduler: la demo real se muestra aparte,
+     en el panel. Las escenas con data-anexo quedan para las preguntas: se llega a ellas con su número. -->
+<main class="lienzo" id="lienzo" aria-label="Pitch de Relevo">
+
+  <!-- Portada -->
+  <section class="escena portada" id="inicio">
+    <h1>relevo</h1>
+    <aside class="notas"><p><b>Portada.</b> El reloj parte con el primer <i>(→)</i>.</p></aside>
+  </section>
+
+  <!-- 1 · Por qué ahora -->
+  <section class="escena" id="importa">
+    <p class="rotulo">por qué ahora</p>
+    <h1 class="medio">Cada mes corren más agentes.</h1>
+    <div class="cifras">
+      <p><b>1&nbsp;h&nbsp;→&nbsp;<span data-cuenta="27">27</span>&nbsp;h</b><i class="barra" style="--de:3.7;--a:100"></i><span>dura la tarea de software que un agente termina solo</span><small>METR · mar 2025 → nov 2026</small></p>
+      <p><b><span data-cuenta="110">110</span>&nbsp;M</b><i class="barra" style="--de:0;--a:40"></i><span>de PR en un mes: 4 de cada 10 parten con un agente</span><small>GitHub Octoverse · 2026</small></p>
+      <p class="limite"><b>+<span data-cuenta="90">90</span>&nbsp;%</b><i class="barra" style="--de:52;--a:100"></i><span>sube el precio de la memoria en un trimestre</span><small>TrendForce · proyección 1T 2026</small></p>
+    </div>
+    <aside class="notas">
+      <p><b>Por qué ahora.</b> «Según METR, la tarea de software que un agente termina solo pasó de una hora a veintisiete. En un mes, 110 millones de pull requests partieron con un agente. Y la memoria casi duplicó su precio en un trimestre.»</p>
+      <p>Si preguntan por METR: es la tarea que el agente termina la mitad de las veces, medida en tiempo humano; se duplica cada 3,6 meses.</p>
+    </aside>
+  </section>
+
+  <!-- 2 · El problema: un servidor lleno, y las tres salidas de hoy -->
+  <section class="escena" id="problema">
+    <p class="rotulo">el problema</p>
+    <h1 class="medio">Un servidor, lleno de agentes.<br><span class="tenue">Y llega algo urgente.</span></h1>
+    <div class="salidas">
+      <div class="fila doble paso">
+        <p class="fila-nombre">Escalar</p>
+        <div class="fila-pista">
+          <i class="seg fondo" style="--a:0;--b:100">agentes</i>
+          <i class="seg nuevo ocioso" style="--a:0;--b:30"></i>
+          <i class="seg nuevo urgente" style="--a:30;--b:46">urgente</i>
+          <i class="seg nuevo ocioso" style="--a:46;--b:100">sin uso</i>
+          <span class="tag mal" style="--en:0">✕ pagar una máquina más grande</span>
+        </div>
+      </div>
+      <div class="fila paso">
+        <p class="fila-nombre">Matarlos</p>
+        <div class="fila-pista">
+          <i class="seg perdido" style="--a:0;--b:30">agentes</i>
+          <i class="seg urgente" style="--a:30;--b:46">urgente</i>
+          <i class="seg fondo" style="--a:46;--b:100">agentes, desde cero</i>
+          <span class="tag mal" style="--en:0">✕ trabajo perdido</span>
+        </div>
+      </div>
+      <div class="fila paso">
+        <p class="fila-nombre">Esperar</p>
+        <div class="fila-pista">
+          <i class="seg fondo" style="--a:0;--b:84">agentes</i>
+          <i class="seg espera" style="--a:30;--b:84"></i>
+          <i class="seg urgente" style="--a:84;--b:100">urgente</i>
+          <span class="tag mal" style="--en:30">✕ lo urgente hace fila</span>
+        </div>
+      </div>
+    </div>
+    <aside class="notas">
+      <p><b>El problema.</b> «En mi empresa tenemos un servidor, y está lleno de agentes que llevan horas trabajando. Llega algo urgente: se cayó pagos. Hoy hay tres salidas.»</p>
+      <p><i>(→)</i> «Escalar verticalmente: pagar una máquina más grande, que casi siempre sobra. Eso es lo que hacemos hoy para lanzar más agentes, y es lo que queremos cambiar.»</p>
+      <p><i>(→)</i> «Matarlos: pierdo el trabajo y los tokens que ya pagué.» <i>(→)</i> «O lo urgente hace fila hasta que terminen.» </p>
+    </aside>
+  </section>
+
+  <!-- 3 · El relevo, como animación: se reproduce al entrar y otra vez con espacio -->
+  <section class="escena" id="relevo" data-accion="repetir">
+    <p class="rotulo">relevo</p>
+    <h1 class="medio verbos"><span data-verbo="guarda">Guarda,</span> <span data-verbo="releva">releva</span> <span data-verbo="retoma">y retoma.</span></h1>
+    <div class="traza">
+      <i class="cursor"></i>
+      <div class="fila">
+        <p class="fila-nombre">Agente 1</p>
+        <div class="fila-pista"><i class="seg" style="--a:0.00;--b:12.50">12</i><i class="seg" style="--a:12.50;--b:25.00">13</i><i class="seg" style="--a:25.00;--b:37.50">14</i><i class="seg" style="--a:37.50;--b:50.00">15</i><i class="seg" style="--a:50.00;--b:62.50">16</i><i class="seg" style="--a:62.50;--b:75.00">17</i><i class="seg" style="--a:75.00;--b:87.50">18</i><i class="seg" style="--a:87.50;--b:100.00">19</i></div>
+      </div>
+      <div class="fila">
+        <p class="fila-nombre">Agente 2</p>
+        <div class="fila-pista"><i class="seg" style="--a:0.00;--b:13.33">7</i><i class="seg" style="--a:13.33;--b:26.67">8</i><i class="seg" style="--a:26.67;--b:40.00">9</i><i class="seg urgente" style="--i:0;--a:40.00;--b:47.00">1</i><i class="seg urgente" style="--i:1;--a:47.00;--b:54.00">2</i><i class="seg urgente" style="--i:2;--a:54.00;--b:61.00">3</i><i class="seg" style="--a:61.00;--b:74.00">10</i><i class="seg" style="--a:74.00;--b:87.00">11</i><i class="seg" style="--a:87.00;--b:100.00">12</i><span class="tag arriba chip" style="--en:33">urgente</span><span class="tag guardado fin" style="--en:40">◆ guardado</span><span class="tag bien" style="--en:61">retoma · paso 10</span></div>
+      </div>
+      <div class="fila">
+        <p class="fila-nombre">Agente 3</p>
+        <div class="fila-pista"><i class="seg" style="--a:0.00;--b:16.67">31</i><i class="seg" style="--a:16.67;--b:33.33">32</i><i class="seg" style="--a:33.33;--b:50.00">33</i><i class="seg" style="--a:50.00;--b:66.67">34</i><i class="seg" style="--a:66.67;--b:83.33">35</i><i class="seg" style="--a:83.33;--b:100.00">36</i></div>
+      </div>
+    </div>
+    <aside class="notas">
+      <p><b>El relevo.</b> «Hicimos Relevo, un scheduler para agentes. Cada fila es un cupo de la máquina y cada bloque es un paso de un agente.»</p>
+      <p>«Llega lo urgente. Un agente termina su paso y <b>guarda</b>. Lo urgente lo <b>releva</b>. Y cuando termina, el agente <b>retoma</b> en el paso siguiente.»</p>
+      <p>Es una animación: la línea es el tiempo. Se repite con <b>espacio</b>. Lo real viene en la demo.</p>
+    </aside>
+  </section>
+
+  <!-- 4 · La parte difícil: un solo dibujo -->
+  <section class="escena" id="dificil">
+    <p class="rotulo">la parte difícil</p>
+    <h1 class="medio">Retoma sin perder nada.</h1>
+    <figure class="prueba" id="disco">
+      <div class="tabla">
+        <span class="carril arriba">cupo</span>
+        <span class="carril abajo">disco</span>
+        <i class="b baja" style="--x:40;--w:120">9</i>
+        <b class="dato kb">23 KB</b>
+        <i class="b sube" style="--x:400;--w:144">10</i>
+        <b class="dato ms">1,47 ms</b>
+      </div>
+    </figure>
+    <aside class="notas">
+      <p><b>La parte difícil.</b> «Pausar es fácil. Lo difícil es no perder nada.»</p>
+      <p>«El agente pausado baja al disco: 23 KB, y no ocupa cupo. Volver le toma un milisegundo y medio, y sigue en el paso siguiente.»</p>
+      <p>Si preguntan: nunca se corta una llamada a medias (cede entre pasos); si el proceso muere, la flota vuelve del disco con su orden y su prioridad. 1,47 ms es el p95 con el modelo simulado.</p>
+    </aside>
+  </section>
+
+  <!-- 5 · Las políticas: el mismo cupo, repartido de cuatro maneras -->
+  <section class="escena" id="politicas">
+    <p class="rotulo">las políticas</p>
+    <h1 class="medio">Tú decides quién pasa primero.</h1>
+    <div class="salidas politicas">
+      <div class="fila">
+        <p class="fila-nombre">Preempción</p>
+        <div class="fila-pista"><i class="seg fondo" style="--a:0;--b:10"></i><i class="seg fondo" style="--a:10;--b:20"></i><i class="seg otro" style="--a:20;--b:30"></i><i class="seg urgente" style="--a:30;--b:40"></i><i class="seg urgente" style="--a:40;--b:50"></i><i class="seg otro" style="--a:50;--b:60"></i><i class="seg fondo" style="--a:60;--b:70"></i><i class="seg fondo" style="--a:70;--b:80"></i><i class="seg otro" style="--a:80;--b:90"></i><i class="seg fondo" style="--a:90;--b:100"></i></div>
+      </div>
+      <div class="fila">
+        <p class="fila-nombre">FIFO</p>
+        <div class="fila-pista"><i class="seg fondo" style="--a:0;--b:10"></i><i class="seg fondo" style="--a:10;--b:20"></i><i class="seg fondo" style="--a:20;--b:30"></i><i class="seg fondo" style="--a:30;--b:40"></i><i class="seg otro" style="--a:40;--b:50"></i><i class="seg otro" style="--a:50;--b:60"></i><i class="seg otro" style="--a:60;--b:70"></i><i class="seg otro" style="--a:70;--b:80"></i><i class="seg urgente" style="--a:80;--b:90"></i><i class="seg urgente" style="--a:90;--b:100"></i></div>
+      </div>
+      <div class="fila">
+        <p class="fila-nombre">Round-robin</p>
+        <div class="fila-pista"><i class="seg fondo" style="--a:0;--b:10"></i><i class="seg otro" style="--a:10;--b:20"></i><i class="seg urgente" style="--a:20;--b:30"></i><i class="seg fondo" style="--a:30;--b:40"></i><i class="seg otro" style="--a:40;--b:50"></i><i class="seg urgente" style="--a:50;--b:60"></i><i class="seg fondo" style="--a:60;--b:70"></i><i class="seg otro" style="--a:70;--b:80"></i><i class="seg fondo" style="--a:80;--b:90"></i><i class="seg otro" style="--a:90;--b:100"></i></div>
+      </div>
+      <div class="fila">
+        <p class="fila-nombre">Ponderado 4:1</p>
+        <div class="fila-pista"><i class="seg urgente" style="--a:0;--b:10"></i><i class="seg urgente" style="--a:10;--b:20"></i><i class="seg urgente" style="--a:20;--b:30"></i><i class="seg urgente" style="--a:30;--b:40"></i><i class="seg fondo" style="--a:40;--b:50"></i><i class="seg urgente" style="--a:50;--b:60"></i><i class="seg urgente" style="--a:60;--b:70"></i><i class="seg urgente" style="--a:70;--b:80"></i><i class="seg urgente" style="--a:80;--b:90"></i><i class="seg otro" style="--a:90;--b:100"></i></div>
+      </div>
+    </div>
+    <p class="leyenda"><i class="urgente"></i>urgente <i></i>agente A <i class="otro"></i>agente B <span>9 políticas · se cambian en vivo</span></p>
+    <aside class="notas">
+      <p><b>Las políticas.</b> «El relevo es una política de scheduling, como las de un sistema operativo. Relevo trae nueve, y se cambian con el sistema corriendo.»</p>
+      <p>«Preempción por prioridad es lo que vieron. FIFO: orden de llegada, nadie cede. Round-robin: todos rotan tras cada paso. Ponderado: cuatro pasos para lo urgente por cada uno del resto.»</p>
+      <p>Si preguntan por las otras: preempción con cola al final, prioridad sin preempción, por vencimiento, por caché de prompts y tareas cortas primero (least attained service). Además hay envejecimiento, tope de cesiones y cupos reservados.</p>
+    </aside>
+  </section>
+
+  <!-- 6 · La demo real, en el panel del scheduler -->
+  <section class="escena" id="demo">
+    <p class="rotulo">demo</p>
+    <h1><a href="http://localhost:3000/" target="_blank" rel="noopener">demo&nbsp;↗</a></h1>
+    <aside class="notas">
+      <p><b>La demo.</b> Clic en el enlace: abre el panel del scheduler en otra pestaña. Tiene que estar corriendo (<code>npm start</code>).</p>
+      <p>Al volver a esta pestaña, <i>(→)</i> pasa al cierre.</p>
+    </aside>
+  </section>
+
+  <!-- 7 · El cierre: la historia entera en una pantalla, y el equipo -->
+  <section class="escena" id="resumen">
+    <p class="rotulo">relevo · un scheduler para agentes de IA</p>
+    <h1 class="medio">Misma máquina. Lo urgente pasa.<br><span class="tenue">Nadie pierde su trabajo.</span></h1>
+    <p class="descartes"><span>escalar</span><span>matarlos</span><span>esperar</span></p>
+    <div class="salidas">
+      <div class="fila gana">
+        <p class="fila-nombre">Relevo</p>
+        <div class="fila-pista">
+          <i class="seg fondo" style="--a:0;--b:30">agentes</i>
+          <i class="seg urgente" style="--a:30;--b:46">urgente</i>
+          <i class="seg fondo" style="--a:46;--b:100">agentes</i>
+          <span class="tag guardado fin" style="--en:30">◆ guarda</span>
+          <span class="tag releva arriba" style="--en:38">releva</span>
+          <span class="tag bien" style="--en:46">retoma</span>
+        </div>
+      </div>
+    </div>
+    <p class="equipo" id="equipo"></p>
+    <aside class="notas">
+      <p><b>El cierre.</b> «Relevo es un scheduler para agentes de IA. Ya no hace falta escalar la máquina, ni matar agentes, ni hacer esperar a lo urgente.»</p>
+      <p>«En la misma máquina: el agente guarda, lo urgente lo releva y el agente retoma donde iba.» Después, el equipo. <i>(→)</i> deja solo el nombre.</p>
+    </aside>
+  </section>
+
+  <!-- Final: solo el nombre. Queda en pantalla durante las preguntas. -->
+  <section class="escena portada" id="fin">
+    <h1>relevo</h1>
+    <aside class="notas"><p><b>Final.</b> Para las preguntas: tecla <b>0</b>, qué sigue.</p></aside>
+  </section>
+
+  <!-- Anexo · Qué sigue (tecla 0) -->
+  <section class="escena" id="sigue" data-anexo>
+    <p class="rotulo">qué sigue</p>
+    <h1 class="medio">El mismo relevo, con otros cupos.</h1>
+    <dl class="lugares">
+      <div><dt>hoy</dt><dd>CPU y memoria de una máquina</dd></div>
+      <div><dt>sigue</dt><dd>la GPU que comparte un equipo</dd></div>
+      <div><dt>sigue</dt><dd>la cuota de la API de una empresa</dd></div>
+    </dl>
+    <aside class="notas">
+      <p><b>Anexo · qué sigue.</b> «Hoy el cupo es la CPU y la memoria de una máquina, física o virtual. Lo que sigue es lo mismo con la GPU que comparte un equipo y con la cuota de la API de una empresa.» Decirlo como plan: hoy está construido solo lo primero.</p>
+    </aside>
+  </section>
+
+  <p class="marca">relevo<span></span></p>
+  <p class="reloj" id="reloj"><span id="posicion"></span> · <span id="tiempo">0:00</span></p>
+  <div class="notas-panel" id="notas-panel" hidden></div>
+
+  <!-- Ajustes: tecla A. -->
+  <dialog class="ajustes" id="ajustes">
+    <form method="dialog" id="ajustes-form">
+      <h2>Ajustes</h2>
+      <label>Equipo (aparece en el cierre)<input name="team" placeholder="Nombres, separados por ·"></label>
+      <div class="ajustes-botones">
+        <button type="button" id="ajustes-cerrar">Cerrar</button>
+        <button type="submit" class="principal">Guardar</button>
+      </div>
+      <p class="ajustes-teclas">→ ← avanzar · espacio: repite la animación · 1–9 ir a una escena · 0 anexo · A ajustes · N notas · T reloj · F pantalla completa</p>
+    </form>
+  </dialog>
+</main>
+</body>
+</html>

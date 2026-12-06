@@ -181,7 +181,12 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         if (route === '/api/credentials/login/events' && controls.credentials) return controls.followLogin(res);
         if (route === '/api/credentials/login' && controls.credentials) return json(200, controls.credentials.estadoLogin());
         if (route === '/api/credentials' && controls.credentials) return json(200, await controls.credentials.estado());
-        const name = route === '/' ? 'index.html' : route.slice(1);
+        // La raíz abre la flota. El panel anterior sigue en /index.html.
+        if (route === '/') {
+          res.writeHead(302, {location: '/relevo.html'});
+          return res.end();
+        }
+        const name = route.slice(1);
         if (/^[\w-]+\.(html|css|js)$/.test(name)) {
           const mime = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'text/javascript';
           const file = await readFile(new URL('../public/' + name, import.meta.url)).catch(() => null);
