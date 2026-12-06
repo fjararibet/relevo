@@ -4,26 +4,26 @@ Ejecuta agentes con estado en una sola máquina. El scheduler decide quién reci
 
 ## Primeros pasos
 
-Desde la raíz del repositorio, con Node.js 24.12 o posterior:
+Guarda el [runner de ejemplo](scheduler.md#runner-de-la-aplicación) como `mi-runner.ts` en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:
 
 ```sh
 npm ci
-npm start
+RUNNER_MODULE=./mi-runner.ts npm start
 ```
 
-Abre `http://127.0.0.1:3000`. En una base nueva hay dos cupos. Para ver una ejecución sin configurar credenciales, envía un lote simulado desde otra terminal:
+Desde otra terminal, envía la entrada y la definición del agente:
 
 ```sh
-curl -sS http://127.0.0.1:3000/api/batches \
+curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"quantity":1,"priority":"background","steps":2,"stepMs":500}'
+  -d '{"input":"Hola","agent":{"model":"eco-local","instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 ```
 
-La respuesta contiene `ids`. Busca el identificador en el panel o consulta `GET /api/state`. El historial registra `step_start` al autorizar cada paso y `finished` al completar el lote.
+La respuesta `201 Created` incluye un `id`. Consulta la ruta de la cabecera `Location` con `GET`. Cuando el runner informe que terminó, verás `"status":"finished"` y `"output":"Hola"`. El número de turnos que necesite una ejecución se determina sobre la marcha.
 
 ## Integrar una aplicación
 
-Para trabajo propio, usa `POST /api/runs` con la entrada y la definición completa del agente. El runner de tu aplicación informa cuándo termina. Puedes [conectar un runner](scheduler.md) y consultar los [campos, respuestas y errores HTTP](api.md).
+Tu aplicación define el agente y ejecuta cada turno hasta un punto seguro. El scheduler conserva la solicitud, concede los turnos y registra el resultado. Consulta el [contrato del runner](scheduler.md) y la [referencia HTTP](api.md).
 
 ## Ajustar el scheduler
 

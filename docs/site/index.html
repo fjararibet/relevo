@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-59ddaf75.js";
+            window.path_to_searchindex_js = "searchindex-6c448e87.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -183,18 +183,18 @@
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
 <p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
-<p>Desde la raíz del repositorio, con Node.js 24.12 o posterior:</p>
+<p>Guarda el <a href="scheduler.html#runner-de-la-aplicación">runner de ejemplo</a> como <code>mi-runner.ts</code> en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:</p>
 <pre><code class="language-sh">npm ci
-npm start
+RUNNER_MODULE=./mi-runner.ts npm start
 </code></pre>
-<p>Abre <code>http://127.0.0.1:3000</code>. En una base nueva hay dos cupos. Para ver una ejecución sin configurar credenciales, envía un lote simulado desde otra terminal:</p>
-<pre><code class="language-sh">curl -sS http://127.0.0.1:3000/api/batches \
+<p>Desde otra terminal, envía la entrada y la definición del agente:</p>
+<pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"quantity":1,"priority":"background","steps":2,"stepMs":500}'
+  -d '{"input":"Hola","agent":{"model":"eco-local","instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 </code></pre>
-<p>La respuesta contiene <code>ids</code>. Busca el identificador en el panel o consulta <code>GET /api/state</code>. El historial registra <code>step_start</code> al autorizar cada paso y <code>finished</code> al completar el lote.</p>
+<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Consulta la ruta de la cabecera <code>Location</code> con <code>GET</code>. Cuando el runner informe que terminó, verás <code>"status":"finished"</code> y <code>"output":"Hola"</code>. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
 <h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
-<p>Para trabajo propio, usa <code>POST /api/runs</code> con la entrada y la definición completa del agente. El runner de tu aplicación informa cuándo termina. Puedes <a href="scheduler.html">conectar un runner</a> y consultar los <a href="api.html">campos, respuestas y errores HTTP</a>.</p>
+<p>Tu aplicación define el agente y ejecuta cada turno hasta un punto seguro. El scheduler conserva la solicitud, concede los turnos y registra el resultado. Consulta el <a href="scheduler.html">contrato del runner</a> y la <a href="api.html">referencia HTTP</a>.</p>
 <h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
 <p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La <a href="politicas-de-scheduling.html">guía de políticas</a> cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.</p>
 <h2 id="operar-el-servicio"><a class="header" href="#operar-el-servicio">Operar el servicio</a></h2>

@@ -42,7 +42,7 @@ Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cance
 
 Las tres rutas devuelven `200` con `{"ok":true}`. La configuración persiste en SQLite. Consulta los valores y ejemplos en [Políticas de scheduling](politicas-de-scheduling.md).
 
-## Lanzar un lote
+## Lotes del panel
 
 `POST /api/batches` devuelve `201` con `{"ids":["…"]}`. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.
 

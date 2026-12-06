@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-59ddaf75.js";
+            window.path_to_searchindex_js = "searchindex-6c448e87.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-2a2c8d87.js"></script>
@@ -181,18 +181,18 @@
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
 <p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
-<p>Desde la raíz del repositorio, con Node.js 24.12 o posterior:</p>
+<p>Guarda el <a href="#runner-de-la-aplicación">runner de ejemplo</a> como <code>mi-runner.ts</code> en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:</p>
 <pre><code class="language-sh">npm ci
-npm start
+RUNNER_MODULE=./mi-runner.ts npm start
 </code></pre>
-<p>Abre <code>http://127.0.0.1:3000</code>. En una base nueva hay dos cupos. Para ver una ejecución sin configurar credenciales, envía un lote simulado desde otra terminal:</p>
-<pre><code class="language-sh">curl -sS http://127.0.0.1:3000/api/batches \
+<p>Desde otra terminal, envía la entrada y la definición del agente:</p>
+<pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"quantity":1,"priority":"background","steps":2,"stepMs":500}'
+  -d '{"input":"Hola","agent":{"model":"eco-local","instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 </code></pre>
-<p>La respuesta contiene <code>ids</code>. Busca el identificador en el panel o consulta <code>GET /api/state</code>. El historial registra <code>step_start</code> al autorizar cada paso y <code>finished</code> al completar el lote.</p>
+<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Consulta la ruta de la cabecera <code>Location</code> con <code>GET</code>. Cuando el runner informe que terminó, verás <code>"status":"finished"</code> y <code>"output":"Hola"</code>. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
 <h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
-<p>Para trabajo propio, usa <code>POST /api/runs</code> con la entrada y la definición completa del agente. El runner de tu aplicación informa cuándo termina. Puedes <a href="#scheduler-sqlite">conectar un runner</a> y consultar los <a href="#referencia-http">campos, respuestas y errores HTTP</a>.</p>
+<p>Tu aplicación define el agente y ejecuta cada turno hasta un punto seguro. El scheduler conserva la solicitud, concede los turnos y registra el resultado. Consulta el <a href="#scheduler-sqlite">contrato del runner</a> y la <a href="#referencia-http">referencia HTTP</a>.</p>
 <h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
 <p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La <a href="#políticas-de-scheduling">guía de políticas</a> cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.</p>
 <h2 id="operar-el-servicio"><a class="header" href="#operar-el-servicio">Operar el servicio</a></h2>
@@ -262,7 +262,7 @@ npm start
 </table>
 </div>
 <p>Las tres rutas devuelven <code>200</code> con <code>{"ok":true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
-<h2 id="lanzar-un-lote"><a class="header" href="#lanzar-un-lote">Lanzar un lote</a></h2>
+<h2 id="lotes-del-panel"><a class="header" href="#lotes-del-panel">Lotes del panel</a></h2>
 <p><code>POST /api/batches</code> devuelve <code>201</code> con <code>{"ids":["…"]}</code>. El panel utiliza esta ruta para simulaciones y para agentes Pi con un modelo conectado.</p>
 <div class="table-wrapper">
 <table>
@@ -300,13 +300,6 @@ npm start
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
-<pre><code class="language-ts">import { Scheduler } from './src/scheduler.ts'
-
-const scheduler = new Scheduler('./scheduler.db', 1)
-const [fondo] = scheduler.batch({ quantity: 1, priority: 'background', steps: 2, stepMs: 1000 })
-scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
-// El historial mostrará los pasos fondo/1, urgente/1 y fondo/2.
-</code></pre>
 <p>Para configurar rotación, pesos, reserva y orden por vencimiento, ver <a href="#políticas-de-scheduling">Políticas de scheduling</a>.</p>
 <h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
 <p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
@@ -329,7 +322,7 @@ scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
 </ul>
 <h3 id="runner-de-la-aplicación"><a class="header" href="#runner-de-la-aplicación">Runner de la aplicación</a></h3>
 <p>Para ejecutar los trabajos, inicia el servidor con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>. El módulo exporta por defecto un objeto que implementa <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/runs.ts">RunRunner</a>. Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.</p>
-<p><code>run(grant)</code> recibe la definición original, la entrada, la prioridad, el plazo si existe, y <code>{ id, step, signal }</code>. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:</p>
+<p><code>run(grant)</code> recibe la definición original, la entrada, la prioridad, el plazo si existe, y <code>{ id, step, signal }</code>. El scheduler asigna <code>step</code> como número de turno para identificarlo al recuperar la ejecución. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -358,7 +351,7 @@ export default {
 </code></pre>
 <p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="#referencia-http">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
 <p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
-<h2 id="api-para-la-página-local"><a class="header" href="#api-para-la-página-local">API para la página local</a></h2>
+<h2 id="lotes-del-panel-y-controles-del-núcleo"><a class="header" href="#lotes-del-panel-y-controles-del-núcleo">Lotes del panel y controles del núcleo</a></h2>
 <ul>
 <li><code>batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs?, agent? })</code> devuelve los ID en orden de entrada. Las prioridades son <code>urgent</code> y <code>background</code>. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.</li>
 <li><code>agent: { provider, modelId, prompt }</code> ejecuta un agente real con un modelo de pi-ai (requiere runtime externo). En ese caso <code>steps</code> es el máximo de pasos: si el modelo responde antes, la ejecución termina. <code>snapshot().runs[].model</code> muestra <code>proveedor/modelo</code>.</li>
@@ -369,7 +362,7 @@ export default {
 <li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo <code>seq</code> supere el último mostrado. <code>step_start</code> registra la autorización, <code>yield</code> la cesión y <code>resume</code> la readmisión para el siguiente paso. <code>wait</code>, <code>wake</code>, <code>limit</code> (límite de uso del proveedor), <code>cancel_requested</code> y los eventos terminales registran los demás cambios de actividad.</li>
 <li><code>close()</code> cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. <code>initialLimit</code> inicializa una base nueva. Las reaperturas recuperan su límite guardado.</li>
 </ul>
-<h2 id="callbacks-del-runtime"><a class="header" href="#callbacks-del-runtime">Callbacks del runtime</a></h2>
+<h2 id="adaptador-de-lotes-del-panel"><a class="header" href="#adaptador-de-lotes-del-panel">Adaptador de lotes del panel</a></h2>
 <p>Para conectar Pi Durable, se pasa un tercer argumento al constructor que implementa <code>SchedulerRuntime</code>. Sus métodos reciben <code>{ id, priority, step, steps, deadline, agent, signal }</code>. La pareja <code>(id, step)</code> identifica la misma operación a través de reinicios. <code>deadline</code> es una fecha absoluta en milisegundos Unix o <code>null</code>.</p>
 <div class="table-wrapper">
 <table>

@@ -2,15 +2,6 @@
 
 El módulo [src/scheduler.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts) exporta `Scheduler`. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.
 
-```ts
-import { Scheduler } from './src/scheduler.ts'
-
-const scheduler = new Scheduler('./scheduler.db', 1)
-const [fondo] = scheduler.batch({ quantity: 1, priority: 'background', steps: 2, stepMs: 1000 })
-scheduler.batch({ quantity: 1, priority: 'urgent', steps: 1, deadlineMs: 5000 })
-// El historial mostrará los pasos fondo/1, urgente/1 y fondo/2.
-```
-
 Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Políticas de scheduling](politicas-de-scheduling.md).
 
 ## Envío de una ejecución
@@ -39,7 +30,7 @@ Para configurar rotación, pesos, reserva y orden por vencimiento, ver [Polític
 
 Para ejecutar los trabajos, inicia el servidor con `RUNNER_MODULE=./mi-runner.ts npm start`. El módulo exporta por defecto un objeto que implementa [RunRunner](https://github.com/fjararibet/redesigned-waffle/blob/main/src/runs.ts). Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.
 
-`run(grant)` recibe la definición original, la entrada, la prioridad, el plazo si existe, y `{ id, step, signal }`. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:
+`run(grant)` recibe la definición original, la entrada, la prioridad, el plazo si existe, y `{ id, step, signal }`. El scheduler asigna `step` como número de turno para identificarlo al recuperar la ejecución. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:
 
 | Resultado | Acción |
 | --- | --- |
@@ -69,7 +60,7 @@ Con `RUNNER_MODULE=./mi-runner.ts npm start`, el ejemplo de [creación de una ej
 
 Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runner)`, luego `scheduler.submit(request, idempotencyKey?)` y `scheduler.getRun(id)`.
 
-## API para la página local
+## Lotes del panel y controles del núcleo
 
 - `batch({ quantity, priority, steps, deadlineMs?, waitAfterStep?, stepMs?, agent? })` devuelve los ID en orden de entrada. Las prioridades son `urgent` y `background`. La cantidad y los pasos son enteros positivos. El plazo se cuenta en milisegundos desde la admisión del lote, incluye el tiempo en cola y se conserva como fecha absoluta al reiniciar.
 - `agent: { provider, modelId, prompt }` ejecuta un agente real con un modelo de pi-ai (requiere runtime externo). En ese caso `steps` es el máximo de pasos: si el modelo responde antes, la ejecución termina. `snapshot().runs[].model` muestra `proveedor/modelo`.
@@ -80,7 +71,7 @@ Para embeberlo en TypeScript, usa `new Scheduler(dbPath, cupos, undefined, runne
 - Cada evento contiene `seq`, `id`, `type`, `step` y `time` (milisegundos Unix). La página puede consultar el snapshot y mostrar los eventos cuyo `seq` supere el último mostrado. `step_start` registra la autorización, `yield` la cesión y `resume` la readmisión para el siguiente paso. `wait`, `wake`, `limit` (límite de uso del proveedor), `cancel_requested` y los eventos terminales registran los demás cambios de actividad.
 - `close()` cierra SQLite y aborta las señales locales. Deja las autorizaciones pendientes registradas para reconciliarlas al reabrir. `initialLimit` inicializa una base nueva. Las reaperturas recuperan su límite guardado.
 
-## Callbacks del runtime
+## Adaptador de lotes del panel
 
 Para conectar Pi Durable, se pasa un tercer argumento al constructor que implementa `SchedulerRuntime`. Sus métodos reciben `{ id, priority, step, steps, deadline, agent, signal }`. La pareja `(id, step)` identifica la misma operación a través de reinicios. `deadline` es una fecha absoluta en milisegundos Unix o `null`.
 
