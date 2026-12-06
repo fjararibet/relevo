@@ -12,6 +12,9 @@ import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
+// Días que se conservan las ejecuciones terminadas y sus eventos. Admite decimales; con 0 no se borra nada.
+const retentionDays = Number(process.env.RETENTION_DAYS || 30);
+if (!Number.isFinite(retentionDays) || retentionDays < 0) throw Error('RETENTION_DAYS inválido');
 const access = loadAccess();
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
@@ -28,7 +31,7 @@ if (!device) {
 const credentials = new Credenciales(models, store, () => device);
 const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models});
 const runtime = new PiDurableRuntime(adapter);
-const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime);
+const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime, {retentionMs: retentionDays * 86_400_000});
 for (const {execId} of adapter.recovered) {
   if (scheduler.status(execId) === 'cancelled') await runtime.cancelParked(execId);
 }
@@ -39,9 +42,8 @@ await runtime.connect((id, step) => {
 });
 // Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
 if (process.env.SAMPLE_FLEET === '1') {
-  const known = new Set(scheduler.snapshot().runs.map(run => run.title));
   for (const item of samples) {
-    if (known.has(item.title)) continue;
+    if (scheduler.hasBatch(item.title)) continue;
     scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5, ...(item.waiting ? {waitAfterStep: 2} : {}),
       agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
   }
@@ -51,6 +53,15 @@ const server = createHttp({
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
   hold: (id, pause) => scheduler.hold(id, pause),
+  cancel: id => scheduler.cancel(id),
+  setPriority: (id, priority) => scheduler.setPriority(id, priority),
+  setDrain: on => {
+    scheduler.setDrain(on);
+    const {draining, occupied, safeToRestart} = scheduler.snapshot();
+    return {draining, occupied, safeToRestart};
+  },
+  finishedRuns: page => scheduler.finishedRuns(page),
+  eventsBefore: page => scheduler.eventsBefore(page),
   chat: id => adapter.chat(id),
   steer: (id, text, key) => adapter.steer(id, text, key),
   state: () => ({...scheduler.snapshot(), host: observeHost()}),

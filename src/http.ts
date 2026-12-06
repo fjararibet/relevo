@@ -36,6 +36,15 @@ export interface Controls {
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
   hold(id:string,pause:boolean):boolean;
+  /** Estado en que queda la ejecución, o `undefined` si no existe. */
+  cancel(id: string): string | undefined;
+  /** `'ended'` si la ejecución ya terminó y `undefined` si no existe. */
+  setPriority(id: string, priority: number): {previous: number; priority: number} | 'ended' | undefined;
+  /** Activa o quita el drenado y devuelve cómo queda: `draining`, `occupied` y `safeToRestart`. */
+  setDrain(on: boolean): Record<string, unknown>;
+  /** Páginas de lo que `state()` deja fuera: ejecuciones terminadas y eventos anteriores. */
+  finishedRuns(page: {before?: number; limit: number}): unknown;
+  eventsBefore(page: {before?: number; limit: number; run?: string}): unknown;
   wake(id: string): Promise<boolean>;
   credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
@@ -76,6 +85,28 @@ function integer(value: unknown, name: string, min: number, max: number): number
   return value;
 }
 
+/** Parámetros de una página del historial: `before` (cursor), `limit` y, si se admite, `run`. */
+function historyPage(url: string, withRun: boolean) {
+  const query = new URL(url, 'http://localhost').searchParams;
+  const allowed = withRun ? ['before', 'limit', 'run'] : ['before', 'limit'];
+  for (const name of new Set(query.keys())) {
+    if (!allowed.includes(name)) throw new RequestError(400, 'Parámetro desconocido: ' + name + '.');
+    if (query.getAll(name).length > 1) throw new RequestError(400, 'Parámetro repetido: ' + name + '.');
+  }
+  const number = (name: string, max: number) => {
+    const text = query.get(name)!;
+    if (!/^\d{1,16}$/.test(text)) throw new RequestError(400, name + ' debe ser un entero entre 1 y ' + max + '.');
+    return integer(Number(text), name, 1, max);
+  };
+  const run = query.get('run');
+  if (run !== null && !/^[a-zA-Z0-9_-]{1,80}$/.test(run)) throw new RequestError(400, 'Identificador de ejecución inválido.');
+  return {
+    limit: query.has('limit') ? number('limit', 1000) : 100,
+    ...(query.has('before') ? {before: number('before', Number.MAX_SAFE_INTEGER)} : {}),
+    ...(run !== null ? {run} : {}),
+  };
+}
+
 /** Sin `access`, el servidor acepta solo solicitudes locales y no pide clave. */
 export function createHttp(controls: Controls, access: Access = {host: '127.0.0.1', origins: new Set()}) {
   return createServer(async (req, res) => {
@@ -103,6 +134,8 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
         if (route === '/api/policy') return json(200, controls.policy());
+        if (route === '/api/history/runs') return json(200, controls.finishedRuns(historyPage(req.url!, false)));
+        if (route === '/api/history/events') return json(200, controls.eventsBefore(historyPage(req.url!, true)));
         const run = /^\/api\/runs\/([^/]+)$/.exec(route);
         if (run) {
           const record = controls.getRun(run[1]);
@@ -149,6 +182,26 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         }
         const action=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/(pause|resume)$/.exec(route);
         if(action){return controls.hold(action[1],action[2]==="pause")?json(200,{ok:true}):json(409,{error:"La ejecución ya no se puede pausar o reanudar."})}
+        const control = /^\/api\/runs\/([a-zA-Z0-9_-]+)\/(cancel|priority)$/.exec(route);
+        if (control?.[2] === 'cancel') {
+          if (Object.keys(input).length) throw new RequestError(400, 'La cancelación no admite campos.');
+          const status = controls.cancel(control[1]);
+          if (status === undefined) throw new RequestError(404, 'Ejecución desconocida.');
+          if (status === 'finished' || status === 'failed') throw new RequestError(409, 'La ejecución ya terminó.');
+          return json(200, {ok:true, status});
+        }
+        if (control) {
+          if (Object.keys(input).some(key => key !== 'priority')) throw new RequestError(400, 'Solo se admite el campo priority.');
+          const changed = controls.setPriority(control[1], integer(input.priority, 'priority', 0, 100));
+          if (changed === undefined) throw new RequestError(404, 'Ejecución desconocida.');
+          if (changed === 'ended') throw new RequestError(409, 'La ejecución ya terminó.');
+          return json(200, {ok:true, ...changed});
+        }
+        if (route === '/api/drain') {
+          if (Object.keys(input).some(key => key !== 'on')) throw new RequestError(400, 'Solo se admite el campo on.');
+          if (typeof input.on !== 'boolean') throw new RequestError(400, 'on debe ser true o false.');
+          return json(200, {ok:true, ...controls.setDrain(input.on)});
+        }
         if (route === '/api/wake') {
           if (typeof input.id !== 'string') throw new RequestError(400, 'Falta el identificador.');
           if (!await controls.wake(input.id)) throw new RequestError(409, 'La ejecución no está esperando.');

@@ -1,5 +1,5 @@
 import { storedRun, runStatus, turnRequest, type StoredRun, type ActiveTurn } from './stored-run.ts'
-import type { PiDurableRuntime, AgentSpec } from './durable.ts'
+import { SLOT_PHASES, type PiDurableRuntime, type AgentSpec } from './durable.ts'
 import { HostCapacity, type Resource, type ResourceConfig, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -24,13 +24,57 @@ export interface BatchOptions {
 type QueueEvent = 'wake' | 'yield' | 'retry' | 'paused_at_checkpoint'
 type EventType = QueueEvent | 'queued' | 'resume' | 'step_start' | 'limit' | 'wait'
   | 'finished' | 'failed' | 'cancelled' | 'cancel_requested' | 'pause_requested'
-  | 'manual_resume' | 'runtime_error' | 'recovery_error'
+  | 'manual_resume' | 'priority_changed' | 'runtime_error' | 'recovery_error'
+
+/** Quién canceló: una persona (`manual`) o el vencimiento del plazo (`deadline`). */
+export type CancelReason = 'manual' | 'deadline'
+
+/** Dato propio de algunos eventos: el motivo, el cambio de prioridad o el intento fallido. */
+type EventDetail =
+  | { reason: CancelReason | 'drain' }
+  | { from: number, to: number }
+  | { attempt: number, retryInMs: number, error: string }
+
+export interface EventRecord {
+  seq: number
+  id: string
+  type: EventType
+  step: number
+  time: number
+  detail: EventDetail | null
+}
+
+export interface RunSummary {
+  /** Número de creación: crece con cada ejecución y no se reutiliza. */
+  seq: number
+  id: string
+  status: RunStatus
+  priority: number
+  step: number
+  kind: 'batch' | 'application'
+  model: string | null
+  title: string | null
+  manualHold: number
+  cancelReason: CancelReason | null
+  /** Milisegundos Unix en que terminó, o `null` si sigue viva. */
+  endedAt: number | null
+}
+
+/** Ejecuciones terminadas y eventos que `snapshot()` incluye como máximo. El resto se pagina. */
+export const stateRunLimit = 200
+export const stateEventLimit = 500
 
 export interface Snapshot {
   policy: SchedulingPolicy
   limit: number
   occupied: number
   available: number
+  /** `true` mientras el drenado impide entregar pasos nuevos. */
+  draining: boolean
+  /** `true` si drena y ningún cupo está ocupado: reiniciar no corta ningún paso. */
+  safeToRestart: boolean
+  /** Ejecuciones que conservan su cupo porque Pi aún no confirma su paso. Cada una se reintenta sola en `retryAt`. */
+  unconfirmed: { id: string, attempts: number, retryAt: number }[]
   /** Ejecuciones listas, en el orden en que la política las elegiría. */
   queue: { id: string, priority: number }[]
   resources: ResourceTargets & {
@@ -40,9 +84,20 @@ export interface Snapshot {
     availableMemoryMiB: number | null
     limitedBy: Resource | null
   }
-  events: { seq: number, id: string, type: EventType, step: number, time: number }[]
-  runs: { id: string, status: RunStatus, priority: number, step: number, kind: 'batch' | 'application',
-    model: string | null, title: string | null, manualHold: number }[]
+  /** Los eventos más recientes, hasta `stateEventLimit`, por `seq` ascendente. */
+  events: EventRecord[]
+  /** Todas las ejecuciones no terminadas y las terminadas más recientes, hasta `stateRunLimit`, por `seq`. */
+  runs: RunSummary[]
+  /** Lo que quedó fuera de `runs` y `events`, con el cursor `before` para pedirlo (`finishedRuns`, `eventsBefore`). */
+  history: {
+    runs: { omitted: number, before: number | null }
+    events: { omitted: number, before: number | null }
+  }
+}
+
+export interface SchedulerOptions {
+  /** Plazo tras el que se borran las ejecuciones terminadas y sus eventos. Sin él, o con 0, no se borra nada. */
+  retentionMs?: number
 }
 
 /** Por qué la ejecución con cupo lo pierde ante otra: la desplazan o le toca rotar. */
@@ -70,7 +125,19 @@ function compare(a: number[], b: number[]) {
 
 const maxTimer = 2 ** 31 - 1
 const active = "status IN ('running', 'cancelling')"
+const alive = "status IN ('queued', 'running', 'waiting', 'cancelling')"
 const expirable = "status IN ('queued', 'running', 'waiting') AND deadline IS NOT NULL"
+/** Espera antes de volver a preguntarle a Pi por un paso sin confirmar: se duplica en cada fallo seguido. */
+const retryBaseMs = 1000
+const retryMaxMs = 60_000
+/** Ejecuciones terminadas que la retención borra por transacción, para no retener el proceso. */
+const purgeBatch = 500
+const runColumns = `seq, id, status, priority, manualHold, cancelReason, endedAt, checkpoint + (${active}) AS step,
+  CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
+  substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
+    CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
+  coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
+    submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model`
 
 export class Scheduler {
   private policy: SchedulingPolicy = { ...defaultPolicy }
@@ -78,21 +145,38 @@ export class Scheduler {
   private statements = new Map<string, StatementSync>()
   private readonly runtime: PiDurableRuntime
   private controllers = new Map<string, AbortController>()
+  /**
+   * Ejecuciones con cupo al abrir la base cuyo estado en Pi aún se desconoce. Mientras quede alguna no se entrega
+   * ningún paso: la primera decisión tras un reinicio se toma con cada cupo ya reconciliado. Una ejecución sale del
+   * conjunto cuando Pi resuelve su paso, cuando confirma que sigue en curso o cuando falla la consulta. En los dos
+   * últimos casos conserva su estado activo, así que su cupo sigue contado.
+   */
   private recovering = new Set<string>()
+  /** Fallos seguidos de Pi por ejecución, para la espera creciente. Se borra al confirmarse un paso. */
+  private failures = new Map<string, number>()
+  /** Reintentos programados de los pasos que Pi no confirmó. */
+  private retries = new Map<string, { retryAt: number, timer: ReturnType<typeof setTimeout>, run: () => void }>()
+  private draining = false
+  private readonly retentionMs: number
+  private purgeTimer?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setTimeout>
   private host = new HostCapacity({}, 0)
   private resourceTimer?: ReturnType<typeof setInterval>
   private closed = false
 
-  constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime) {
+  constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime, options: SchedulerOptions = {}) {
     integer('initialLimit', initialLimit, 0)
+    const { retentionMs = 0 } = options
+    if (!Number.isFinite(retentionMs) || retentionMs < 0) throw new RangeError('retentionMs must not be negative')
+    this.retentionMs = retentionMs
     this.runtime = runtime
     this.db = new DatabaseSync(dbPath)
     try {
       this.db.exec(`
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS settings (
-          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), capacity INTEGER NOT NULL,
+          draining INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS scheduling_policy (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL, cursor INTEGER NOT NULL
@@ -101,15 +185,27 @@ export class Scheduler {
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS runs (
-          id TEXT PRIMARY KEY, priority INTEGER NOT NULL, status TEXT NOT NULL,
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, priority INTEGER NOT NULL, status TEXT NOT NULL,
           checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER, queuedAt INTEGER,
           preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
           waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
-          cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0
+          cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0,
+          cancelReason TEXT, endedAt INTEGER, endSeq INTEGER
         );
         CREATE TABLE IF NOT EXISTS events (
-          seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL,
+          time INTEGER NOT NULL, detail TEXT
         );
+      `)
+      try {
+        this.db.exec('SELECT draining FROM settings LIMIT 0; SELECT endSeq FROM runs LIMIT 0; SELECT detail FROM events LIMIT 0')
+      } catch {
+        throw new Error('queue.sqlite tiene un esquema anterior y no hay migraciones. Inicia el servicio con un DATA_DIR nuevo.')
+      }
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS eventsByRun ON events(id, seq);
+        CREATE INDEX IF NOT EXISTS ended ON runs(endSeq) WHERE endSeq IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS endedAt ON runs(endedAt) WHERE endedAt IS NOT NULL;
         CREATE INDEX IF NOT EXISTS queued ON runs(priority, queueSeq) WHERE status = 'queued';
         CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
         CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
@@ -117,6 +213,7 @@ export class Scheduler {
         CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL;
       `)
       this.sql('INSERT OR IGNORE INTO settings (singleton, capacity) VALUES (1, ?)').run(initialLimit)
+      this.draining = !!this.sql('SELECT draining FROM settings').get()!.draining
       const stored = this.sql('SELECT config FROM scheduling_policy WHERE singleton = 1').get()
       if (stored) this.policy = parsePolicy(JSON.parse(String(stored.config)))
       else this.sql('INSERT INTO scheduling_policy (singleton, config, cursor) VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
@@ -124,8 +221,13 @@ export class Scheduler {
       if (targets) this.monitorResources(JSON.parse(String(targets.config)))
       const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all().map(storedRun)
       for (const run of interrupted) this.recovering.add(run.id)
-      for (const run of interrupted) this.launch({ ...run, turnSteps: 1 }, true)
+      for (const run of interrupted) {
+        const turn = { ...run, turnSteps: 1 }
+        this.launch(turn, true)
+        void this.confirmInProgress(turn)
+      }
       this.dispatch()
+      if (this.retentionMs) this.purgeTimer = setTimeout(() => this.purge(), 1000)
     } catch (error) {
       this.close()
       throw error
@@ -251,7 +353,7 @@ export class Scheduler {
       const run = row && storedRun(row)
       if (!run || (expectedStep !== undefined && run.checkpoint !== expectedStep)) return false
       if (this.expired(run)) {
-        this.end(run, 'cancelled')
+        this.end(run, 'cancelled', 'deadline')
         return false
       }
       this.markAwake(run)
@@ -259,6 +361,62 @@ export class Scheduler {
     })
     this.dispatch()
     return woke
+  }
+
+  /**
+   * Cancela una ejecución a pedido de una persona. En cola, en espera o pausada termina de inmediato. En curso, se
+   * pide cortar el paso activo y el cupo se libera cuando cesa la actividad, igual que al vencer un plazo. Devuelve el
+   * estado en que queda (`cancelling` o `cancelled`), el estado final si ya había terminado, o `undefined` si no existe.
+   */
+  cancel(id: string): RunStatus | undefined {
+    const result = this.transaction(() => {
+      const row = this.sql('SELECT * FROM runs WHERE id = ?').get(id)
+      if (!row) return undefined
+      const run = storedRun(row)
+      if (!['queued', 'running', 'waiting'].includes(run.status)) return { status: run.status, changed: false }
+      return { status: this.stop(run, 'manual') ? 'cancelling' as const : 'cancelled' as const, changed: true }
+    })
+    // Repetir la cancelación de un paso que Pi aún no confirma adelanta su reintento.
+    if (result?.status === 'cancelling') this.abortStep(id)
+    if (result?.changed) this.dispatch()
+    return result?.status
+  }
+
+  /**
+   * Cambia la prioridad de una ejecución no terminada y deja el evento `priority_changed`. En cola compite desde ya
+   * con la prioridad nueva. En curso termina su paso, y en su siguiente punto seguro la preempción se evalúa con ella.
+   * Devuelve `'ended'` si ya terminó y `undefined` si no existe.
+   */
+  setPriority(id: string, priority: number): { previous: number, priority: number } | 'ended' | undefined {
+    integer('priority', priority, 0, 100)
+    const result = this.transaction(() => {
+      const row = this.sql(`SELECT priority, checkpoint, (${alive}) AS alive FROM runs WHERE id = ?`).get(id)
+      if (!row) return undefined
+      if (!row.alive) return 'ended' as const
+      const previous = Number(row.priority)
+      if (previous !== priority) {
+        this.sql('UPDATE runs SET priority = ? WHERE id = ?').run(priority, id)
+        this.event(id, 'priority_changed', Number(row.checkpoint), { from: previous, to: priority })
+      }
+      return { previous, priority }
+    })
+    if (typeof result === 'object' && result.previous !== priority) this.dispatch()
+    return result
+  }
+
+  /**
+   * Activa o quita el drenado. Mientras drena no se entrega ningún paso: las ejecuciones en curso terminan el suyo y
+   * quedan en cola, en su punto seguro. El límite de cupos no cambia. Persiste tras un reinicio.
+   */
+  setDrain(on: boolean): void {
+    this.sql('UPDATE settings SET draining = ?').run(Number(on))
+    this.draining = on
+    this.dispatch()
+  }
+
+  /** `true` si ya hay un lote con esa instrucción, terminado o no. */
+  hasBatch(prompt: string): boolean {
+    return !!this.sql("SELECT 1 FROM runs WHERE agent ->> '$.prompt' = ? LIMIT 1").get(prompt)
   }
 
   /**
@@ -290,28 +448,74 @@ export class Scheduler {
     const { limit, occupied } = this.capacity()
     const effectiveLimit = this.host.effectiveLimit(limit)
     const order = this.queueOrder(Date.now())
+    const finished = this.sql(`SELECT ${runColumns}, endSeq FROM runs WHERE endSeq IS NOT NULL ORDER BY endSeq DESC LIMIT ?`)
+      .all(stateRunLimit)
+    const runs = [...this.sql(`SELECT ${runColumns} FROM runs WHERE ${alive}`).all(), ...finished.map(({ endSeq, ...run }) => run)]
+      .sort((a, b) => Number(a.seq) - Number(b.seq)) as unknown as RunSummary[]
+    const events = this.eventRows(this.sql('SELECT seq, id, type, step, time, detail FROM events ORDER BY seq DESC LIMIT ?')
+      .all(stateEventLimit))
+    const omittedRuns = Number(this.sql('SELECT count(*) AS n FROM runs WHERE endSeq IS NOT NULL').get()!.n) - finished.length
+    const omittedEvents = Number(this.sql('SELECT count(*) AS n FROM events').get()!.n) - events.length
     return {
       policy: this.getPolicy(), limit, occupied, available: Math.max(0, effectiveLimit - occupied),
+      draining: this.draining, safeToRestart: this.draining && occupied === 0,
+      unconfirmed: [...this.retries].map(([id, { retryAt }]) => ({ id, attempts: this.failures.get(id) ?? 1, retryAt })),
       queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
       resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
         availableMemoryMiB: this.host.availableMemoryMiB,
         limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
-      events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
-      runs: this.sql(`SELECT id, status, priority, manualHold, checkpoint + (${active}) AS step,
-        CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
-        substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
-          CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
-        coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
-          submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+      events, runs,
+      history: {
+        runs: { omitted: omittedRuns, before: omittedRuns ? Number(finished.at(-1)!.endSeq) : null },
+        events: { omitted: omittedEvents, before: omittedEvents ? events[0].seq : null },
+      },
     }
+  }
+
+  /**
+   * Página de ejecuciones terminadas, de la más reciente a la más antigua. `before` es el cursor de una página
+   * anterior o de `snapshot().history.runs`. `next` continúa hacia las más antiguas; `null` si no quedan.
+   */
+  finishedRuns(page: { before?: number, limit: number }): { runs: RunSummary[], next: number | null } {
+    integer('limit', page.limit, 1)
+    const rows = this.sql(`SELECT ${runColumns}, endSeq FROM runs WHERE endSeq < ? ORDER BY endSeq DESC LIMIT ?`)
+      .all(page.before ?? Number.MAX_SAFE_INTEGER, page.limit + 1)
+    const shown = rows.slice(0, page.limit)
+    return {
+      runs: shown.map(({ endSeq, ...run }) => run) as unknown as RunSummary[],
+      next: rows.length > page.limit ? Number(shown.at(-1)!.endSeq) : null,
+    }
+  }
+
+  /**
+   * Página con los `limit` eventos inmediatamente anteriores a `before`, por `seq` ascendente. Con `run`, solo los de
+   * esa ejecución. `next` continúa hacia los más antiguos; `null` si no quedan.
+   */
+  eventsBefore(page: { before?: number, limit: number, run?: string }): { events: EventRecord[], next: number | null } {
+    integer('limit', page.limit, 1)
+    const before = page.before ?? Number.MAX_SAFE_INTEGER
+    const columns = 'SELECT seq, id, type, step, time, detail FROM events'
+    const rows = page.run === undefined
+      ? this.sql(`${columns} WHERE seq < ? ORDER BY seq DESC LIMIT ?`).all(before, page.limit + 1)
+      : this.sql(`${columns} WHERE id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`).all(page.run, before, page.limit + 1)
+    const events = this.eventRows(rows.slice(0, page.limit))
+    return { events, next: rows.length > page.limit ? events[0].seq : null }
+  }
+
+  /** Filas de eventos leídas de la más reciente a la más antigua: las devuelve por `seq` ascendente. */
+  private eventRows(rows: Record<string, unknown>[]): EventRecord[] {
+    return rows.reverse().map(row => ({ ...row, detail: row.detail === null ? null : JSON.parse(String(row.detail)) })) as EventRecord[]
   }
 
   close(options: {abortActive?: boolean} = {}): void {
     if (this.closed) return
     this.closed = true
     clearTimeout(this.timer)
+    clearTimeout(this.purgeTimer)
     clearInterval(this.resourceTimer)
+    for (const { timer } of this.retries.values()) clearTimeout(timer)
+    this.retries.clear()
     this.db.close()
     if (options.abortActive !== false) {
       for (const controller of this.controllers.values()) controller.abort()
@@ -340,8 +544,9 @@ export class Scheduler {
     }
   }
 
-  private event(id: string, type: EventType, step: number) {
-    return this.sql('INSERT INTO events(id, type, step, time) VALUES (?, ?, ?, ?)').run(id, type, step, Date.now()).lastInsertRowid
+  private event(id: string, type: EventType, step: number, detail?: EventDetail) {
+    return this.sql('INSERT INTO events(id, type, step, time, detail) VALUES (?, ?, ?, ?, ?)')
+      .run(id, type, step, Date.now(), detail ? JSON.stringify(detail) : null).lastInsertRowid
   }
 
   private capacity() {
@@ -354,8 +559,8 @@ export class Scheduler {
   }
 
   /** Devuelve la ejecución a la cola: al final, o a su lugar anterior si `keepPlace`. */
-  private enqueue(run: StoredRun, type: QueueEvent, keepPlace = false) {
-    const seq = this.event(run.id, type, run.checkpoint)
+  private enqueue(run: StoredRun, type: QueueEvent, keepPlace = false, detail?: EventDetail) {
+    const seq = this.event(run.id, type, run.checkpoint, detail)
     this.sql(`UPDATE runs SET status = 'queued', queuedAt = ?,
       queueSeq = CASE WHEN ? THEN coalesce(queueSeq, ?) ELSE ? END WHERE id = ?`)
       .run(Date.now(), Number(keepPlace), seq, seq, run.id)
@@ -366,18 +571,52 @@ export class Scheduler {
     if (run.work.kind === 'batch' && run.checkpoint === run.work.steps) this.end(run, 'finished')
   }
 
-  /** Cede el cupo en un punto seguro. Una rotación siempre va al final; el resto sigue `policy.resume`. */
+  /**
+   * Cede el cupo en un punto seguro. Una rotación siempre va al final; el resto sigue `policy.resume`. Al drenar nadie
+   * la desplazó, así que conserva su lugar para retomar primero.
+   */
   private release(run: StoredRun, displaced?: Displaced) {
     if (displaced === 'preempt') this.sql('UPDATE runs SET preemptions = preemptions + 1 WHERE id = ?').run(run.id)
-    this.enqueue(run, 'yield', displaced !== 'rotate' && this.policy.resume === 'original')
+    if (this.draining) this.enqueue(run, 'yield', true, { reason: 'drain' })
+    else this.enqueue(run, 'yield', displaced !== 'rotate' && this.policy.resume === 'original')
   }
 
-  private end(run: StoredRun, status: 'cancelled' | 'finished' | 'failed') {
-    this.sql('UPDATE runs SET status = ?, manualHold = 0, queueSeq = NULL WHERE id = ?').run(status, run.id)
-    this.event(run.id, status, run.checkpoint)
+  /** Termina la ejecución. `reason` acompaña a `cancelled`; si ya se había pedido cancelar, rige el primer motivo. */
+  private end(run: StoredRun, status: 'cancelled' | 'finished' | 'failed', reason?: CancelReason) {
+    const cause = status === 'cancelled'
+      ? (this.sql('SELECT cancelReason FROM runs WHERE id = ?').get(run.id)!.cancelReason ?? reason ?? 'deadline') as CancelReason
+      : undefined
+    const seq = this.event(run.id, status, run.checkpoint, cause && { reason: cause })
+    this.sql('UPDATE runs SET status = ?, manualHold = 0, queueSeq = NULL, endedAt = ?, endSeq = ?, cancelReason = ? WHERE id = ?')
+      .run(status, Date.now(), seq, cause ?? null, run.id)
+    this.failures.delete(run.id)
     if (status === 'cancelled') queueMicrotask(() => {
       if (!this.closed) void this.runtime.cancelParked(run.id).catch(error => console.error('Cancelación durable', run.id, error))
     })
+  }
+
+  /**
+   * Cancela `run` por un plazo vencido o a pedido de una persona, dentro de una transacción. Sin paso activo termina
+   * ya. Con un paso activo queda en `cancelling` y conserva el cupo hasta que cese la actividad: devuelve `true` y
+   * quien llama debe cortar el paso con `abortStep` al confirmar la transacción.
+   */
+  private stop(run: StoredRun, reason: CancelReason): boolean {
+    if (run.status !== 'running') {
+      this.end(run, 'cancelled', reason)
+      return false
+    }
+    this.sql("UPDATE runs SET status = 'cancelling', cancelReason = ? WHERE id = ?").run(reason, run.id)
+    this.event(run.id, 'cancel_requested', run.checkpoint + 1, { reason })
+    return true
+  }
+
+  /** Corta el paso activo. Si Pi no lo había confirmado, adelanta el reintento pendiente. */
+  private abortStep(id: string) {
+    this.controllers.get(id)?.abort()
+    const retry = this.retries.get(id)
+    if (!retry) return
+    clearTimeout(retry.timer)
+    retry.run()
   }
 
   // ─── Política ──────────────────────────────────────────────────────────────
@@ -477,6 +716,7 @@ export class Scheduler {
    * estuviera libre: el resultado es ella misma si continúa, u otra (o nada) si debe ceder.
    */
   private choose(current?: ActiveTurn): Choice | undefined {
+    if (this.draining) return undefined
     const { limit, occupied } = this.capacity()
     const effectiveLimit = this.host.effectiveLimit(limit)
     const ceiling = this.reservedCeiling(effectiveLimit, current)
@@ -555,17 +795,25 @@ export class Scheduler {
   private expireDue() {
     const due = this.sql(`SELECT * FROM runs WHERE ${expirable} AND deadline <= ?`).all(Date.now()).map(storedRun)
     if (!due.length) return
-    this.transaction(() => {
-      for (const run of due) {
-        if (run.status === 'running') {
-          this.sql("UPDATE runs SET status = 'cancelling' WHERE id = ?").run(run.id)
-          this.event(run.id, 'cancel_requested', run.checkpoint + 1)
-        } else {
-          this.end(run, 'cancelled')
-        }
+    const activeSteps = this.transaction(() => due.filter(run => this.stop(run, 'deadline')))
+    for (const run of activeSteps) this.abortStep(run.id)
+  }
+
+  /** Borra las ejecuciones terminadas hace más de `retentionMs`, con sus eventos, y programa la siguiente pasada. */
+  private purge() {
+    if (this.closed) return
+    const cutoff = Date.now() - this.retentionMs
+    const purged = this.transaction(() => {
+      const old = this.sql('SELECT id FROM runs WHERE endedAt IS NOT NULL AND endedAt <= ? ORDER BY endedAt LIMIT ?').all(cutoff, purgeBatch)
+      for (const { id } of old) {
+        this.sql('DELETE FROM events WHERE id = ?').run(id)
+        this.sql('DELETE FROM runs WHERE id = ?').run(id)
       }
+      return old.length
     })
-    for (const run of due) this.controllers.get(run.id)?.abort()
+    // Con un lote completo quedan más por borrar: sigue enseguida, cediendo el proceso entre lotes.
+    const wait = purged === purgeBatch ? 20 : Math.min(3_600_000, Math.max(1000, this.retentionMs / 10))
+    this.purgeTimer = setTimeout(() => this.purge(), wait)
   }
 
   private armDeadline() {
@@ -579,8 +827,11 @@ export class Scheduler {
     }
   }
 
-  private launch(run: ActiveTurn, recovery: boolean) {
-    const controller = new AbortController()
+  /**
+   * Lanza el paso de `run`. Con `recovery` no autoriza nada: le pregunta a Pi qué pasó con un paso ya autorizado. Si
+   * Pi falla, la ejecución conserva su estado activo, y con él su cupo, hasta que Pi confirme el desenlace.
+   */
+  private launch(run: ActiveTurn, recovery: boolean, controller = new AbortController()) {
     this.controllers.set(run.id, controller)
     if (run.status === 'cancelling' || this.expired(run)) controller.abort()
     queueMicrotask(async () => {
@@ -599,19 +850,52 @@ export class Scheduler {
       } catch (error) {
         if (this.closed) return
         console.error('Error de Pi Durable', run.id, step, error)
-        // Keep the slot until Pi confirms the outcome.
-        this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
+        this.retryLater(run, recovery, controller, error)
         return
       }
       if (this.closed) return
       this.controllers.delete(run.id)
+      // `retry` solo prueba que el paso no empezó: la espera creciente sigue hasta que un paso se confirme.
+      if (outcome.state !== 'retry') this.failures.delete(run.id)
       this.recovering.delete(run.id)
       this.settle(run, outcome, recovery, controller.signal.aborted)
     })
   }
 
+  /**
+   * Pi no confirmó el paso: lo reconcilia más tarde, con una espera que se duplica en cada fallo seguido. El reintento
+   * es siempre una recuperación, porque el permiso pudo haberse entregado antes del error. La ejecución deja de retener
+   * las admisiones de las demás, pero sigue contando como ocupada.
+   */
+  private retryLater(run: ActiveTurn, recovery: boolean, controller: AbortController, error: unknown) {
+    const attempt = (this.failures.get(run.id) ?? 0) + 1
+    const retryInMs = Math.min(retryMaxMs, retryBaseMs * 2 ** (attempt - 1))
+    this.failures.set(run.id, attempt)
+    this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', run.checkpoint + 1,
+      { attempt, retryInMs, error: String(error instanceof Error ? error.message : error).slice(0, 300) })
+    const retry = () => {
+      this.retries.delete(run.id)
+      this.launch(run, true, controller)
+    }
+    this.retries.set(run.id, { retryAt: Date.now() + retryInMs, timer: setTimeout(retry, retryInMs), run: retry })
+    if (this.recovering.delete(run.id)) this.dispatch()
+  }
+
+  /**
+   * Tras un reinicio, un paso que Pi confirma en curso ya está reconciliado: su cupo es real y está contado. Esperar a
+   * que termine, que puede tardar minutos, retendría sin motivo las admisiones de las demás.
+   */
+  private async confirmInProgress(run: ActiveTurn) {
+    const state = await this.runtime.adapter.state(run.id).catch(() => undefined)
+    if (this.closed || !state || state.step <= run.checkpoint || !SLOT_PHASES.has(state.phase)) return
+    if (this.recovering.delete(run.id)) this.dispatch()
+  }
+
   private settle(run: ActiveTurn, outcome: Outcome, recovery: boolean, cancelled: boolean) {
     const again = this.transaction(() => {
+      // La prioridad y la pausa pudieron cambiar durante el paso.
+      const current = this.sql('SELECT priority, manualHold FROM runs WHERE id = ?').get(run.id)!
+      run.priority = Number(current.priority)
       const checkpointReached = outcome.state !== 'retry' && outcome.state !== 'limited' && outcome.state !== 'failed'
       if (checkpointReached) {
         run.checkpoint++
@@ -620,7 +904,7 @@ export class Scheduler {
         this.sql('UPDATE runs SET checkpoint = ?, cacheExpiresAt = ? WHERE id = ?').run(run.checkpoint, run.cacheExpiresAt, run.id)
       }
       if (this.expired(run) || cancelled) {
-        this.end(run, 'cancelled')
+        this.end(run, 'cancelled', 'deadline')
         return false
       }
       switch (outcome.state) {
@@ -646,7 +930,8 @@ export class Scheduler {
           return false
         case 'ready': {
           // Una pausa manual cede el cupo en el punto seguro sin consultar la política ni contar como desplazamiento.
-          const held = !!this.sql('SELECT manualHold FROM runs WHERE id = ?').get(run.id)?.manualHold
+          // Tras reconciliar un paso tampoco se autoriza el siguiente: la ejecución vuelve a la cola y decide la política.
+          const held = !!current.manualHold
           const next = recovery || held ? undefined : this.choose(run)
           if (next?.kind === 'continue') return this.start(next)
           if (held) this.enqueue(run, 'paused_at_checkpoint')
