@@ -107,7 +107,11 @@ export function verThreads(ctx, api) {
     return {
       render(width) {
         const lines = [theme.fg("accent", "Relevo · Threads")];
-        if (state) lines.push(`${state.occupied}/${state.resources.effectiveLimit} cupos ocupados · ${state.queue.length} en cola · ${updated}`);
+        if (state) {
+          const r = state.resources;
+          lines.push(`${state.occupied}/${r.effectiveLimit} cupos ocupados · ${state.queue.length} en cola · ${updated}`,
+            `Mínimo ${r.minSlots ?? 0} · Máximo ${r.maxSlots}`);
+        }
         if (error) lines.push(theme.fg("error", "Sin actualizar · " + error));
         if (!state && !error) lines.push("Consultando el scheduler…");
         if (detail) {
