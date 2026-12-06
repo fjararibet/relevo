@@ -15,6 +15,7 @@ const criterionLabels = {
 const targetNames = ["targetCpuPercent", "minAvailableMemoryMiB", "minSlots"];
 const labels = new Map(Object.entries({
   yield: "Cedió el cupo", resume: "Reanudada", wait: "En espera", wake: "Despertada",
+  pause_requested: "Pausa solicitada", paused_at_checkpoint: "Pausada en punto seguro", manual_resume: "Pausa retirada",
   cancel_requested: "Cancelación solicitada", cancelling: "Cancelando", retry: "Reintento",
   runtime_error: "Error del runtime", recovery_error: "Error de recuperación",
   queued: "En cola", ready: "Lista", running: "En curso", started: "Iniciada",

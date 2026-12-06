@@ -1,3 +1,4 @@
+import {createHostMonitor} from './resources.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -33,10 +34,24 @@ await runtime.connect((id, step) => {
   const status = scheduler.status(id);
   return status === 'finished' || status === 'cancelled' || status === 'failed';
 });
+// Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
+if (process.env.SAMPLE_FLEET === '1') {
+  const {samples} = await import('./sample-work.ts');
+  const known = new Set(scheduler.snapshot().runs.map(run => run.title));
+  for (const item of samples) {
+    if (known.has(item.title)) continue;
+    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5, ...(item.waiting ? {waitAfterStep: 2} : {}),
+      agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
+  }
+}
+const observeHost = createHostMonitor();
 const server = createHttp({
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
-  state: () => scheduler.snapshot(),
+  hold: (id, pause) => scheduler.hold(id, pause),
+  chat: id => adapter.chat(id),
+  steer: (id, text, key) => adapter.steer(id, text, key),
+  state: () => ({...scheduler.snapshot(), host: observeHost()}),
   policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
@@ -49,12 +64,18 @@ const server = createHttp({
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
 });
-server.listen(port, '0.0.0.0', () => {
+server.listen(port, process.env.HOST || '0.0.0.0', () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
 });
+let stopping = false;
 async function stop() {
-  server.close();
+  if (stopping) return;
+  stopping = true;
+  const closed = new Promise<void>(resolve => server.close(() => resolve()));
+  // Disconnect polling clients before disposing of the scheduler they read.
+  server.closeAllConnections();
+  await closed;
   scheduler.close({abortActive:false});
   await adapter.close();
 }

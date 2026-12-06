@@ -60,7 +60,8 @@ export interface Snapshot {
     limitedBy: Resource | null
   }
   events: { seq: number, id: string, type: string, step: number, time: number }[]
-  runs: { id: string, status: string, priority: number, step: number, kind: 'batch' | 'application', model: string | null }[]
+  runs: { id: string, status: string, priority: number, step: number, kind: 'batch' | 'application',
+    model: string | null, title: string | null, manualHold: number }[]
 }
 
 interface Run {
@@ -81,6 +82,8 @@ interface Run {
   /** Solicitud de una ejecución de aplicación; `null` en los lotes de prueba. */
   submission: string | null
   cacheExpiresAt: number | null
+  /** Pausa manual: 1 mientras la ejecución no debe recibir cupos. */
+  manualHold: number
   /** Pasos seguidos desde la última admisión. Solo en memoria. */
   turnSteps: number
 }
@@ -144,7 +147,7 @@ export class Scheduler {
           checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER, queuedAt INTEGER,
           preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
           waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
-          cacheExpiresAt INTEGER
+          cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
@@ -207,6 +210,7 @@ export class Scheduler {
     const names = columns().map(column => column.name)
     if (!names.includes('queuedAt')) this.db.exec('ALTER TABLE runs ADD COLUMN queuedAt INTEGER')
     if (!names.includes('preemptions')) this.db.exec('ALTER TABLE runs ADD COLUMN preemptions INTEGER NOT NULL DEFAULT 0')
+    if (!names.includes('manualHold')) this.db.exec('ALTER TABLE runs ADD COLUMN manualHold INTEGER NOT NULL DEFAULT 0')
   }
 
   private loadPolicy() {
@@ -312,7 +316,7 @@ export class Scheduler {
     this.resourceTimer = setInterval(() => {
       const { limit, occupied } = this.capacity()
       const before = this.host.effectiveLimit(limit)
-      const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' LIMIT 1").get()
+      const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND manualHold = 0 LIMIT 1").get()
       this.host.sample(limit, occupied, queued)
       if (this.host.effectiveLimit(limit) > before) this.dispatch()
     }, 2000)
@@ -347,6 +351,26 @@ export class Scheduler {
     return woke
   }
 
+  /**
+   * Pausa o reanuda una ejecución a mano. Una ejecución pausada termina su paso en curso, cede el cupo en el punto
+   * seguro y no vuelve a competir hasta que se reanude. Al reanudarse entra al final de la cola, como al despertar.
+   */
+  hold(id: string, pause: boolean): boolean {
+    const changed = this.transaction(() => {
+      const run = this.sql('SELECT status, checkpoint, manualHold FROM runs WHERE id = ?').get(id)
+      if (!run || !['running', 'queued', 'waiting'].includes(String(run.status))) return false
+      if (Boolean(run.manualHold) === pause) return true
+      const seq = this.event(id, pause ? 'pause_requested' : 'manual_resume', Number(run.checkpoint))
+      this.sql('UPDATE runs SET manualHold = ? WHERE id = ?').run(Number(pause), id)
+      if (!pause && run.status === 'queued') {
+        this.sql('UPDATE runs SET queueSeq = ?, queuedAt = ? WHERE id = ?').run(seq, Date.now(), id)
+      }
+      return true
+    })
+    if (changed) this.dispatch()
+    return changed
+  }
+
   status(id: string) {
     return this.sql("SELECT status FROM runs WHERE id = ?").get(id)?.status
   }
@@ -357,14 +381,16 @@ export class Scheduler {
     const order = this.queueOrder(Date.now())
     return {
       policy: this.getPolicy(), limit, occupied, available: Math.max(0, effectiveLimit - occupied),
-      queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' ORDER BY ${order.sql}`)
+      queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
       resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
         availableMemoryMiB: this.host.availableMemoryMiB,
         limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
-      runs: this.sql(`SELECT id, status, priority, checkpoint + (${active}) AS step,
+      runs: this.sql(`SELECT id, status, priority, manualHold, checkpoint + (${active}) AS step,
         CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
+        substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
+          CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
         agent ->> '$.provider' || '/' || (agent ->> '$.modelId') AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
@@ -435,7 +461,7 @@ export class Scheduler {
   }
 
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
-    this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
+    this.sql('UPDATE runs SET status = ?, manualHold = 0, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
     if (status === 'cancelled') queueMicrotask(() => {
       if (!this.closed) void this.runtime.cancelParked(run.id).catch(error => console.error('Cancelación durable', run.id, error))
@@ -490,7 +516,7 @@ export class Scheduler {
   private head(lo: number, hi: number, now: number, aged = true): Run | undefined {
     if (lo > hi) return undefined
     const order = this.queueOrder(now, aged)
-    return this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority BETWEEN ? AND ?
+    return this.sql(`SELECT * FROM runs WHERE status = 'queued' AND manualHold = 0 AND priority BETWEEN ? AND ?
       AND (deadline IS NULL OR deadline > ?)
       ORDER BY ${order.sql} LIMIT 1`).get(lo, hi, now, ...order.params) as unknown as Run | undefined
   }
@@ -712,12 +738,15 @@ export class Scheduler {
         this.sql("UPDATE runs SET status = 'waiting', wakeAt = NULL WHERE id = ?").run(run.id)
         this.event(run.id, 'wait', run.checkpoint)
       } else {
-        const next = recovery ? undefined : this.choose(run)
+        // Una pausa manual cede el cupo en el punto seguro sin consultar la política ni contar como desplazamiento.
+        const held = !!this.sql('SELECT manualHold FROM runs WHERE id = ?').get(run.id)?.manualHold
+        const next = recovery || held ? undefined : this.choose(run)
         if (next?.run === run) {
           this.start(run, false, next.cursor)
           return true
         }
-        this.release(run, next?.displaced)
+        if (held) this.enqueue(run, 'paused_at_checkpoint')
+        else this.release(run, next?.displaced)
       }
       return false
     })

@@ -84,3 +84,28 @@ Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para e
 | [`docs/producto/IDEA.md`](docs/producto/IDEA.md) | **Qué es y cómo se presenta.** Propuesta, uso desde otra aplicación, demo, pitch y siguientes pasos |
 | [`docs/producto/DECISIONES.md`](docs/producto/DECISIONES.md) | **Por qué es así.** Cada decisión de diseño con su razón, validaciones, competencia, riesgos y respuestas para el jurado |
 | [`validacion/`](validacion/) | Simulador de políticas (`sim.py`) y benchmark de Pi Durable, con sus resultados |
+
+## Monitor local de Ciruela
+
+![Matriz de la flota con ejecuciones activas, en cola y esperando señal](docs/producto/imagenes/flota-ciruela.png)
+
+Para probar la maqueta con ocho tareas de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
+
+```sh
+npm ci
+HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
+```
+
+Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso y abrir el chat. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
+
+Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor consulta `/api/state` y lee el bloque adicional `host` incluso cuando los objetivos de CPU y memoria están desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
+
+## Presentar en una máquina, sin credenciales
+
+Desde este checkout, arranca una instancia separada para los ejemplos con un directorio exclusivo:
+
+```sh
+HOST=127.0.0.1 PORT=3018 DATA_DIR="$PWD/data/presentacion" RUNNER_MODULE="$PWD/examples/presentacion/runner.ts" npm start
+```
+
+Abre http://127.0.0.1:3018/presentar.html. En **Prioridad**, inicia la demostración: una auditoría P90 guarda un lote; una consulta P25 lee la factura F-8472, y la auditoría continúa desde el lote siguiente. En **Espera humana**, confirma la revisión una vez que la consulta haya respondido. En **Chat y herramientas**, prepara una ejecución Pi, abre su chat y sigue el recorrido. Los casos de facturas usan un runner determinista y un CSV ficticio. El caso de Pi usa el modelo local de prueba. Cada nueva tanda crea ejecuciones en SQLite; no borra el historial.
