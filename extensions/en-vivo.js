@@ -23,7 +23,7 @@ export function iniciarSesionViva(pi) {
         if (command === "kill") args.push("--current-session", ctx.sessionManager.getSessionId());
         const { stdout } = await exec("python3", args, { cwd: ctx.cwd });
         const result = JSON.parse(stdout);
-        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo lanzados sin scheduler. Sigue su actividad en /resume.", "info");
+        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo en bucle sin scheduler. /resume para verlos · /kill para detenerlos.", "info");
         else {
           if (result.currentArchived) await ctx.newSession();
           ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived + " historiales archivados.", "info");

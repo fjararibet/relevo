@@ -104,8 +104,8 @@ def demo():
     tasks = json.loads(EXTENSION.with_name("demo.json").read_text())
     jobs = []
     for i, (name, _, mib, passes) in enumerate(tasks):
-        prompt = f"Demo {i+1:02} · {name}: {passes} pasadas sobre {mib} MiB."
-        jobs.append(launch(f"{batch}-{i}", False, prompt, i)["id"])
+        prompt = f"Demo {i+1:02} · {name}: {passes} pasadas por ciclo sobre {mib} MiB, en bucle."
+        jobs.append(launch(f"{batch}-{i}", True, prompt, i)["id"])
     return {"agents": jobs}
 
 
