@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Configuración · Ciruela local</title>
+<title>Configuración · Relevo</title>
 <script src="/tema.js"></script>
 <link rel="stylesheet" href="/tema.css">
 <style>
@@ -220,7 +220,7 @@ summary:focus-visible{outline:2px solid var(--tema-accent, #cdb8fc);outline-offs
 button:not(:disabled):active {background-color:var(--tema-hover, #48494e)}
 .primary:not(:disabled):active {background-color:var(--tema-tint, #d5cde0)}
 @media(max-width:800px){.layout{grid-template-columns:1fr}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:550px){.readings{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.hostPanel{padding:14px}.hero{margin:14px 0}.readings h3{font-size:19px}.fields{grid-template-columns:1fr}.tabs{order:0;width:auto;margin:0}.liveActions{width:100%;justify-content:space-between}.cardhead{align-items:flex-start}}
+@media(max-width:550px){.readings{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.hostPanel{padding:14px}.hero{margin:14px 0}.readings h3{font-size:19px}.fields{grid-template-columns:1fr}.tabs{order:0;width:auto;margin:0}header .liveActions{margin-inline-start:auto}.cardhead{align-items:flex-start}}
 
 .layout {display:block}
 #queue-open {display:flex;align-items:center;gap:8px;font-size:13px}
@@ -265,19 +265,16 @@ main {max-width:1440px}
 <body>
 <main>
   <header>
-    <div class="brand"><span class="logo">≋</span> Relevo <small>/ CIRUELA LOCAL</small></div>
-    <nav class="tabs" aria-label="Vistas de Ciruela">
+    <div class="brand"><span class="logo" aria-hidden="true">≋</span> Relevo</div>
+    <nav class="tabs" aria-label="Vistas de Relevo">
       <a href="/ciruela.html">Flota</a>
       <a href="/configuracion.html" aria-current="page">Configuración</a>
     </nav>
-    <div class="liveActions"><button type="button" data-cambiar-tema aria-pressed="false">☼ Modo claro</button>
-      <small><span id="status" role="status">CONECTANDO…</span><span id="clock" aria-hidden="true"></span></small>
-      <a href="/">Panel del scheduler ↗</a>
-    </div>
+    <div class="liveActions"><button type="button" data-cambiar-tema aria-pressed="false">☼ Modo claro</button></div>
   </header>
 
   <div class="hero between">
-    <div><small id="eyebrow">POLÍTICA, PROVEEDORES Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1><a class="rulesShortcut" href="#reglas">Ir a reglas de ejecución ↓</a></div>
+    <div><small id="eyebrow">Política, proveedores y recursos</small><h1>Configuración</h1><a class="rulesShortcut" href="#reglas">Ir a reglas de ejecución ↓</a></div>
     <button type="button" id="queue-open" aria-haspopup="dialog">Ver cola <span id="queue-count">—</span></button>
   </div>
   <p id="connection-note" role="status" hidden></p>
@@ -454,7 +451,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("cpu-target").addEventListener("input", showTarget);
   forms.resources.form.addEventListener("input", () => markEdited(forms.resources));
 
-  if (location.port === "3019") $("eyebrow").textContent = "FLOTA DE EJEMPLO · DATOS FICTICIOS";
+  if (location.port === "3019") $("eyebrow").textContent = "Flota de ejemplo · Datos ficticios";
 
   /** Verdadero si `data` cambió desde la última vez: evita rehacer el DOM (y perder foco o scroll) en cada sondeo. */
   function changed(key, data) {
@@ -586,9 +583,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function render() {
-    setText("status", connected ? "EN VIVO" : "SIN CONEXIÓN");
-    $("clock").textContent = connected ? " · " + new Date().toLocaleTimeString()
-      : snap ? " · última lectura conservada" : " · sin datos";
     if (!snap) return;
     const first = forms.policy.form.hidden;
     for (const entry of Object.values(forms)) {

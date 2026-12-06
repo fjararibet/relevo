@@ -1,4 +1,5 @@
 import {isLoopback, loadAccess} from './access.ts';
+import {launcherName} from './launcher-names.ts';
 import {scenarios} from './escenarios.ts';
 import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
@@ -118,11 +119,12 @@ const server = createHttp({
       if (!title) throw new RangeError('Caso de ejemplo desconocido.');
       return scheduler.batch({...input, agent: {provider: 'sim', modelId: 'sim-1', prompt: title}});
     }
-    if (model === undefined) return scheduler.batch(input);
+    const nameForRun = (serial: number) => launcherName(input.priority, serial, prompt);
+    if (model === undefined) return scheduler.batch({...input, nameForRun});
     const ref = await credentials.validarModelo(model);
     const missing = tools?.find(name => !adapter.toolNames.includes(name));
     if (missing !== undefined) throw new RangeError('Herramienta no disponible: ' + missing + '.');
-    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
+    return scheduler.batch({...input, nameForRun, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
