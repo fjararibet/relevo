@@ -56,7 +56,7 @@ Una herramienta en curso no se interrumpe para ceder: la ejecución cede cuando 
 
 ## Dónde trabajan
 
-Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, `DATA_DIR/workspaces/<id>`. Las rutas relativas de `read`, `write`, `edit` y `bash` se resuelven ahí. La carpeta queda después de terminar.
+Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, `DATA_DIR/workspaces/<id>`. Las rutas relativas de `read`, `write`, `edit` y `bash` se resuelven ahí. La carpeta queda después de terminar y se borra junto con la ejecución, cuando vence la [retención](api.md#retención).
 
 Esa carpeta es un punto de partida, no una jaula:
 

@@ -3,7 +3,7 @@ import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
 import {exampleTitle, samples} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {loadToolsConfig, opensTools, openToolbox} from './herramientas.ts';
@@ -56,7 +56,10 @@ const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), 
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
 const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
-  {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed()});
+  {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed(), onPurge: ids => {
+    // La carpeta de trabajo se va con la ejecución. Su conversación queda en pi.sqlite: Pi Durable no ofrece cómo borrarla.
+    for (const id of ids) void rm(join(workspaces, id), {recursive: true, force: true}).catch(error => console.error('Carpeta de trabajo', id, error));
+  }});
 for (const {execId} of adapter.recovered) {
   if (scheduler.status(execId) === 'cancelled') await runtime.cancelParked(execId);
 }
@@ -86,8 +89,9 @@ const server = createHttp({
   },
   finishedRuns: page => scheduler.finishedRuns(page),
   eventsBefore: page => scheduler.eventsBefore(page),
-  chat: id => adapter.chat(id),
-  steer: (id, text, key) => adapter.steer(id, text, key),
+  // Una ejecución que la retención borró ya no se muestra, aunque Pi Durable conserve su conversación.
+  chat: async id => scheduler.status(id) ? adapter.chat(id) : undefined,
+  steer: async (id, text, key) => scheduler.status(id) ? adapter.steer(id, text, key) : undefined,
   state,
   watch: res => avisos.watch(res),
   follow: (id, res) => avisos.follow(res, {event: 'run', read: () => scheduler.getRun(id), ended: run => ended.has(run.status)}),

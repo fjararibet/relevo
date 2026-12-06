@@ -9,7 +9,7 @@ Lo que apareció al construir lo decidido. Ninguno tiene decisión todavía.
 | Qué | Por qué |
 | --- | --- |
 | **Aislar las herramientas.** | `bash`, `write` y `edit` corren en la máquina del scheduler con el usuario del servicio. La carpeta de cada ejecución no es una jaula: un comando puede leer `DATA_DIR`, donde están las credenciales. Hoy la única defensa es habilitarlas solo para agentes de confianza. Aislarlas pide un contenedor o un usuario sin permisos por ejecución. |
-| **Borrar las conversaciones antiguas.** | La retención borra las ejecuciones terminadas de `queue.sqlite`, pero su conversación sigue en `pi.sqlite`, que crece sin tope. Pi Durable 1.8.0 no ofrece cómo borrarla. |
+| **Borrar las conversaciones antiguas.** | La retención borra las ejecuciones terminadas, sus eventos y su carpeta de trabajo, y deja de mostrar su conversación. Pero la conversación sigue en `pi.sqlite`, que crece sin tope. Pi Durable 1.8.0 no ofrece cómo borrarla. |
 | **Confirmar qué proveedores admiten suscripción.** | La interfaz ofrece iniciar sesión con la cuenta solo en OpenAI, OpenRouter y Radius. En Anthropic, GitHub Copilot, Kimi, Meta y xAI pide API key: Anthropic lo prohíbe de forma expresa en herramientas de terceros y de los otros cuatro no consta que lo permitan. Conviene que el equipo confirme esos cuatro. |
 | **Probar la espera por límite de uso con un proveedor real.** | Funciona contra el proveedor falso. Con uno real no se puede provocar a voluntad. |
 

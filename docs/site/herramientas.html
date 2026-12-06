@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-dccb292a.js";
+            window.path_to_searchindex_js = "searchindex-817f609d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95fa41f8.js"></script>
@@ -225,7 +225,7 @@
 <p>Cada llamada a una herramienta es un paso y necesita su propio permiso. Si el modelo pide varias en una misma respuesta, corren de a una. Entre una y otra hay un punto seguro, donde la ejecución puede ceder su cupo a otra más urgente.</p>
 <p>Una herramienta en curso no se interrumpe para ceder: la ejecución cede cuando la llamada termina. Un comando largo retrasa la cesión todo lo que dure.</p>
 <h2 id="dónde-trabajan"><a class="header" href="#dónde-trabajan">Dónde trabajan</a></h2>
-<p>Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, <code>DATA_DIR/workspaces/&lt;id&gt;</code>. Las rutas relativas de <code>read</code>, <code>write</code>, <code>edit</code> y <code>bash</code> se resuelven ahí. La carpeta queda después de terminar.</p>
+<p>Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, <code>DATA_DIR/workspaces/&lt;id&gt;</code>. Las rutas relativas de <code>read</code>, <code>write</code>, <code>edit</code> y <code>bash</code> se resuelven ahí. La carpeta queda después de terminar y se borra junto con la ejecución, cuando vence la <a href="api.html#retención">retención</a>.</p>
 <p>Esa carpeta es un punto de partida, no una jaula:</p>
 <ul>
 <li><code>bash</code> corre con el usuario del servicio y puede leer o cambiar cualquier archivo que ese usuario alcance, incluida la carpeta <code>DATA_DIR</code> con las credenciales de los proveedores.</li>

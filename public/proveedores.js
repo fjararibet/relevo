@@ -410,7 +410,7 @@ const Proveedores = (() => {
 
     /** Mientras hay una conexión en curso, el servidor avisa cada avance: la página no lo consulta con temporizador. */
     function followLogin() {
-      if (stream) return;
+      if (stream || document.hidden) return;
       const source = stream = new EventSource("/api/credentials/login/events");
       const stop = () => {
         source.close();
@@ -429,6 +429,15 @@ const Proveedores = (() => {
         setTimeout(refresh, 3000);
       };
     }
+
+    // Una pestaña oculta suelta su conexión de avisos, como hace `estado.js`: el navegador admite pocas por servidor.
+    // Quien inicia sesión suele pasar a otra pestaña para autorizar; al volver se relee el estado y se retoma.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        stream?.close();
+        stream = null;
+      } else if (login?.estado === "en_curso") refresh();
+    });
 
     // --- Eventos del esqueleto ---------------------------------------------------------------------------------------
 

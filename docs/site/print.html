@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-dccb292a.js";
+            window.path_to_searchindex_js = "searchindex-817f609d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95fa41f8.js"></script>
@@ -293,6 +293,7 @@ event: run
 data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"Hola"}
 </code></pre>
 <p>En un navegador, <code>new EventSource('/api/stream')</code> y un <code>addEventListener('state', …)</code> bastan: el navegador reconecta solo. Cuando el servidor cierra una conexión porque el registro terminó, cierra también el <code>EventSource</code> para que no reconecte. Las páginas del propio servicio usan <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/public/estado.js"><code>public/estado.js</code></a>.</p>
+<p>Un navegador mantiene pocas conexiones abiertas con un mismo servidor: seis con HTTP/1.1, entre todas las pestañas. Por eso las páginas del servicio cierran su conexión de avisos cuando la pestaña queda oculta y la reabren al volver. Una página propia debería hacer lo mismo.</p>
 <p>Estas rutas pasan por el mismo <a href="#acceso">control de acceso</a> que el resto. Si alguna ejecución de la que esperas avisos puede haber terminado antes de conectar, no pasa nada: el primer aviso trae el registro vigente.</p>
 <h3 id="consumo"><a class="header" href="#consumo">Consumo</a></h3>
 <p><code>usage</code> acumula lo que la ejecución ha gastado en el modelo, incluidos los intentos fallidos. Se actualiza en cada punto seguro.</p>
@@ -470,7 +471,8 @@ curl -s "http://127.0.0.1:3000/api/history/events?run=$ID&amp;limit=1000"
 <li>Tras el borrado, <code>GET /api/runs/:id</code> devuelve 404 y su <code>Idempotency-Key</code> queda libre: repetir la solicitud crea una ejecución nueva.</li>
 <li>El borrado corre al iniciar y luego cada hora, o con más frecuencia si el plazo es corto.</li>
 <li><code>queue.sqlite</code> deja de crecer, pero el archivo no se achica: SQLite reutiliza el espacio liberado.</li>
-<li>La conversación de Pi Durable no se borra. Sigue en <code>pi.sqlite</code> y <code>GET /api/runs/:id/chat</code> la sigue devolviendo. La versión 1.8.0 de Pi Durable no ofrece cómo eliminar una conversación.</li>
+<li>Se borra también su <a href="#dónde-trabajan">carpeta de trabajo</a>, con los archivos que el agente haya dejado.</li>
+<li><code>GET /api/runs/:id/chat</code> devuelve 404. La conversación sigue guardada en <code>pi.sqlite</code>, que no deja de crecer: la versión 1.8.0 de Pi Durable no ofrece cómo eliminar una conversación.</li>
 </ul>
 <h2 id="configurar-capacidad-y-política"><a class="header" href="#configurar-capacidad-y-política">Configurar capacidad y política</a></h2>
 <div class="table-wrapper">
@@ -696,7 +698,7 @@ curl -s http://127.0.0.1:3000/api/drain -H 'Content-Type: application/json' -d '
 <p>Cada llamada a una herramienta es un paso y necesita su propio permiso. Si el modelo pide varias en una misma respuesta, corren de a una. Entre una y otra hay un punto seguro, donde la ejecución puede ceder su cupo a otra más urgente.</p>
 <p>Una herramienta en curso no se interrumpe para ceder: la ejecución cede cuando la llamada termina. Un comando largo retrasa la cesión todo lo que dure.</p>
 <h2 id="dónde-trabajan"><a class="header" href="#dónde-trabajan">Dónde trabajan</a></h2>
-<p>Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, <code>DATA_DIR/workspaces/&lt;id&gt;</code>. Las rutas relativas de <code>read</code>, <code>write</code>, <code>edit</code> y <code>bash</code> se resuelven ahí. La carpeta queda después de terminar.</p>
+<p>Cada ejecución que recibe herramientas del instalador parte en una carpeta propia, <code>DATA_DIR/workspaces/&lt;id&gt;</code>. Las rutas relativas de <code>read</code>, <code>write</code>, <code>edit</code> y <code>bash</code> se resuelven ahí. La carpeta queda después de terminar y se borra junto con la ejecución, cuando vence la <a href="#retención">retención</a>.</p>
 <p>Esa carpeta es un punto de partida, no una jaula:</p>
 <ul>
 <li><code>bash</code> corre con el usuario del servicio y puede leer o cambiar cualquier archivo que ese usuario alcance, incluida la carpeta <code>DATA_DIR</code> con las credenciales de los proveedores.</li>

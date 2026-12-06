@@ -10,36 +10,59 @@
  *   lectura de la máquina, que se integra en el mismo objeto.
  * - `onStatus(connected)`: la conexión se estableció o se perdió. El navegador reconecta solo.
  *
- * Devuelve `refresh()`, que lee el estado una vez para mostrar de inmediato el efecto de un cambio propio;
- * `reconnect()`, y `close()`.
+ * Una pestaña oculta cierra su conexión y la reabre al volver: el navegador admite pocas conexiones abiertas por
+ * servidor, y con una por pestaña las demás solicitudes dejarían de salir. Al volver llega el estado vigente.
+ *
+ * Devuelve:
+ * - `refresh()`: lee el estado una vez, para mostrar de inmediato el efecto de un cambio propio.
+ * - `pin()`: mantiene la conexión aunque la pestaña quede oculta, hasta llamar a la función que devuelve. Para quien
+ *   espera un cambio que debe llegar igual, como el fin de una prueba.
+ * - `reconnect()` y `close()`.
  */
 function seguirEstado({ onState, onStatus = () => {} }) {
-  let source;
+  let source = null;
   let state = null;
   let retry;
+  let pins = 0;
+  let closed = false;
+
+  function disconnect() {
+    clearTimeout(retry);
+    source?.close();
+    source = null;
+  }
 
   function connect() {
-    clearTimeout(retry);
-    source = new EventSource("/api/stream");
-    source.onopen = () => onStatus(true);
-    source.addEventListener("state", (event) => {
+    disconnect();
+    const opened = source = new EventSource("/api/stream");
+    opened.onopen = () => onStatus(true);
+    opened.addEventListener("state", (event) => {
       state = JSON.parse(event.data);
       onState(state);
     });
-    source.addEventListener("host", (event) => {
+    opened.addEventListener("host", (event) => {
       if (!state) return;
       Object.assign(state, JSON.parse(event.data));
       onState(state);
     });
-    source.onerror = () => {
+    opened.onerror = () => {
       onStatus(false);
       // El navegador reintenta mientras la conexión no quede cerrada. La cierra si el servidor responde con un error,
       // por ejemplo cuando falta la clave de acceso: ese caso se reintenta aquí.
-      if (source.readyState === EventSource.CLOSED) retry = setTimeout(connect, 3000);
+      if (opened.readyState === EventSource.CLOSED) retry = setTimeout(() => { if (source === opened) connect(); }, 3000);
     };
   }
 
-  connect();
+  /** Conecta o desconecta según haga falta: con la pestaña visible o con alguien esperando un cambio. */
+  function settle() {
+    if (closed) return;
+    const wanted = !document.hidden || pins > 0;
+    if (wanted && !source) connect();
+    else if (!wanted && source) disconnect();
+  }
+
+  document.addEventListener("visibilitychange", settle);
+  settle();
   return {
     async refresh() {
       const response = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(5000) });
@@ -47,13 +70,26 @@ function seguirEstado({ onState, onStatus = () => {} }) {
       state = await response.json();
       onState(state);
     },
+    pin() {
+      pins++;
+      settle();
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        pins--;
+        settle();
+      };
+    },
     reconnect() {
-      source.close();
-      connect();
+      if (closed) return;
+      if (source) connect();
+      else settle();
     },
     close() {
-      clearTimeout(retry);
-      source.close();
+      closed = true;
+      document.removeEventListener("visibilitychange", settle);
+      disconnect();
     },
   };
 }

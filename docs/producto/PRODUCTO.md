@@ -68,6 +68,6 @@ Sin comprobar: la espera por límite de uso con un proveedor real, el inicio de 
 - **Un proceso en una máquina.** Pi Durable admite un solo proceso por base.
 - **Las herramientas no están aisladas.** Corren en la máquina del scheduler con el usuario del servicio. Cada ejecución parte en su propia carpeta, pero esa carpeta no es una jaula: un comando puede leer el resto del disco, incluido `DATA_DIR` con las credenciales. Hay que habilitarlas solo para agentes de confianza. Ver [`BACKLOG.md`](BACKLOG.md#pendiente).
 - **El costo es una referencia.** Sale del precio de lista del modelo. Con una suscripción es una equivalencia, no un cobro.
-- **Las conversaciones no se borran.** La retención borra las ejecuciones terminadas de la cola, pero Pi Durable no ofrece cómo borrar su conversación.
+- **Las conversaciones no se borran.** La retención borra las ejecuciones terminadas, sus eventos y su carpeta de trabajo, y deja de mostrar su conversación. Pero la conversación sigue guardada: Pi Durable no ofrece cómo borrarla.
 - **Sin migraciones.** Al cambiar el esquema de la base se regenera, y se pierde el historial anterior.
 - **Pi Durable 1.8.0 exacta.** La biblioteca cambia seguido.

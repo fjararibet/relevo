@@ -118,19 +118,44 @@ function renderPage(view) {
   byId(view + "-older").hidden = older[view] == null;
 }
 
+// Lo que el panel acumula como máximo de cada lista. Al pasarse, parte de nuevo desde la lectura más reciente y lo
+// anterior se vuelve a pedir con «Cargar anteriores».
+const seenLimit = { events: 5000, runs: 2000 };
+const aliveStatuses = new Set(["queued", "running", "waiting", "cancelling"]);
+
 // Suma a lo ya visto la lectura más reciente y deja las listas ordenadas: eventos del más nuevo al más antiguo y
-// ejecuciones por orden de creación.
+// ejecuciones por orden de creación. Solo reordena cuando la lectura trae algo nuevo.
 function accumulate(snapshot) {
-  // Entre dos lecturas hubo más eventos que el tope: lo acumulado ya no es continuo y se parte de nuevo.
-  if (newestEvent && snapshot.events.length && snapshot.events[0].seq > newestEvent + 1) {
-    seen.events.clear();
-    older.events = undefined;
-  }
+  const restart = { events: false, runs: false };
+  // Entre dos lecturas hubo más eventos que el tope: lo acumulado ya no es continuo.
+  if (newestEvent && snapshot.events.length && snapshot.events[0].seq > newestEvent + 1) restart.events = true;
   newestEvent = snapshot.events.at(-1)?.seq ?? newestEvent;
+  // El estado trae todas las ejecuciones no terminadas. Si falta una que se vio viva, terminó sin que el panel se
+  // enterara (por ejemplo, durante una desconexión) y ya salió de las más recientes: tampoco es continuo.
+  const current = new Set(snapshot.runs.map((run) => run.seq));
+  for (const run of seen.runs.values()) {
+    if (aliveStatuses.has(run.status) && !current.has(run.seq)) restart.runs = true;
+  }
+  let changed = false;
   for (const view of ["events", "runs"]) {
-    for (const item of snapshot[view]) seen[view].set(item.seq, item);
+    if (restart[view] || seen[view].size > seenLimit[view]) {
+      seen[view].clear();
+      older[view] = undefined;
+      changed = true;
+    }
+    for (const item of snapshot[view]) {
+      // Un evento no cambia; una ejecución sí, y entonces llega como otro objeto con otros valores.
+      const known = seen[view].get(item.seq);
+      if (known && (view === "events" || JSON.stringify(known) === JSON.stringify(item))) continue;
+      seen[view].set(item.seq, item);
+      changed = true;
+    }
     if (older[view] === undefined) older[view] = snapshot.history[view].before;
   }
+  if (changed) relist();
+}
+
+function relist() {
   listed.events = [...seen.events.values()].sort((a, b) => b.seq - a.seq);
   listed.runs = [...seen.runs.values()].sort((a, b) => a.seq - b.seq);
   runPriority = new Map(listed.runs.map((run) => [run.id, run.priority]));
@@ -142,6 +167,7 @@ async function loadOlder(view, button) {
     const page = await request("history/" + view + "?limit=200&before=" + older[view]);
     for (const item of page[view]) if (!seen[view].has(item.seq)) seen[view].set(item.seq, item);
     older[view] = page.next;
+    relist();
     if (state) renderState(state);
   } catch {
     // La próxima lectura del estado avisa si se perdió la conexión; el botón queda para reintentar.
@@ -221,9 +247,12 @@ function refresh() {
  */
 function waitForState(done, timeoutMs, timeoutMessage) {
   return new Promise((resolve, reject) => {
+    // La espera debe terminar aunque la pestaña quede oculta, así que retiene la conexión de avisos.
+    const release = feed.pin();
     const finish = (settle, value) => {
       clearTimeout(timer);
       stateWaiters.delete(check);
+      release();
       settle(value);
     };
     const check = (snapshot) => {

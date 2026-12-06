@@ -71,6 +71,8 @@ data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"
 
 En un navegador, `new EventSource('/api/stream')` y un `addEventListener('state', …)` bastan: el navegador reconecta solo. Cuando el servidor cierra una conexión porque el registro terminó, cierra también el `EventSource` para que no reconecte. Las páginas del propio servicio usan [`public/estado.js`](https://github.com/fjararibet/redesigned-waffle/blob/main/public/estado.js).
 
+Un navegador mantiene pocas conexiones abiertas con un mismo servidor: seis con HTTP/1.1, entre todas las pestañas. Por eso las páginas del servicio cierran su conexión de avisos cuando la pestaña queda oculta y la reabren al volver. Una página propia debería hacer lo mismo.
+
 Estas rutas pasan por el mismo [control de acceso](#acceso) que el resto. Si alguna ejecución de la que esperas avisos puede haber terminado antes de conectar, no pasa nada: el primer aviso trae el registro vigente.
 
 ### Consumo
@@ -244,7 +246,8 @@ RETENTION_DAYS=7 npm start
 - Tras el borrado, `GET /api/runs/:id` devuelve 404 y su `Idempotency-Key` queda libre: repetir la solicitud crea una ejecución nueva.
 - El borrado corre al iniciar y luego cada hora, o con más frecuencia si el plazo es corto.
 - `queue.sqlite` deja de crecer, pero el archivo no se achica: SQLite reutiliza el espacio liberado.
-- La conversación de Pi Durable no se borra. Sigue en `pi.sqlite` y `GET /api/runs/:id/chat` la sigue devolviendo. La versión 1.8.0 de Pi Durable no ofrece cómo eliminar una conversación.
+- Se borra también su [carpeta de trabajo](herramientas.md#dónde-trabajan), con los archivos que el agente haya dejado.
+- `GET /api/runs/:id/chat` devuelve 404. La conversación sigue guardada en `pi.sqlite`, que no deja de crecer: la versión 1.8.0 de Pi Durable no ofrece cómo eliminar una conversación.
 
 ## Configurar capacidad y política
 

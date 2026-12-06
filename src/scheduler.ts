@@ -110,6 +110,8 @@ export interface SchedulerOptions {
    * una transacción abierta: quien escucha debe leer el estado después, no durante la llamada.
    */
   onChange?: () => void
+  /** Recibe los identificadores de las ejecuciones que la retención acaba de borrar, para limpiar lo que tengan fuera. */
+  onPurge?: (ids: string[]) => void
 }
 
 /** Por qué la ejecución con cupo lo pierde ante otra: la desplazan o le toca rotar. */
@@ -176,6 +178,7 @@ export class Scheduler {
   private draining = false
   private readonly retentionMs: number
   private readonly changed: () => void
+  private readonly purged: (ids: string[]) => void
   private purgeTimer?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setTimeout>
   private host = new HostCapacity({}, 0)
@@ -184,10 +187,11 @@ export class Scheduler {
 
   constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime, options: SchedulerOptions = {}) {
     integer('initialLimit', initialLimit, 0)
-    const { retentionMs = 0, onChange = () => {} } = options
+    const { retentionMs = 0, onChange = () => {}, onPurge = () => {} } = options
     if (!Number.isFinite(retentionMs) || retentionMs < 0) throw new RangeError('retentionMs must not be negative')
     this.retentionMs = retentionMs
     this.changed = onChange
+    this.purged = onPurge
     this.runtime = runtime
     this.db = new DatabaseSync(dbPath)
     try {
@@ -209,7 +213,7 @@ export class Scheduler {
           preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
           waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
           cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0,
-          cancelReason TEXT, endedAt INTEGER, endSeq INTEGER, usage TEXT
+          cancelReason TEXT, endedAt INTEGER, endSeq INTEGER, usage TEXT, cost REAL
         );
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL,
@@ -217,7 +221,7 @@ export class Scheduler {
         );
       `)
       try {
-        this.db.exec('SELECT draining FROM settings LIMIT 0; SELECT endSeq, usage FROM runs LIMIT 0; SELECT detail FROM events LIMIT 0')
+        this.db.exec('SELECT draining FROM settings LIMIT 0; SELECT endSeq, usage, cost FROM runs LIMIT 0; SELECT detail FROM events LIMIT 0')
       } catch {
         throw new Error('queue.sqlite tiene un esquema anterior y no hay migraciones. Inicia el servicio con un DATA_DIR nuevo.')
       }
@@ -225,6 +229,7 @@ export class Scheduler {
         CREATE INDEX IF NOT EXISTS eventsByRun ON events(id, seq);
         CREATE INDEX IF NOT EXISTS ended ON runs(endSeq) WHERE endSeq IS NOT NULL;
         CREATE INDEX IF NOT EXISTS endedAt ON runs(endedAt) WHERE endedAt IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS spent ON runs(cost) WHERE cost IS NOT NULL;
         CREATE INDEX IF NOT EXISTS queued ON runs(priority, queueSeq) WHERE status = 'queued';
         CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
         CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
@@ -493,7 +498,8 @@ export class Scheduler {
       queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
       resources,
-      cost: Number(this.sql("SELECT coalesce(sum(usage ->> '$.cost'), 0) AS cost FROM runs WHERE usage IS NOT NULL").get()!.cost),
+      // `cost` repite el de `usage` en una columna propia: el índice `spent` suma sin recorrer la tabla.
+      cost: Number(this.sql('SELECT coalesce(sum(cost), 0) AS cost FROM runs WHERE cost IS NOT NULL').get()!.cost),
       events, runs,
       history: {
         runs: { omitted: omittedRuns, before: omittedRuns ? Number(finished.at(-1)!.endSeq) : null },
@@ -835,15 +841,20 @@ export class Scheduler {
   private purge() {
     if (this.closed) return
     const cutoff = Date.now() - this.retentionMs
-    const purged = this.transaction(() => {
+    const ids = this.transaction(() => {
       const old = this.sql('SELECT id FROM runs WHERE endedAt IS NOT NULL AND endedAt <= ? ORDER BY endedAt LIMIT ?').all(cutoff, purgeBatch)
-      for (const { id } of old) {
+        .map(row => String(row.id))
+      for (const id of old) {
         this.sql('DELETE FROM events WHERE id = ?').run(id)
         this.sql('DELETE FROM runs WHERE id = ?').run(id)
       }
-      return old.length
+      return old
     })
-    if (purged) this.changed()
+    const purged = ids.length
+    if (purged) {
+      this.changed()
+      this.purged(ids)
+    }
     // Con un lote completo quedan más por borrar: sigue enseguida, cediendo el proceso entre lotes.
     const wait = purged === purgeBatch ? 20 : Math.min(3_600_000, Math.max(1000, this.retentionMs / 10))
     this.purgeTimer = setTimeout(() => this.purge(), wait)
@@ -908,6 +919,8 @@ export class Scheduler {
       { attempt, retryInMs, error: String(error instanceof Error ? error.message : error).slice(0, 300) })
     const retry = () => {
       this.retries.delete(run.id)
+      // `unconfirmed` cambió, aunque Pi responda que el paso sigue en curso y no deje ningún evento.
+      this.changed()
       this.launch(run, true, controller)
     }
     this.retries.set(run.id, { retryAt: Date.now() + retryInMs, timer: setTimeout(retry, retryInMs), run: retry })
@@ -929,7 +942,9 @@ export class Scheduler {
       // La prioridad y la pausa pudieron cambiar durante el paso.
       const current = this.sql('SELECT priority, manualHold FROM runs WHERE id = ?').get(run.id)!
       run.priority = Number(current.priority)
-      if (outcome.usage) this.sql('UPDATE runs SET usage = ? WHERE id = ?').run(JSON.stringify(outcome.usage), run.id)
+      if (outcome.usage) {
+        this.sql('UPDATE runs SET usage = ?, cost = ? WHERE id = ?').run(JSON.stringify(outcome.usage), outcome.usage.cost, run.id)
+      }
       const checkpointReached = outcome.state !== 'retry' && outcome.state !== 'limited' && outcome.state !== 'failed'
       if (checkpointReached) {
         run.checkpoint++
