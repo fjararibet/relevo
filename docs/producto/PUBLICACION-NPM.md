@@ -5,7 +5,7 @@
 | Frente | Paquete npm | Directorio | Para quién | Depende de |
 | --- | --- | --- | --- | --- |
 | Extensión de Pi | `relevo-pi` | `extensions/` | Personas que usan Pi | Nada nuevo: se puede publicar ya |
-| Servidor | `relevo-ai` (con el comando `relevo-ai`) | raíz | Quien quiera el scheduler en su máquina: `npx relevo-ai` | Node.js 24.12 o posterior |
+| Servidor | `relevo-ai` (con el comando `relevo-ai`) | raíz | Quien quiera el scheduler en su máquina: `npx relevo-ai` | Node.js 22.19 o posterior |
 
 ## Nombres
 
@@ -73,6 +73,7 @@ La versión 0.1.0 era un cliente de sesiones (`openSession`, `withTurn`, `relevo
 
 - **Contenido publicado:** `dist/`, `public/` (el panel, que `http.ts` busca en `../public/` junto a `dist/`) y `CHANGELOG.md`.
 - **Comando:** `bin.relevo-ai` apunta a `dist/server.js`, que empieza con `#!/usr/bin/env node`.
+- **Node.js 22.19 o posterior**, lo mismo que exigen `pi-ai` y `pi-durable`. El paquete compilado no necesita la eliminación de tipos de Node 24.12, que solo usa `npm start`. Si `engines` exige más de lo necesario, npm elige para `npx` la versión más alta cuyo `engines` acepta el Node instalado: con Node 22 y `engines` en 24.12, `npx relevo-ai` instalaba el cliente 0.1.0.
 - **Sin módulos nativos:** usa `node:sqlite`, así que instalar no compila nada. Con la caché vacía, `npx` tarda unos 20 s en arrancar por las dependencias de `pi-ai`.
 
 `.github/workflows/publish-client.yml` publica desde la raíz cuando cambia la versión en `package.json`. El archivo conserva su nombre porque es el que figura como publicador de confianza de `relevo-ai` en npmjs.com. `prepublishOnly` compila.
@@ -80,4 +81,4 @@ La versión 0.1.0 era un cliente de sesiones (`openSession`, `withTurn`, `relevo
 ## Decisiones abiertas
 
 - **Licencia:** el repositorio no declara una. `relevo-ai` declara MIT en su `package.json`.
-- **Versión 0.1.0:** conviene marcarla como obsoleta con `npm deprecate relevo-ai@0.1.0 "Usa 0.2.0 o posterior: relevo-ai ahora es el servidor"`.
+- **Versión 0.1.0:** hay que marcarla como obsoleta, porque npm prefiere las versiones no obsoletas al elegir. Se hace con `npm deprecate relevo-ai@0.1.0 "Usa 0.2.0 o posterior: relevo-ai ahora es el servidor"`.

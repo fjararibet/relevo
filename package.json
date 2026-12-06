@@ -1,6 +1,6 @@
 {
   "name": "relevo-ai",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Scheduler de agentes de IA sobre Pi Durable: lo urgente pasa primero y lo de fondo cede su cupo sin perder trabajo",
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,7 @@
   "homepage": "https://github.com/fjararibet/relevo#readme",
   "keywords": ["agents", "scheduler", "pi", "ai"],
   "engines": {
-    "node": ">=24.12"
+    "node": ">=22.19"
   },
   "bin": {
     "relevo-ai": "dist/server.js"

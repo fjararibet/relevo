@@ -10,7 +10,7 @@ Tienes varios agentes trabajando en tu computador y empieza una videollamada. Lo
 
 ## Probar la demo
 
-Con Node.js 24.12 o posterior:
+Con Node.js 22.19 o posterior:
 
 ```sh
 npx relevo-ai
@@ -30,9 +30,9 @@ npm ci
 SAMPLE_FLEET=1 PORT=3018 DATA_DIR=./data/demo-reunion npm start
 ```
 
-Este comando ejecuta el servidor desde `src/` y guarda las bases de la demo en `./data/demo-reunion`. `npm run build` compila a `dist/` lo que se publica en npm.
+Con Node.js 24.12 o posterior, este comando ejecuta el servidor desde `src/` y guarda las bases de la demo en `./data/demo-reunion`. `npm run build` compila a `dist/` lo que se publica en npm.
 
-1. Abre el [monitor Ciruela](http://127.0.0.1:3018/ciruela.html), selecciona **Matriz** y pulsa **Preparar reunión** cuando la cola esté libre. Verás las tareas de ejemplo junto a las lecturas de CPU y memoria de tu computador.
+1. Abre el [monitor Ciruela](http://127.0.0.1:3018/relevo.html), selecciona **Matriz** y pulsa **Preparar reunión** cuando la cola esté libre. Verás las tareas de ejemplo junto a las lecturas de CPU y memoria de tu computador.
 2. Fija un objetivo de CPU por debajo del uso que observas y pulsa **Aplicar límites**. Sigue los **cupos efectivos** junto a los **cupos en uso**. Si la presión se mantiene, Relevo reduce cuántos pasos pueden empezar mientras los que estaban en curso llegan a un punto seguro.
 3. Pulsa **Terminar reunión y restaurar recursos**. La matriz recupera los límites anteriores y puedes seguir las tareas pendientes hasta que terminen.
 
