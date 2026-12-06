@@ -39,13 +39,13 @@ Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. U
 
 En Pi, `/demo` lanza diez agentes en bucle y configura el scheduler compartido con diez cupos, mínimo cero y sin objetivos de CPU o RAM. Con los diez trabajando, los datos suman 10,78 GiB más la memoria de Pi. Para reducir la carga en vivo, abre `/relevo` y ajusta **Memoria disponible mínima (MiB)**. Si falta memoria, Relevo reduce los cupos. Al terminar su ciclo, cada agente que queda en cola libera sus datos y los vuelve a cargar al recuperar un cupo. Borra el objetivo para volver a la carga inicial. Observa la cola en `/relevo threads` y los ciclos en `/resume`.
 
-`/kill` detiene todos los agentes lanzados por Relevo en el perfil local, incluidos los ajenos a la demo, y mueve sus historiales fuera de `/resume`. Los archivos quedan en `relevo-jobs/archivadas` dentro del directorio del perfil de Pi. Si estás observando un agente en vivo, pulsa Esc para volver al chat antes de ejecutar el comando.
+`/kill` detiene todos los agentes lanzados por Relevo en el perfil local, incluidos los ajenos a la demo, y mueve sus historiales fuera de `/resume`. Los archivos quedan en `relevo-jobs/archivadas` dentro del directorio del perfil de Pi.
 
 En Pi, `/priority` permite elegir la prioridad del chat actual. También puedes escribir `/priority 10`. El rango va de 0 (más urgente) a 100 (menos urgente) y el valor inicial es 50. La elección se guarda en la conversación. Los servidores actuales actualizan también el turno en cola y los anteriores aplican el cambio desde el próximo turno.
 
 Desde la TUI, `/relevo threads` abre el monitor del scheduler. También puedes elegir **Ver threads** en `/relevo`. La lista se actualiza cada dos segundos. Pulsa Tab para ver quién está en ejecución, esperando cupo, inactivo o pausado. Escribe para buscar dentro del filtro. Selecciona una fila con las flechas. Pulsa Ctrl+O para abrir su conversación en esta TUI o Enter para ver los detalles. Desde la ficha, Enter también abre la sesión si hay historial local. Los hijos de la skill muestran el nombre guardado en Pi cuando está disponible en este equipo.
 
-Usa `/resume` para ver en vivo la respuesta y la actividad de herramientas de un agente en curso. Para enviar una corrección, pulsa Ctrl+S, escribe y confirma con Enter. Dentro de ese editor, Ctrl+C interrumpe el turno y permite continuar en el mismo chat. [Agentes en segundo plano](producto/EXTENSION-PI.md#agentes-en-segundo-plano).
+Al elegir un agente activo en `/resume`, Relevo detiene sus rondas e interrumpe el turno en curso. Pi abre el historial original en su chat normal, donde puedes leer los mensajes, expandir los resultados de las herramientas y escribir para continuar. Los demás agentes siguen trabajando.
 
 ## Agentes con modelos reales
 

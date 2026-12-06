@@ -1,5 +1,9 @@
 # Changelog
 
+## Sin publicar
+
+- `/resume` interrumpe el agente seleccionado y abre su conversación en la interfaz nativa de Pi. Ctrl+O expande los resultados de las herramientas.
+
 ## [0.2.0]
 
 - `/relevo threads` muestra los threads del scheduler, con su estado, el mínimo y el máximo de cupos. Ctrl+O abre su conversación.

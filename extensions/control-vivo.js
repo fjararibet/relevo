@@ -1,5 +1,5 @@
-import { createServer, createConnection } from "node:net";
-import { mkdtemp, readlink, rm, symlink } from "node:fs/promises";
+import { createServer } from "node:net";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 // El socket corto cabe en sockaddr_un de macOS aunque el perfil tenga una ruta larga.
@@ -44,26 +44,5 @@ export function recibirControl(pi, dir, owns) {
     server.close();
     await rm(link, { force: true });
     await rm(temporary, { recursive: true, force: true });
-  });
-}
-
-export async function enviarControl(dir, action, text) {
-  const address = await readlink(join(dir, "control"));
-  const request = JSON.stringify({ action, text });
-  if (request.length > 131072) throw Error("El mensaje supera el límite de 128 KiB.");
-  return new Promise((resolve, reject) => {
-    const socket = createConnection(address, () => socket.end(request));
-    socket.setTimeout(5000, () => socket.destroy(Error("Pi no confirmó la recepción.")));
-    socket.setEncoding("utf8");
-    let reply = "";
-    socket.on("data", part => { reply += part; });
-    socket.on("error", reject);
-    socket.on("end", () => {
-      try {
-        const result = JSON.parse(reply);
-        if (!result.ok) throw Error(result.error);
-        resolve();
-      } catch (error) { reject(error); }
-    });
   });
 }
