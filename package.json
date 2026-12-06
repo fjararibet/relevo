@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "node src/server.ts",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc --noEmit -p packages/client",
     "docs:build": "mdbook build docs"
   },
   "dependencies": {
@@ -20,5 +20,8 @@
   "devDependencies": {
     "@types/node": "^24",
     "typescript": "~5.9.3"
-  }
+  },
+  "workspaces": [
+    "packages/*"
+  ]
 }
