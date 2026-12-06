@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 import uuid
+from urllib.request import Request, urlopen
+from urllib.parse import urljoin
 
 ROOT = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent")).expanduser().resolve() / "relevo-jobs/live"
 EXTENSION = Path(__file__).resolve().with_name("relevo.js")
@@ -102,6 +104,13 @@ def demo():
             raise ValueError("Ya hay una demo en curso.")
     batch = str(uuid.uuid4())
     tasks = json.loads(EXTENSION.with_name("demo.json").read_text())
+    url = urljoin(os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127", "/api/resources")
+    headers = {"Content-Type": "application/json"}
+    if token := os.environ.get("RELEVO_TOKEN"):
+        headers["Authorization"] = "Bearer " + token
+    config = json.dumps({"maxSlots": len(tasks), "minSlots": 0}).encode()
+    with urlopen(Request(url, data=config, headers=headers), timeout=5) as response:
+        response.read()
     jobs = []
     for i, (name, _, mib, passes) in enumerate(tasks):
         prompt = f"Demo {i+1:02} · {name}: {passes} pasadas por ciclo sobre {mib} MiB, en bucle."

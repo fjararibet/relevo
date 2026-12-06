@@ -13,7 +13,7 @@ const jobId = /^pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function iniciarSesionViva(pi) {
   for (const [command, description] of [
-    ["demo", "Lanzar diez agentes de CPU y RAM sin pasar por el scheduler"],
+    ["demo", "Lanzar diez agentes con diez cupos y ajustar los recursos desde /relevo"],
     ["kill", "Detener todos los agentes locales de Relevo y archivar sus historiales de /resume"],
   ]) {
     pi.registerCommand(command, { description, async handler(_args, ctx) {
@@ -21,9 +21,9 @@ export function iniciarSesionViva(pi) {
       try {
         const args = [launcher, command];
         if (command === "kill") args.push("--current-session", ctx.sessionManager.getSessionId());
-        const { stdout } = await exec("python3", args, { cwd: ctx.cwd });
+        const { stdout } = await exec("python3", args, { cwd: ctx.cwd, env: { ...process.env, RELEVO_URL: process.env.RELEVO_URL || "http://127.0.0.1:3000" } });
         const result = JSON.parse(stdout);
-        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo en bucle sin scheduler. /resume para verlos · /kill para detenerlos.", "info");
+        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes en bucle · 10 cupos sin objetivos de CPU ni RAM. /relevo para ajustar los recursos · /kill para detenerlos.", "info");
         else {
           if (result.currentArchived) await ctx.newSession();
           ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived + " historiales archivados.", "info");
@@ -78,9 +78,6 @@ export function iniciarSesionViva(pi) {
     await writeFile(file + ".tmp", JSON.stringify({ status, ...last }), { mode: 0o600 });
     await rename(file + ".tmp", file);
   }
-  if (process.env.RELEVO_DEMO_INDEX !== undefined) {
-    pi.on("turn_start", (_event, ctx) => owns(ctx) ? record("running") : undefined);
-  }
   pi.on("turn_end", async (event, ctx) => {
     if (!owns(ctx)) return;
     if (event.outcome !== "completed") {
@@ -103,5 +100,9 @@ export function iniciarSesionViva(pi) {
     if (event.aborted && !last.error) last = { error: "Turno interrumpido" };
     await record(last.error ? "failed" : "finished");
   });
-  return (ctx, status) => owns(ctx) ? record(status) : undefined;
+  return (ctx, status) => {
+    if (!owns(ctx)) return;
+    if (status === "queued" && process.env.RELEVO_DEMO_INDEX !== undefined) pi.events.emit("relevo:demo-en-cola");
+    return record(status);
+  };
 }
