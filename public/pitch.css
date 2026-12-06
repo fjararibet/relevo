@@ -1,0 +1,238 @@
+/* Deck del pitch. Papel cálido, tinta y una sola familia monoespaciada (JetBrains Mono, en pitch-fuentes.css): un
+   documento con gestos de terminal. Cada color significa una cosa: burdeos es lo urgente, azul es un paso que avanza,
+   ocre es avance guardado y verde es lo que retoma o termina bien.
+   Todo se mide en píxeles de un lienzo de 1920×1080 que pitch.js escala a la pantalla. */
+:root {
+  color-scheme: light;
+  --papel: #f5f0e6;
+  --hoja: #fcf9f2;
+  --tinta: #1e1c1a;
+  --gris: #7a7468;
+  --regla: #d6cebc;
+  --burdeos: #7d2a2a;
+  --azul: #2a517e;
+  --ocre: #94660f;
+  --verde: #2e6b47;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --suave: cubic-bezier(.2, .7, .2, 1);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--tinta); }
+body { color: var(--tinta); font-family: var(--mono); font-weight: 500; }
+[hidden] { display: none !important; }
+
+.lienzo {
+  position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; overflow: hidden;
+  transform: translate(-50%, -50%) scale(var(--escala, 1)); background: var(--papel);
+}
+/* Un marco burdeos que se cierra cuando entra lo urgente. */
+.lienzo::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.lienzo.golpe::after { animation: golpe .9s ease-out; }
+@keyframes golpe { 0% { box-shadow: inset 0 0 0 14px var(--burdeos); opacity: 1; } 100% { box-shadow: inset 0 0 0 0 var(--burdeos); opacity: 0; } }
+
+/* ---------- Escenas ---------- */
+.escena {
+  position: absolute; inset: 0; padding: 80px 96px 0; pointer-events: none;
+  opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s;
+}
+.escena.en { opacity: 1; visibility: visible; transition: opacity .35s .1s; }
+.escena.en > :not(.paso):not(.notas) { animation: sube .5s var(--suave) backwards; }
+.escena.en > :nth-child(2) { animation-delay: .07s; }
+.escena.en > :nth-child(3) { animation-delay: .14s; }
+.escena.en > :nth-child(4) { animation-delay: .21s; }
+@keyframes sube { from { opacity: 0; transform: translateY(14px); } }
+.notas { display: none; }
+
+.rotulo { margin: 0 0 22px; font-size: 26px; line-height: 34px; color: var(--gris); }
+.rotulo::before { content: "> "; font-weight: 800; color: var(--burdeos); }
+/* La monoespaciada deja huecos grandes entre palabras a este tamaño: se cierran un poco. */
+h1, .cifras b { word-spacing: -.22em; }
+h1 { margin: 0; font-size: 120px; line-height: 1.06; font-weight: 800; letter-spacing: -.045em; }
+h1.medio { font-size: 96px; line-height: 1.1; }
+h1.chico { font-size: 68px; line-height: 1.1; }
+/* El cursor de la terminal, al final del titular. */
+h1::after {
+  content: ""; display: inline-block; width: .5em; height: .82em; margin-left: .14em; vertical-align: -.06em;
+  background: var(--burdeos); animation: cursor 1.1s steps(1) infinite;
+}
+@keyframes cursor { 50% { opacity: 0; } }
+.tenue { color: var(--gris); }
+strong { font-weight: 800; }
+
+/* El relevo animado: la traza completa está a la vista desde el principio y una línea vertical, el tiempo, la
+   recorre en 8 segundos. A su paso llega lo urgente, entran sus tres pasos y el titular se enciende palabra por
+   palabra, cada una con su color. Los retardos son la posición en la traza (33, 40, 47, 54 y 61 %) por 8 s, más .6 s. */
+.verbos [data-verbo="guarda"] { color: var(--ocre); }
+.verbos [data-verbo="releva"] { color: var(--burdeos); }
+.verbos [data-verbo="retoma"] { color: var(--verde); }
+.escena.en .verbos span { animation: encender .5s backwards; }
+.escena.en .verbos [data-verbo="guarda"] { animation-delay: 3.8s; }
+.escena.en .verbos [data-verbo="releva"] { animation-delay: 4.1s; }
+.escena.en .verbos [data-verbo="retoma"] { animation-delay: 5.5s; }
+@keyframes encender { from { color: var(--regla); } }
+.traza { position: relative; display: grid; gap: 22px; margin-top: 110px; }
+.traza .fila-nombre { font-size: 30px; line-height: 120px; font-weight: 700; }
+.traza .fila-pista { height: 120px; margin-bottom: 44px; }
+.traza .seg { font-size: 34px; font-weight: 800; letter-spacing: -.04em; padding: 0 14px; }
+.traza .tag { top: calc(100% + 10px); }
+.traza .tag.arriba { top: auto; bottom: calc(100% + 12px); }
+.tag.chip { padding: 2px 14px; background: var(--burdeos); font-weight: 700; color: var(--papel); }
+.cursor { position: absolute; z-index: 2; top: -16px; bottom: 28px; left: 100%; border-left: 4px solid var(--burdeos); opacity: 0; }
+.escena.en .cursor { animation: recorrer 8s linear .6s backwards; }
+@keyframes recorrer { from { left: 270px; opacity: 1; } 96% { opacity: 1; } to { left: 100%; opacity: 0; } }
+.escena.en .traza .chip { animation: aparece .3s 3.24s backwards; }
+.escena.en .traza .seg.urgente { animation: entrar .35s var(--suave) calc(3.8s + var(--i) * .56s) backwards; }
+.escena.en .traza .tag.guardado { animation: aparece .3s 3.8s backwards; }
+.escena.en .traza .tag.bien { animation: aparece .3s 5.5s backwards; }
+@keyframes entrar { from { opacity: 0; transform: translateY(-40px); } }
+#demo h1 { margin-top: 220px; }
+#demo h1::after { content: none; }
+a { pointer-events: auto; color: var(--burdeos); text-decoration-thickness: 6px; text-underline-offset: 14px; }
+#demo h1 { margin-top: 220px; }
+#demo h1::after { content: none; }
+
+/* Portada y final: solo el nombre. La marca de la esquina sobra. */
+.portada h1 { margin-top: 300px; font-size: 300px; line-height: 1; }
+.marca { transition: opacity .3s; }
+.lienzo:has(.portada.en) .marca { opacity: 0; }
+
+/* Lo que aparece con →. */
+.paso { opacity: 0; transform: translateY(12px); transition: opacity .35s, transform .45s var(--suave); }
+.paso.en { opacity: 1; transform: none; }
+
+/* El problema: las salidas de hoy, como líneas de tiempo. Usan las mismas columnas que la traza del relevo, para
+   que el relevo de la escena siguiente se lea como la continuación. */
+.salidas { display: grid; gap: 30px; margin-top: 64px; }
+.fila { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+.fila-nombre { margin: 0; font-size: 36px; line-height: 88px; font-weight: 800; letter-spacing: -.03em; }
+.fila-pista { position: relative; height: 88px; margin-bottom: 56px; }
+.fila.paso.en .fila-pista { animation: barrer 1.6s cubic-bezier(.3, 0, .3, 1) both; }
+@keyframes barrer { from { clip-path: inset(-60px 100% -70px 0); } to { clip-path: inset(-60px -10px -70px 0); } }
+.seg {
+  position: absolute; top: 0; bottom: 0; left: calc(var(--a) * 1%); width: calc((var(--b) - var(--a)) * 1% - 6px);
+  display: flex; align-items: center; padding: 0 20px; overflow: hidden; white-space: nowrap;
+  border: 3px solid var(--tinta); background: var(--hoja); font-size: 24px; font-style: normal;
+}
+.seg.urgente { border-color: var(--burdeos); background: var(--burdeos); color: var(--papel); font-weight: 700; }
+.seg.perdido { border-style: dashed; border-color: var(--gris); background: none; color: var(--gris); text-decoration: line-through; }
+/* La espera de lo urgente: una línea punteada bajo la barra de los agentes. */
+.seg.espera { top: auto; bottom: -17px; height: 0; padding: 0; border: 0; border-top: 5px dotted var(--burdeos); background: none; }
+.llega { position: absolute; top: -14px; bottom: -14px; left: calc(var(--en) * 1% - 5px); border-left: 3px dashed var(--burdeos); }
+.tag { position: absolute; top: calc(100% + 26px); left: calc(var(--en) * 1%); font-size: 24px; line-height: 30px; white-space: nowrap; color: var(--gris); }
+.tag.mal { font-weight: 700; color: var(--burdeos); }
+.tag.arriba { top: auto; bottom: calc(100% + 16px); transform: translateX(-50%); }
+
+/* Las políticas: cuatro repartos del mismo cupo, dibujados con los mismos bloques. */
+.politicas { gap: 26px; margin-top: 84px; }
+.politicas .fila { grid-template-columns: 470px 1fr; }
+.politicas .fila-nombre { line-height: 76px; }
+.politicas .fila-pista { height: 76px; margin-bottom: 0; }
+.seg.otro { border-color: var(--azul); background: var(--azul); }
+.escena.en .politicas .fila-pista { animation: barrer 1.1s cubic-bezier(.3, 0, .3, 1) both; }
+.escena.en .politicas .fila:nth-child(2) .fila-pista { animation-delay: .35s; }
+.escena.en .politicas .fila:nth-child(3) .fila-pista { animation-delay: .7s; }
+.escena.en .politicas .fila:nth-child(4) .fila-pista { animation-delay: 1.05s; }
+.leyenda { display: flex; align-items: center; margin: 56px 0 0 490px; font-size: 26px; line-height: 32px; color: var(--gris); }
+.leyenda i { width: 26px; height: 26px; margin: 0 12px 0 0; border: 3px solid var(--tinta); background: var(--hoja); }
+.leyenda i + i, .leyenda i:not(:first-child) { margin-left: 40px; }
+.leyenda i.urgente { border-color: var(--burdeos); background: var(--burdeos); }
+.leyenda i.otro { border-color: var(--azul); background: var(--azul); }
+.leyenda span { margin-left: auto; color: var(--tinta); font-weight: 700; }
+
+/* Escalar: la máquina crece un carril, que queda casi siempre sin uso. */
+.fila.doble .seg { bottom: auto; height: 41px; font-size: 20px; }
+.fila.doble .seg.nuevo { top: 47px; }
+.seg.ocioso { border-style: dashed; border-color: var(--gris); background: none; color: var(--gris); }
+
+/* El resumen: las tres salidas de antes, tachadas, y la fila de Relevo con lo que midió la demo. */
+.descartes { display: flex; gap: 64px; margin: 76px 0 0; font-size: 40px; line-height: 48px; color: var(--gris); }
+.descartes span { text-decoration: line-through; text-decoration-thickness: 3px; }
+.descartes span::before { content: "✕"; display: inline-block; margin-right: 16px; font-weight: 800; color: var(--burdeos); }
+.descartes + .salidas { margin-top: 124px; }
+.fila.gana .fila-nombre { line-height: 120px; color: var(--burdeos); }
+.fila.gana .fila-pista { height: 120px; }
+.fila.gana .seg { font-size: 28px; }
+.fila.gana .tag { font-size: 28px; line-height: 36px; }
+.tag.bien { font-weight: 700; color: var(--verde); }
+.tag.guardado { font-weight: 700; color: var(--ocre); }
+.tag.releva { font-weight: 700; color: var(--burdeos); }
+.tag.fin { padding-right: 14px; transform: translateX(-100%); }
+.escena.en .fila.gana .fila-pista { animation: barrer 1.8s cubic-bezier(.3, 0, .3, 1) .5s both; }
+
+/* Por qué ahora: tres cifras, cada una con una barra que crece hasta su valor. */
+.cifras { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 56px; margin-top: 130px; }
+.cifras p { margin: 0; }
+.escena.en .cifras p { animation: sube .6s var(--suave) backwards; }
+.escena.en .cifras p:nth-child(2) { animation-delay: .45s; }
+.escena.en .cifras p:nth-child(3) { animation-delay: .9s; }
+.cifras b { display: block; font-size: 116px; line-height: 1.05; font-weight: 800; letter-spacing: -.055em; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--azul); }
+.cifras .limite b { color: var(--burdeos); }
+.barra { position: relative; display: block; height: 12px; margin-top: 22px; background: var(--regla); }
+.barra::after { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(var(--a) * 1%); background: var(--azul); }
+.limite .barra::after { background: var(--burdeos); }
+.escena.en .barra::after { animation: crece 1.5s var(--suave) backwards; animation-delay: inherit; }
+@keyframes crece { from { width: calc(var(--de) * 1%); } }
+.cifras p > span { display: block; margin-top: 22px; font-size: 28px; line-height: 1.32; }
+.cifras small { display: block; margin-top: 12px; font-size: 20px; color: var(--gris); }
+
+/* La parte difícil: el agente pausado baja del cupo al disco (23 KB) y vuelve al cupo (1,47 ms). Se dibuja en un
+   tablero de 544 px de ancho y se agranda entero. */
+.prueba { width: 544px; margin: 110px 0 0; transform: scale(1.75); transform-origin: 0 0; }
+.tabla { position: relative; height: 320px; border-bottom: 3px dashed var(--ocre); }
+.tabla::before { content: ""; position: absolute; left: 0; right: 0; top: 160px; border-top: 3px solid var(--regla); }
+.tabla .b {
+  position: absolute; left: calc(var(--x) * 1px); width: calc(var(--w) * 1px - 6px); top: 40px; height: 110px;
+  display: flex; align-items: center; padding-left: 14px; border: 3px solid var(--azul); background: var(--hoja);
+  font-size: 44px; font-style: normal; font-weight: 800; letter-spacing: -.04em; color: var(--azul);
+}
+.tabla .baja { top: 200px; border-color: var(--ocre); color: var(--ocre); }
+.carril { position: absolute; left: 0; font-size: 22px; line-height: 28px; color: var(--gris); }
+.carril.arriba { top: 4px; }
+.carril.abajo { top: 166px; color: var(--ocre); }
+.dato { position: absolute; left: 172px; font-size: 56px; line-height: 1; font-weight: 800; letter-spacing: -.045em; word-spacing: -.22em; white-space: nowrap; }
+.dato.kb { top: 228px; color: var(--ocre); }
+.dato.ms { top: 68px; color: var(--verde); }
+.escena.en .baja { animation: bajar 1s var(--suave) .8s backwards; }
+.escena.en .kb { animation: aparece .4s 1.8s backwards; }
+.escena.en .sube { animation: subir .9s var(--suave) 2.8s backwards; }
+.escena.en .ms { animation: aparece .4s 3.6s backwards; }
+@keyframes bajar { from { transform: translateY(-160px); border-color: var(--tinta); color: var(--tinta); } }
+@keyframes subir { from { transform: translateY(160px); opacity: 0; } }
+@keyframes aparece { from { opacity: 0; } }
+
+/* Qué sigue (anexo): el mismo cupo en tres lugares. */
+.lugares { margin: 64px 0 0; }
+.lugares div { display: grid; grid-template-columns: 250px 1fr; align-items: baseline; padding: 20px 0; border-top: 3px solid var(--regla); }
+.lugares div:last-child { border-bottom: 3px solid var(--regla); }
+.lugares dt { font-size: 36px; line-height: 60px; color: var(--gris); }
+.lugares dd { margin: 0; font-size: 52px; line-height: 60px; font-weight: 800; letter-spacing: -.03em; }
+.lugares dd::before { content: "→"; margin-right: 28px; font-weight: 500; color: var(--burdeos); }
+
+.equipo { position: absolute; left: 96px; bottom: 96px; margin: 0; font-size: 30px; line-height: 1.3; color: var(--gris); }
+.equipo:empty { display: none; }
+
+/* ---------- Marco ---------- */
+.marca { position: absolute; top: 80px; right: 96px; margin: 0; font-size: 28px; line-height: 34px; font-weight: 800; letter-spacing: -.03em; }
+.marca span { display: inline-block; width: 14px; height: 24px; margin-left: 6px; vertical-align: -3px; background: var(--burdeos); }
+.reloj { position: absolute; right: 96px; bottom: 8px; margin: 0; font-size: 16px; line-height: 22px; color: var(--gris); opacity: .75; }
+.reloj.pasado { color: var(--burdeos); font-weight: 800; opacity: 1; }
+.notas-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 400px; overflow: auto; padding: 24px 96px 28px; background: var(--tinta); color: var(--papel); font-size: 24px; line-height: 1.45; }
+.notas-panel p { margin: 0 0 10px; }
+.notas-panel b, .notas-panel i { color: #e2b25c; font-style: normal; }
+
+/* ---------- Ajustes (ventana aparte, en píxeles de pantalla) ---------- */
+.ajustes { width: min(720px, 94vw); padding: 0; border: 2px solid var(--tinta); background: var(--hoja); color: var(--tinta); font: 500 13px/1.45 var(--mono); }
+.ajustes::backdrop { background: #1e1c1ab3; }
+.ajustes form { display: grid; gap: 12px; padding: 22px 26px; }
+.ajustes h2 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 800; letter-spacing: -.03em; }
+.ajustes h2::before { content: "> "; color: var(--burdeos); }
+.ajustes label { display: grid; gap: 4px; font-size: 12px; color: var(--gris); }
+.ajustes input, .ajustes select, .ajustes textarea { width: 100%; padding: 7px 10px; border: 2px solid var(--regla); border-radius: 0; background: #fff; font-family: var(--mono); font-size: 13px; line-height: 1.4; color: var(--tinta); }
+.ajustes input:focus, .ajustes select:focus, .ajustes textarea:focus { outline: 0; border-color: var(--burdeos); }
+.ajustes .par { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.ajustes-nota { margin: 0; font-size: 12px; line-height: 1.45; color: var(--gris); }
+.ajustes-botones { display: flex; justify-content: flex-end; gap: 10px; }
+.ajustes button { padding: 8px 16px; border: 2px solid var(--tinta); background: none; font: 700 13px/1.2 var(--mono); color: var(--tinta); cursor: pointer; }
+.ajustes button.principal { border-color: var(--burdeos); background: var(--burdeos); color: var(--papel); }
+.ajustes-teclas { margin: 0; font-size: 11px; line-height: 1.5; color: var(--gris); }
