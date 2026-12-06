@@ -6,7 +6,7 @@ import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-const clean = value => stripVTControlCharacters(String(value)).replace(/[^\S\n]+/gu, " ")
+const clean = value => stripVTControlCharacters(String(value)).replace(/\t/g, "    ")
   .replace(/[\p{Cc}\p{Cf}]/gu, ch => ch === "\n" ? ch : "");
 function toolLabel(name, args) {
   const subject = args?.command ?? args?.path ?? args?.pattern;
@@ -17,6 +17,14 @@ function content(blocks) {
   if (!Array.isArray(blocks)) return "";
   return blocks.map(b => b.type === "text" ? b.text :
     b.type === "toolCall" ? toolLabel(b.name, b.arguments) : "").filter(Boolean).join("\n");
+}
+
+function transcriptEntry(entry) {
+  if (entry.type !== "message") return "";
+  const msg = entry.message;
+  const role = { user: "Tú", assistant: "Agente", toolResult: "Resultado · " + (msg.toolName ?? "herramienta") }[msg.role];
+  const text = clean(content(msg.content) || msg.errorMessage || "").trimEnd();
+  return role && text ? role + "\n" + text : "";
 }
 
 // Sólo el escritor de la sesión publica la actividad transitoria. El historial
@@ -68,8 +76,8 @@ async function optionalJSON(file) {
 
 export function seguirSesion(ctx, path, dir, active, pause) {
   return ctx.ui.custom((tui, theme, keys, done) => {
-    let stopped = false, timer, size = -1, latest = "", activity = "", status = "", error = "";
-    let nextCheck = 0, offset = 0, paused = false;
+    let stopped = false, timer, size = -1, history = "", activity = "", status = "", error = "";
+    let nextCheck = 0, top = Infinity, paused = false;
     const color = name => text => theme.fg(name, text);
     let input, focused = false;
     function compose() {
@@ -100,8 +108,7 @@ export function seguirSesion(ctx, path, dir, active, pause) {
       try {
         const info = await stat(path);
         if (size !== info.size) {
-          const entry = SessionManager.open(path).getBranch().findLast(e => e.type === "message");
-          latest = entry ? clean(content(entry.message.content)).slice(-4000) : "";
+          history = SessionManager.open(path).getBranch().map(transcriptEntry).filter(Boolean).join("\n\n");
           size = info.size;
         }
         activity = clean(await optionalJSON(join(dir, "actividad.json")) ?? "");
@@ -123,20 +130,29 @@ export function seguirSesion(ctx, path, dir, active, pause) {
       }
       if (!stopped) { tui.requestRender(); timer = setTimeout(refresh, 250); }
     }
+    let firstVisible = 0, lastStart = 0, pageSize = 1;
+    let wrappedHistory = [], previousHistory, previousWidth;
     void refresh();
     return {
       render(width) {
         const editor = input?.render(width) ?? [];
         const height = Math.max(1, tui.terminal.rows - 7 - editor.length);
-        const body = wrapTextWithAnsi(activity || latest, Math.max(1, width));
-        offset = Math.min(offset, Math.max(0, body.length - height));
-        const end = body.length - offset;
+        if (previousHistory !== history || previousWidth !== width) {
+          wrappedHistory = history ? wrapTextWithAnsi(history, Math.max(1, width)) : [];
+          previousHistory = history;
+          previousWidth = width;
+        }
+        const live = activity ? wrapTextWithAnsi("En vivo\n" + activity, Math.max(1, width)) : [];
+        const body = live.length ? [...wrappedHistory, ...live] : wrappedHistory;
+        pageSize = height;
+        lastStart = Math.max(0, body.length - height);
+        firstVisible = Math.min(top, lastStart);
         return [theme.fg("accent", "Relevo · " + (status || "En vivo")),
-          ...body.slice(Math.max(0, end - height), end),
+          ...(body.length ? body.slice(firstVisible, firstVisible + height) : ["Esperando el primer mensaje…"]),
           ...editor,
           truncateToWidth(error || notice || (paused ? "Rondas pausadas" : ""), width),
           truncateToWidth(input ? "Enter Enviar steer · Esc Descartar · Ctrl+C Interrumpir" :
-            (connected === false ? "Ctrl+S no disponible en este agente · " : connected ? "Ctrl+S Enviar steer · " : "") + "Ctrl+P Pausar rondas · Esc Volver", width)];
+            "↑↓ Historial · " + (connected === false ? "Ctrl+S no disponible en este agente · " : connected ? "Ctrl+S Enviar steer · " : "") + "Ctrl+P Pausar rondas · Esc Volver", width)];
       },
       get focused() { return focused; },
       set focused(value) { focused = value; if (input) input.focused = value; },
@@ -151,8 +167,12 @@ export function seguirSesion(ctx, path, dir, active, pause) {
           if (connected) compose();
           else notice = connected === false ? "Para usar steer, lanza un agente nuevo con la extensión actual." : "Comprobando el canal de steer…";
         }
-        else if (matchesKey(key, Key.up) || matchesKey(key, Key.pageUp)) offset += matchesKey(key, Key.up) ? 1 : 8;
-        else if (matchesKey(key, Key.down) || matchesKey(key, Key.pageDown)) offset = Math.max(0, offset - (matchesKey(key, Key.down) ? 1 : 8));
+        else if (matchesKey(key, Key.up) || matchesKey(key, Key.pageUp)) {
+          top = Math.max(0, firstVisible - (matchesKey(key, Key.up) ? 1 : pageSize));
+        } else if (matchesKey(key, Key.down) || matchesKey(key, Key.pageDown)) {
+          top = firstVisible + (matchesKey(key, Key.down) ? 1 : pageSize);
+          if (top >= lastStart) top = Infinity;
+        } else if (matchesKey(key, Key.end)) top = Infinity;
         else if ((matchesKey(key, Key.ctrl("p")) || (!connected && key === "p")) && !paused) {
           void pause().then(() => { paused = true; notice = "Rondas pausadas"; tui.requestRender(); })
             .catch(cause => ctx.ui.notify(cause.message, "error"));
