@@ -110,6 +110,7 @@ import {
 	defineTool,
 	type AfterToolsDecision,
 	type Conversation,
+	InboxDoc,
 	GenerationTask,
 	Harness,
 	hook,
@@ -127,6 +128,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { num, obj, str } from "@earendil-works/pi-schema";
+import {samples,conclusion} from "./sample-work.ts";
 import { esLimiteDeUso } from "./limites.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -337,7 +339,17 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
 export function simProvider(timeScale = 1): Provider {
 	const core = createFauxCore({ api: "sim", provider: SIM_PROVIDER, models: [{ id: SIM_MODEL, contextWindow: 1_000_000 }] });
 	const respond = async (context: TranscriptContext, options: SimpleStreamOptions | undefined): Promise<AssistantMessage> => {
-		const spec = specFromContext(context.messages);
+		const first=context.messages.find(m=>m.role==="user");
+        const prompt=typeof first?.content==="string"?first.content:first?.content.find(b=>b.type==="text")?.text;
+        const record=samples.find(r=>r.title===prompt);
+        if(record){
+            await sleep(1100*timeScale,options?.signal);
+            const n=context.messages.filter(m=>m.role==="toolResult").length;
+            if(n===0)return fauxAssistantMessage(fauxToolCall("consultar_registro",{referencia:record.id},{id:"registro_1"}),{stopReason:"toolUse"});
+            if(n===1)return fauxAssistantMessage(fauxToolCall("anotar",{texto:conclusion(record.id)},{id:"nota_2"}),{stopReason:"toolUse"});
+            return fauxAssistantMessage(conclusion(record.id));
+        }
+        const spec = specFromContext(context.messages);
 		const step = 2 * context.messages.filter((m) => m.role === "assistant").length + 1;
 		const action = simAction(spec, step);
 		await sleep(action.modelMs * timeScale, options?.signal);
@@ -530,7 +542,7 @@ export class PiDurableAdapter {
 			{
 				ownership: { kind: "ownerless" },
 				agent: spec.agent
-					? { model: { provider: spec.agent.provider, modelId: spec.agent.modelId }, modelTools: [...this.#agentTools], instructions: AGENT_INSTRUCTIONS }
+					? { model: { provider: spec.agent.provider, modelId: spec.agent.modelId }, modelTools: this.#agentTools.filter(t=>spec.agent?.provider===SIM_PROVIDER||t.name!=="consultar_registro"), instructions: AGENT_INSTRUCTIONS }
 					: { model: { provider: SIM_PROVIDER, modelId: SIM_MODEL } },
 				init: async (tx, conversationId) => {
 					const index = await tx.doc(IndexDoc);
@@ -708,7 +720,50 @@ export class PiDurableAdapter {
 		return this.stateOf(conversationId);
 	}
 
-	/** Mensajes guardados (sin los de sistema), para depurar y para comprobar que el simulador es reproducible. */
+	async chat(execId: string) {
+        const state = await this.state(execId);
+        if (!state) return null;
+        const conv = await this.harness.conversation(state.conversationId, this.#ctx);
+        if (!conv) return null;
+        const items: Record<string, unknown>[] = [];
+        let cursor: Parameters<Conversation["entries"]>[2];
+        do {
+            const page = await conv.entries({order:"ascending"}, 250, cursor, this.#ctx);
+            for (const entry of page.items) for (const m of entry.model ?? []) {
+                if (m.role === "system") continue;
+                if (m.role === "toolResult") {
+                    items.push({kind:"result", id:m.toolCallId, name:m.toolName, error:m.isError, details:m.details, duration:m.durationMs,
+                        text:m.content.map(b=>b.type==="text"?b.text:"[Imagen]").join("\n")});
+                } else if (typeof m.content === "string") items.push({kind:m.role,text:m.content});
+                else for (const b of m.content) {
+                    if (b.type==="text") items.push({kind:m.role,text:b.text});
+                    else if (b.type==="toolCall") items.push({kind:"call",id:b.id,name:b.name,args:b.arguments});
+                    else if (b.type==="image") items.push({kind:m.role,text:"[Imagen]"});
+                }
+            }
+            cursor = page.next;
+        } while(cursor !== undefined);
+        const inbox = await this.harness.snapshot(InboxDoc,state.conversationId,this.#ctx);
+        return {items,pending:inbox?.items.flatMap(i=>i.mode==="steer"&&typeof i.content==="string"?[i.content]:[])??[],
+            phase:state.phase, model:state.spec.agent?.modelId??"sim/sim-1", writable:!!state.submissionId&&!state.limit&&!TERMINAL_PHASES.has(state.phase)&&state.phase!=="aborting"};
+    }
+
+    async steer(execId:string,text:string,requestId:string) {
+        const id=await this.#conversationId(execId);
+        if (!id) return null;
+        const conv=await this.harness.conversation(id,this.#ctx);
+        if (!conv) return null;
+        try {
+            return await conv.commit(async tx=>{
+                const d=await tx.doc(ExecDoc,id);
+                const sub=d.submissionId ? await tx.submission(d.submissionId) : undefined;
+                if (!sub || sub.status!=="placed" || d.limit || TERMINAL_PHASES.has(d.phase)||d.phase==="aborting") return null;
+                return conv.admit(tx,{type:"input",content:text,whenBusy:"steer",whenIdle:"reject",requestId:"chat:"+requestId});
+            },this.#ctx);
+        } catch(err){if(err instanceof Error && err.name==="ConversationIdle") return null;throw err}
+    }
+
+    /** Mensajes guardados (sin los de sistema), para depurar y para comprobar que el simulador es reproducible. */
 	async transcript(execId: string): Promise<{ role: string; text: string }[]> {
 		const conversationId = await this.#conversationId(execId);
 		if (conversationId === undefined) return [];
@@ -1154,6 +1209,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		return external ? `efecto externo del paso ${args.step}` : `paso ${args.step}: ${args.ms} ms`;
 	};
 	/** Herramienta de los agentes reales: guarda un avance en la conversación. Sin efectos externos. */
+	const consultar = gatedTool("consultar_registro","Consulta un registro ficticio del conjunto de ejemplo.",obj({ referencia:str() }),true,async ({referencia})=>JSON.stringify(samples.find(r=>r.id===referencia)?.evidence??{error:"Sin registro"}));
 	const anotar = gatedTool("anotar", "Registra un avance intermedio del trabajo.", obj({ texto: str() }), true, async ({ texto }: { texto: string }) => `Anotado: ${texto}`);
 
 	/**
@@ -1197,6 +1253,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		name: "scheduler",
 		tasks: [Gate, Limit],
 		tools: [
+			consultar,
 			gatedTool("sim_work", "Trabajo simulado de un paso, sin efectos externos.", simParams, true, simRun(false)),
 			gatedTool("sim_external", "Efecto externo simulado que no es seguro repetir.", simParams, false, simRun(true)),
 			anotar,
@@ -1208,7 +1265,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 			}),
 		],
 	});
-	return { extension, agentTools: [anotar] as readonly ToolRegistration[], limitTask: Limit };
+	return { extension, agentTools: [anotar,consultar] as readonly ToolRegistration[], limitTask: Limit };
 }
 
 type LimitTaskDef = ReturnType<typeof schedulerExtension>["limitTask"];

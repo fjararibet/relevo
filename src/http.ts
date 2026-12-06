@@ -20,6 +20,8 @@ export interface Batch {
 }
 
 export interface Controls {
+  chat(id:string): Promise<unknown>;
+  steer(id:string,text:string,key:string): Promise<unknown>;
   submit(input: Submission, key?: string): string;
   getRun(id: string): unknown;
   state(): unknown;
@@ -27,6 +29,7 @@ export interface Controls {
   setResourceTargets(config: ResourceTargets & {maxSlots?: number}): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
+  hold(id:string,pause:boolean):boolean;
   wake(id: string): Promise<boolean>;
   credentials?: Pick<Credenciales, 'estado' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
@@ -73,6 +76,8 @@ export function createHttp(controls: Controls) {
     try {
       const route = req.url?.split('?')[0] ?? '';
       if (req.method === 'GET') {
+        const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
+        if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
         const run = /^\/api\/runs\/([^/]+)$/.exec(route);
         if (run) {
@@ -94,6 +99,9 @@ export function createHttp(controls: Controls) {
         const origin = req.headers.origin;
         if (origin && origin !== 'http://' + req.headers.host) throw new RequestError(403, 'Origen desconocido.');
         const input = await jsonObject(req, route === '/api/runs' ? 1024 * 1024 : 65536);
+        const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
+        if(chat){const {text,key}=input;if(typeof text!=="string"||!text.trim()||text.length>8000||typeof key!=="string"||!/^[-a-zA-Z0-9]{8,80}$/.test(key))throw new RequestError(400,"Indicación o clave inválida.");
+          const id=await controls.steer(chat[1],text.trim(),key);return id==null?json(409,{error:"La ejecución no admite indicaciones en este momento."}):json(202,{id})}
         if (route === '/api/runs') {
           const key = req.headers['idempotency-key'];
           if (key !== undefined && (typeof key !== 'string' || !key.trim())) throw new RequestError(400, 'Invalid Idempotency-Key');
@@ -123,6 +131,8 @@ export function createHttp(controls: Controls) {
           });
           return json(200, {ok:true});
         }
+        const action=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/(pause|resume)$/.exec(route);
+        if(action){return controls.hold(action[1],action[2]==="pause")?json(200,{ok:true}):json(409,{error:"La ejecución ya no se puede pausar o reanudar."})}
         if (route === '/api/wake') {
           if (typeof input.id !== 'string') throw new RequestError(400, 'Falta el identificador.');
           if (!await controls.wake(input.id)) throw new RequestError(409, 'La ejecución no está esperando.');
