@@ -1,9 +1,9 @@
+import type { PiDurableRuntime } from './durable.ts'
 import { HostCapacity, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { parseSubmission, SubmissionConflict, type RunRecord, type RunRunner, type Submission, type Outcome } from './runs.ts'
+import { parseSubmission, SubmissionConflict, type RunRecord, type Submission, type Outcome } from './runs.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { setTimeout as delay } from 'node:timers/promises'
 
 export type Priority = 'urgent' | 'background'
 
@@ -23,6 +23,8 @@ export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze({
 export type Agent = {
   provider: string
   modelId: string
+  instructions?: string
+  tools?: string[]
   prompt: string
 }
 
@@ -55,12 +57,6 @@ export interface StepContext {
  * el cupo se libera y la ejecución espera un despertar con su punto seguro actual para repetirlo.
  */
 export type StepResult = 'completed' | 'waiting' | 'failed' | 'finished' | 'limited'
-export interface SchedulerRuntime {
-  cancelParked?(id: string): Promise<void>
-  runStep(context: StepContext): Promise<StepResult>
-  recoverStep(context: StepContext): Promise<StepResult | 'retry'>
-}
-
 export interface Snapshot {
   limit: number
   occupied: number
@@ -101,8 +97,7 @@ export class Scheduler {
   private policy: SchedulingPolicy = { ...defaultPolicy }
   private db: DatabaseSync
   private statements = new Map<string, StatementSync>()
-  private runner?: RunRunner
-  private runtime?: SchedulerRuntime
+  private readonly runtime: PiDurableRuntime
   private controllers = new Map<string, AbortController>()
   private recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
@@ -110,10 +105,9 @@ export class Scheduler {
   private resourceTimer?: ReturnType<typeof setInterval>
   private closed = false
 
-  constructor(dbPath: string, initialLimit: number, runtime?: SchedulerRuntime, runner?: RunRunner) {
+  constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime) {
     integer('initialLimit', initialLimit, 0)
     this.runtime = runtime
-    this.runner = runner
     this.db = new DatabaseSync(dbPath)
     try {
       this.db.exec(`
@@ -152,15 +146,19 @@ export class Scheduler {
       this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL")
       this.db.exec("DROP INDEX IF EXISTS byRank")
       this.db.exec("CREATE INDEX IF NOT EXISTS byAscendingRank ON runs(priority, rank ASC, queueSeq) WHERE status = 'queued'")
-      const adapter = runtime ? 'external' : 'simulation'
-      this.sql('INSERT OR IGNORE INTO settings VALUES (1, ?, ?)').run(initialLimit, adapter)
-      if (this.sql('SELECT adapter FROM settings').get()!.adapter !== adapter) {
-        throw new Error('Open this database with its original runtime mode')
+      this.sql("INSERT OR IGNORE INTO settings VALUES (1, ?, 'pi-durable')").run(initialLimit)
+      const { adapter } = this.sql('SELECT adapter FROM settings').get()!
+      if (adapter === 'external') {
+        const unfinished = this.sql(`SELECT id FROM runs WHERE rank IS NOT NULL AND
+          (status IN ('running','waiting','cancelling') OR (status = 'queued' AND checkpoint > 0)) LIMIT 1`).get()
+        if (unfinished) throw new Error('Finish existing application runs with the previous version before upgrading')
+        this.sql("UPDATE settings SET adapter = 'pi-durable'").run()
+      } else if (adapter !== 'pi-durable') {
+        throw new Error('This queue was created without Pi Durable')
       }
       const targets = this.sql('SELECT config FROM resource_targets WHERE singleton = 1').get()
       if (targets) this.monitorResources(JSON.parse(String(targets.config)))
       const interrupted = this.sql(`SELECT * FROM runs WHERE ${active} ORDER BY rowid`).all() as unknown as Run[]
-      if (!runner && interrupted.some(run => run.submission !== null)) throw new Error('Reopen with the application runner to recover interrupted grants')
       for (const run of interrupted) this.recovering.add(run.id)
       for (const run of interrupted) this.launch(run, true)
       this.dispatch()
@@ -184,7 +182,6 @@ export class Scheduler {
     const now = Date.now()
     if (deadlineMs !== undefined) integer('deadlineMs', deadlineMs, 0, Number.MAX_SAFE_INTEGER - now)
     const deadline = deadlineMs === undefined ? null : now + deadlineMs
-    if (agent && !this.runtime) throw new RangeError('Real agents need a runtime')
     const ids: string[] = []
     this.transaction(() => {
       for (let i = 0; i < quantity; i++) {
@@ -210,6 +207,7 @@ export class Scheduler {
         }
       }
       const id = randomUUID()
+      this.runtime.validateAgent(body)
       const seq = this.event(id, 'queued', 0)
       this.sql(`INSERT INTO runs(id, status, priority, rank, submission, queueSeq, steps, stepMs, deadline, requestKey)
         VALUES (?, 'queued', 'application', ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
@@ -381,9 +379,8 @@ export class Scheduler {
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
     this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
-    const owner = run.submission ? this.runner : this.runtime
-    if (status === 'cancelled' && owner?.cancelParked) queueMicrotask(() => {
-      if (!this.closed) void owner.cancelParked!(run.id).catch(error => console.error('Cancelación durable', run.id, error))
+    if (status === 'cancelled') queueMicrotask(() => {
+      if (!this.closed) void this.runtime.cancelParked(run.id).catch(error => console.error('Cancelación durable', run.id, error))
     })
   }
 
@@ -409,7 +406,7 @@ export class Scheduler {
       }
       return this.policy.quantum && current.turnSteps >= this.policy.quantum ? head : current
     }
-    const app = this.runner ? candidate('application') : undefined
+    const app = candidate('application')
     const urgent = candidate('urgent')
     const backgroundActive = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority = 'background'`).get()!.n)
     const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < effectiveLimit - this.policy.reserved
@@ -498,17 +495,11 @@ export class Scheduler {
           outcome = { state: 'failed', error: 'Cancelled before execution' }
         } else if (run.priority === 'application') {
           const grant = { ...JSON.parse(run.submission!), id: run.id, step, signal: controller.signal }
-          outcome = await (recovery ? this.runner!.recover(grant) : this.runner!.run(grant))
+          outcome = await this.runtime.advance(grant, recovery)
         } else {
           const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs,
             waitAfterStep: run.waitAfterStep, waitMs: run.waitMs, deadline: run.deadline, agent: run.agent ? JSON.parse(run.agent) as Agent : null, signal: controller.signal }
-          let result: StepResult | 'retry'
-          if (this.runtime) result = await (recovery ? this.runtime.recoverStep(context) : this.runtime.runStep(context))
-          else if (recovery) result = 'retry'
-          else {
-            await delay(run.stepMs, undefined, { signal: controller.signal })
-            result = step === run.waitAfterStep ? 'waiting' : 'completed'
-          }
+          const result = await (recovery ? this.runtime.recoverStep(context) : this.runtime.runStep(context))
           if (result === 'retry' || result === 'limited') outcome = result
           else if (result === 'failed') outcome = { state: 'failed', error: 'Simulator step failed' }
           else if (result === 'waiting') outcome = { state: 'waiting' }
@@ -516,13 +507,10 @@ export class Scheduler {
         }
       } catch (error) {
         if (this.closed) return
-        if (run.submission || this.runtime) {
-          console.error('Error del runtime', run.id, step, error)
-          // A transport error is not confirmation that the external activity stopped.
-          this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
-          return
-        }
-        outcome = { state: 'failed', error: String(error) }
+        console.error('Error de Pi Durable', run.id, step, error)
+        // Keep the slot until Pi confirms the outcome.
+        this.event(run.id, recovery ? 'recovery_error' : 'runtime_error', step)
+        return
       }
       if (this.closed) return
       this.controllers.delete(run.id)
@@ -563,7 +551,7 @@ export class Scheduler {
         return false
       }
       if (outcome.state === 'waiting') {
-        this.sql("UPDATE runs SET status = 'waiting', wakeAt = ? WHERE id = ?").run(!this.runtime && run.waitMs ? Date.now() + run.waitMs : null, run.id)
+        this.sql("UPDATE runs SET status = 'waiting', wakeAt = NULL WHERE id = ?").run(run.id)
         this.event(run.id, 'wait', run.checkpoint)
       } else {
         const next = recovery ? undefined : this.choose(run)

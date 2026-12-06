@@ -8,8 +8,8 @@ Los ejemplos usan el servicio local en `http://127.0.0.1:3000`. Cada POST recibe
 
 | Campo | Tipo | Contrato |
 | --- | --- | --- |
-| `input` | JSON | Obligatorio. La aplicación define su contenido. |
-| `agent` | objeto JSON | Obligatorio. La aplicación resuelve el modelo, las instrucciones, herramientas y habilidades. |
+| `input` | JSON | Obligatorio. Una cadena se envía como texto y debe contener algún carácter distinto de espacios. Los demás valores se serializan como JSON. |
+| `agent` | objeto JSON | Obligatorio. Incluye `model` con `provider` y `modelId`, `instructions` como texto, `tools` como lista de nombres y `skills` como lista de objetos con `instructions`. Las dos listas pueden quedar vacías. |
 | `priority` | entero | De 0 a 100. Por defecto 50. Se concede el turno al menor valor elegible. |
 | `deadlineAt` | cadena | Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola. |
 
@@ -17,10 +17,10 @@ Los ejemplos usan el servicio local en `http://127.0.0.1:3000`. Cada POST recibe
 curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: revision-8472' \
-  -d '{"input":"Revisa el ticket 8472","agent":{"model":"soporte","instructions":"Cita la evidencia","tools":["tickets.read"],"skills":[]},"priority":25}'
+  -d '{"input":"Revisa el ticket 8472","agent":{"model":{"provider":"sim","modelId":"echo"},"instructions":"Cita la evidencia","tools":[],"skills":[]},"priority":25}'
 ```
 
-La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /api/runs/<id>`. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. Instala un runner para que las ejecuciones en cola puedan avanzar.
+La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /api/runs/<id>`. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. El servicio concede el turno y comienza la ejecución en Pi Durable cuando hay un cupo.
 
 ## Consultar y despertar
 

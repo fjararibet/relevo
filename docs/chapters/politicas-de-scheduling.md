@@ -29,7 +29,7 @@ Para las ejecuciones enviadas a `/api/runs`, la prioridad numérica decide prime
 
 ## Reanudar antes de perder el caché
 
-Con `order: "cache"`, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. El runner puede devolver `{ state: "ready", cacheExpiresAt }` o incluir el mismo campo en `waiting`. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.
+Con `order: "cache"`, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. Cuando la última respuesta del modelo registra tokens de lectura o escritura en caché y el catálogo de Pi conoce su duración, el servicio estima el vencimiento desde el inicio de esa llamada. Guarda la estimación con el punto seguro. Reanudar una herramienta o reiniciar el proceso conserva el instante original.
 
 Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.
 

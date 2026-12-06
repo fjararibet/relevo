@@ -3,7 +3,7 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Integración y runtime - Scheduler de agentes</title>
+        <title>Ejecución con Pi Durable - Scheduler de agentes</title>
 
 
         <!-- Custom HTML head -->
@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-25d55e73.js";
+            window.path_to_searchindex_js = "searchindex-fcc8f064.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-2a2c8d87.js"></script>
+        <script src="toc-d4f63ea3.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -184,13 +184,13 @@
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
 <p>Para configurar rotación, capacidad y orden por vencimiento, ver <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
 <h2 id="envío-de-una-ejecución"><a class="header" href="#envío-de-una-ejecución">Envío de una ejecución</a></h2>
-<p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. La aplicación valida su contenido, resuelve modelos, herramientas y habilidades, y administra las credenciales.</p>
+<p><code>POST /api/runs</code> acepta <code>application/json</code>. La aplicación envía <code>input</code> y su definición completa de <code>agent</code> en cada solicitud. El scheduler conserva ambos como JSON. El servicio valida la definición y usa las credenciales del proveedor configuradas en la máquina.</p>
 <pre><code class="language-json">{
   "input": "Revisa el ticket 8472.",
   "agent": {
-    "model": { "provider": "internal", "modelId": "support" },
+    "model": { "provider": "sim", "modelId": "echo" },
     "instructions": "Cita la evidencia del ticket.",
-    "tools": ["tickets.read"],
+    "tools": [],
     "skills": []
   },
   "priority": 75
@@ -202,45 +202,22 @@
 <li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
 <li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
 </ul>
-<h3 id="runner-de-la-aplicación"><a class="header" href="#runner-de-la-aplicación">Runner de la aplicación</a></h3>
-<p>Para ejecutar los trabajos, inicia el servidor con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>. El módulo exporta por defecto un objeto que implementa <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/runs.ts">RunRunner</a>. Sin un runner, el servicio acepta trabajos y los mantiene en cola hasta que se inicie con uno o venza el plazo.</p>
-<p><code>run(grant)</code> recibe la definición original, la entrada, la prioridad, el plazo si existe, y <code>{ id, step, signal }</code>. El scheduler asigna <code>step</code> como número de turno para identificarlo al recuperar la ejecución. El runner ejecuta hasta el próximo punto seguro y guarda su progreso antes de devolver uno de estos resultados:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Resultado</th><th>Acción</th></tr>
-</thead>
-<tbody>
-<tr><td><code>{ state: "ready" }</code></td><td>Evaluar quién recibe el siguiente turno.</td></tr>
-<tr><td><code>{ state: "waiting" }</code></td><td>Liberar el cupo hasta que la aplicación llame a <code>scheduler.wake(id, step)</code> o envíe <code>POST /api/wake</code> con <code>{"id":"…"}</code>.</td></tr>
-<tr><td><code>{ state: "completed", output }</code></td><td>Guardar el resultado JSON y finalizar.</td></tr>
-<tr><td><code>{ state: "failed", error }</code></td><td>Guardar el mensaje de error y finalizar.</td></tr>
-</tbody>
-</table>
-</div>
-<p><code>recover(grant)</code> recibe el mismo ID y número de turno tras una interrupción. Debe consultar el estado durable y devolver el resultado o indicar <code>"retry"</code> si es seguro repetir el turno. Un error de transporte deja pendiente la autorización hasta la reconciliación. Si la aplicación estaciona actividad externa, puede implementar <code>cancelParked(id)</code> para cerrarla al vencer el plazo.</p>
-<p>Este runner mínimo devuelve la entrada como resultado. Como su única operación es una lectura de la solicitud, es seguro repetirla al recuperar el proceso. Guarda el ejemplo en <code>mi-runner.ts</code> en la raíz del repositorio.</p>
-<pre><code class="language-ts">import type { RunRunner } from './src/runs.ts'
-
-export default {
-  async run({ input }) {
-    return { state: 'completed', output: input }
-  },
-  async recover() {
-    return 'retry'
-  },
-} satisfies RunRunner
-</code></pre>
-<p>Con <code>RUNNER_MODULE=./mi-runner.ts npm start</code>, el ejemplo de <a href="api.html">creación de una ejecución</a> devuelve un ID. Consulta la ruta indicada en <code>Location</code> para leer el resultado.</p>
-<p>Para embeberlo en TypeScript, usa <code>new Scheduler(dbPath, cupos, undefined, runner)</code>, luego <code>scheduler.submit(request, idempotencyKey?)</code> y <code>scheduler.getRun(id)</code>.</p>
+<h2 id="ejecución-con-pi-durable"><a class="header" href="#ejecución-con-pi-durable">Ejecución con Pi Durable</a></h2>
+<p>Al iniciar el servicio con <code>npm start</code>, el scheduler abre <code>queue.sqlite</code> y Pi Durable abre <code>pi.sqlite</code> en <code>DATA_DIR</code>. Al conceder el primer cupo, el servicio crea una conversación con el modelo, las instrucciones y las herramientas de la solicitud. Pi conserva su progreso entre turnos. La última respuesta del asistente se devuelve en <code>output</code>.</p>
+<ul>
+<li><strong>Modelo.</strong> <code>agent.model</code> identifica un proveedor y un modelo del catálogo instalado. Para probar el flujo localmente, usa <code>{"provider":"sim","modelId":"echo"}</code>. Este modelo devuelve el texto de entrada.</li>
+<li><strong>Herramientas.</strong> <code>agent.tools</code> selecciona herramientas instaladas en el servicio. La herramienta disponible es <code>anotar</code>, que registra un avance en la conversación. Usa <code>[]</code> para una ejecución sin herramientas.</li>
+<li><strong>Habilidades.</strong> Cada elemento de <code>agent.skills</code> tiene la forma <code>{"instructions":"…"}</code>. Pi recibe estas instrucciones después de <code>agent.instructions</code>, en el orden indicado.</li>
+</ul>
 <h2 id="espera-capacidad-y-recuperación"><a class="header" href="#espera-capacidad-y-recuperación">Espera, capacidad y recuperación</a></h2>
 <ul>
-<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera. El runner puede indicar el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+<li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera. Pi Durable indica el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
 <li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro.</li>
 <li><code>snapshot()</code> incluye el límite configurado, los cupos ocupados y disponibles, la cola, las ejecuciones, el historial y la configuración de política y recursos.</li>
 <li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
-<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler llama a <code>recover</code> para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
+<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler consulta a Pi Durable para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
 </ul>
+<p>Si actualizas una instalación que ejecutaba agentes mediante un módulo externo, termina primero sus ejecuciones activas y en espera con la versión anterior. El servicio comprueba esta condición al abrir la cola para evitar repetir actividad externa.</p>
 
                     </main>
 

@@ -1,4 +1,4 @@
-// The host defines the contents of input and agent. The scheduler stores JSON.
+// Each submission carries the input and the complete agent definition for Pi Durable.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export interface Submission {
   input: Json
@@ -28,14 +28,30 @@ export type Outcome =
   | { state: 'completed', output: Json }
   | { state: 'failed', error: string }
 
-export interface RunRunner {
-  run(grant: Grant): Promise<Outcome>
-  recover(grant: Grant): Promise<Outcome | 'retry'>
-  cancelParked?(id: string): Promise<void>
-}
-
 export class InvalidSubmission extends Error {}
 export class SubmissionConflict extends Error {}
+
+export function piAgent({ agent, input }: Submission) {
+  const { model, instructions, tools, skills } = agent
+  if (!model || typeof model !== 'object' || Array.isArray(model) ||
+      typeof model.provider !== 'string' || !model.provider || typeof model.modelId !== 'string' || !model.modelId) {
+    throw new InvalidSubmission('Expected agent.model with provider and modelId')
+  }
+  if (typeof instructions !== 'string' || !Array.isArray(tools) || !Array.isArray(skills)) {
+    throw new InvalidSubmission('Expected instructions, tools and skills in agent')
+  }
+  if (tools.some(tool => tool !== 'anotar')) throw new InvalidSubmission('Available tool: anotar')
+  const sections = skills.map(skill => {
+    if (!skill || typeof skill !== 'object' || Array.isArray(skill) || typeof skill.instructions !== 'string') {
+      throw new InvalidSubmission('Each inline skill requires instructions')
+    }
+    return skill.instructions
+  })
+  const prompt = typeof input === 'string' ? input : JSON.stringify(input)
+  if (!prompt.trim()) throw new InvalidSubmission('Input must contain text')
+  return { provider: model.provider, modelId: model.modelId, prompt,
+    instructions: [instructions, ...sections].join('\n\n'), tools: tools as string[] }
+}
 
 export function parseSubmission(value: unknown): Submission & { priority: number } {
   if (!value || typeof value !== 'object') throw new InvalidSubmission('Expected a run object')
@@ -45,6 +61,7 @@ export function parseSubmission(value: unknown): Submission & { priority: number
   if (Object.keys(body).some(key => !['input', 'agent', 'priority', 'deadlineAt'].includes(key))) {
     throw new InvalidSubmission('Unknown submission field')
   }
+  piAgent(body)
   const priority = body.priority === undefined ? 50 : body.priority
   if (!Number.isInteger(priority) || priority < 0 || priority > 100) throw new InvalidSubmission('Priority must be an integer from 0 to 100')
   const { deadlineAt } = body

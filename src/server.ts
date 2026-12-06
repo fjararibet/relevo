@@ -1,5 +1,3 @@
-import {pathToFileURL} from 'node:url';
-import type {RunRunner} from './runs.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -12,12 +10,6 @@ const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inválido');
 const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
-const runner: RunRunner | undefined = process.env.RUNNER_MODULE
-  ? (await import(pathToFileURL(resolve(process.env.RUNNER_MODULE)).href)).default
-  : undefined;
-if (process.env.RUNNER_MODULE && (typeof runner?.run !== 'function' || typeof runner?.recover !== 'function')) {
-  throw new Error('RUNNER_MODULE must export a default runner with run and recover methods');
-}
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const models = crearModelos({credentials: store});
@@ -31,14 +23,9 @@ if (!device) {
 const credentials = new Credenciales(models, store, () => device);
 const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), models});
 const runtime = new PiDurableRuntime(adapter);
-const cancelParked = async (id: string) => { await adapter.abort(id, 'deadline'); };
-const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, {
-  runStep: step => runtime.runStep(step),
-  recoverStep: step => runtime.recoverStep(step),
-  cancelParked
-}, runner);
+const scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime);
 for (const {execId} of adapter.recovered) {
-  if (scheduler.status(execId) === 'cancelled') await cancelParked(execId);
+  if (scheduler.status(execId) === 'cancelled') await runtime.cancelParked(execId);
 }
 await runtime.connect((id, step) => {
   if (scheduler.wake(id, step)) return true;
@@ -58,7 +45,7 @@ const server = createHttp({
     return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? ''}});
   },
   credentials,
-  wake: async id => scheduler.getRun(id) ? scheduler.wake(id) : (await runtime.signal(id)) === 'delivered'
+  wake: async id => (await runtime.signal(id)) === 'delivered'
 });
 server.listen(port, '0.0.0.0', () => {
   const address = server.address();

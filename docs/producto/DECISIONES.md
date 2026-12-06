@@ -36,14 +36,14 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 
 ## 3. API para aplicaciones
 
-- **La aplicación es dueña del agente; el scheduler, de la ejecución.** `agent` es un objeto opaco con modelo, instrucciones, herramientas y skills, y viaja en cada envío. Se descartaron los agentes registrados por nombre y los presets.
-- **`steps` no forma parte de la API.** Quien llama no sabe cuántos pasos dará un agente. El runner informa en cada punto seguro `ready`, `waiting`, `completed(output)` o `failed(error)`, y `steps` queda solo para el simulador.
+- **La aplicación es dueña del agente; el scheduler, de la ejecución.** `agent` es un objeto con modelo, instrucciones, herramientas y skills, y viaja en cada envío. Se descartaron los agentes registrados por nombre y los presets.
+- **`steps` no forma parte de la API.** Quien llama no sabe cuántos pasos dará un agente. Pi Durable ejecuta el agente hasta que termina y guarda el progreso en cada punto seguro.
 - **Esquema plano y sin `schemaVersion`** («this will never reach production»). `agent` se mantiene agrupado porque responde a «cómo», mientras `input` responde a «qué».
 - **`POST /api/runs`**:
   - Devuelve `201` con `{id}` y `Location`.
   - Con `Idempotency-Key`, la misma clave devuelve el mismo ID aun tras reiniciar. La misma clave con otro cuerpo da `409`.
   - El cuerpo admite hasta 1 MiB.
-- **El runner se carga con `RUNNER_MODULE`** y expone `run`, `recover` y, opcionalmente, `cancelParked`. Sin runner, las ejecuciones esperan en cola hasta que haya uno o venza su plazo.
+- **Pi Durable es el único motor de ejecución.** El servicio lo inicia en el mismo proceso y recibe las definiciones de agente por HTTP.
 
 ## 4. Prioridad
 
@@ -69,7 +69,7 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 
 ## 6. Caché de prompts
 
-- **El runner puede devolver `cacheExpiresAt`** en `ready` o `waiting`. El valor se guarda y sobrevive al reinicio.
+- **El servicio estima el vencimiento** con la duración de caché del catálogo de Pi y el instante de la última llamada con uso de caché. La estimación persiste en SQLite.
 - **La prioridad numérica sigue mandando.** Un vencimiento ya pasado o desconocido se ordena como cola normal.
 - **Sin pings de keep-alive.** En la simulación empataron en 15 de 16 escenarios. Solo ayudaron con 4 cupos y carga alta: el sobrecosto bajó de 0,294 % a 0,193 %, con unas 0,1 tareas de fondo por hora.
 - **Riesgo:** bajo carga sostenida, el orden por caché puede retrasar trabajos fríos de igual prioridad.

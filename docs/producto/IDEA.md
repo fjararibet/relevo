@@ -37,9 +37,9 @@ Un solo proceso Node.js en TypeScript, con el scheduler y Pi Durable 1.8.0 junto
 
 **La aplicación es dueña del agente y el scheduler es dueño de la ejecución.**
 
-1. La aplicación envía `POST /api/runs` con `input`, `agent` (modelo, instrucciones, herramientas y skills, en un objeto opaco), `priority` y, si quiere, `deadlineAt`. Con `Idempotency-Key`, la misma solicitud da el mismo ID incluso tras un reinicio.
-2. El scheduler la encola y, cuando le toca, llama al runner de la aplicación, que se carga con `RUNNER_MODULE`.
-3. En cada punto seguro, el runner informa uno de cuatro estados: `ready`, `waiting`, `completed` con la salida o `failed` con el error. Puede añadir `cacheExpiresAt`.
+1. La aplicación envía `POST /api/runs` con `input`, `agent` (modelo, instrucciones, herramientas y skills, en cada solicitud), `priority` y, si quiere, `deadlineAt`. Con `Idempotency-Key`, la misma solicitud da el mismo ID incluso tras un reinicio.
+2. El scheduler la encola y, cuando le toca, autoriza a Pi Durable a ejecutar el agente en el mismo proceso.
+3. Pi Durable guarda el progreso. El scheduler registra el resultado, libera el cupo durante una espera o elige quién continúa.
 4. La aplicación consulta `GET /api/runs/:id` y despierta una espera con `POST /api/wake`.
 
 El scheduler no registra agentes ni conoce cuántos pasos dará uno. El contrato completo está en [`Referencia HTTP`](../chapters/api.md).
