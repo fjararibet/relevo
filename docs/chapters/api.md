@@ -159,6 +159,10 @@ if [ "$(echo "$session" | jq -r '.status == "running" and .turn == 1')" = true ]
 fi
 ```
 
+El paquete npm `relevo-ai` es el servidor (`npx relevo-ai`), no un cliente. Desde
+la versión 0.2.0 no incluye `openSession`, `withTurn` ni `relevo-ai run`: las
+aplicaciones usan estas rutas directamente, como en el ejemplo anterior.
+
 ## Estado global
 
 `GET /api/state` devuelve un snapshot con estos campos:

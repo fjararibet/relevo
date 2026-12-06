@@ -1,9 +1,13 @@
+#!/usr/bin/env node
 import {isLoopback, loadAccess} from './access.ts';
+import {launcherName} from './launcher-names.ts';
+import {scenarios} from './escenarios.ts';
 import {Avisos} from './avisos.ts';
 import {createHostMonitor} from './resources.ts';
-import {exampleTitle, samples} from './sample-work.ts';
+import {exampleTitle, samples, sdkPackages, sdkScopes} from './sample-work.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {loadToolsConfig, opensTools, openToolbox} from './herramientas.ts';
@@ -18,12 +22,16 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Puerto inv
 const retentionDays = Number(process.env.RETENTION_DAYS || 30);
 if (!Number.isFinite(retentionDays) || retentionDays < 0) throw Error('RETENTION_DAYS inválido');
 const access = loadAccess();
-const directory = resolve(process.env.DATA_DIR || 'data');
+// Desde el repositorio (`npm start`) los datos quedan en ./data. Instalado (`npx relevo-ai`) van a ~/.relevo,
+// para no crear bases en la carpeta donde se lance el comando.
+const fromSource = import.meta.filename.endsWith('.ts');
+const directory = resolve(process.env.DATA_DIR || (fromSource ? 'data' : join(homedir(), '.relevo')));
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const observeHost = createHostMonitor();
-const state = () => ({...scheduler.snapshot(), host: observeHost()});
+let demo:ReturnType<typeof scenarios>|undefined;
+const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state(),canResetDemo:true}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
 // Quien mira el estado se entera de cada cambio sin preguntar. El scheduler y las credenciales se crean después.
 const avisos: Avisos = new Avisos({state, host: () => ({host: observeHost(), resources: scheduler.resources()})});
 const ended = new Set(['finished', 'failed', 'cancelled']);
@@ -56,7 +64,7 @@ const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), 
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
 const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
-  {retentionMs: retentionDays * 86_400_000, onChange: () => avisos.changed(), onPurge: ids => {
+  {retentionMs: retentionDays * 86_400_000, onChange: () => {avisos.changed();demo?.schedule()}, onPurge: ids => {
     // La carpeta de trabajo se va con la ejecución. Su conversación queda en pi.sqlite: Pi Durable no ofrece cómo borrarla.
     for (const id of ids) void rm(join(workspaces, id), {recursive: true, force: true}).catch(error => console.error('Carpeta de trabajo', id, error));
   }});
@@ -68,15 +76,22 @@ await runtime.connect((id, step) => {
   const status = scheduler.status(id);
   return status === 'finished' || status === 'cancelled' || status === 'failed';
 });
-// Flota de ejemplo para el monitor: ocho casos ficticios que corren con el modelo simulado, sin credenciales.
+// La flota inicial solo carga ejemplos autónomos. Los casos con señal se lanzan a pedido.
 if (process.env.SAMPLE_FLEET === '1') {
   for (const item of samples) {
-    if (scheduler.hasBatch(item.title)) continue;
-    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5, ...(item.waiting ? {waitAfterStep: 2} : {}),
+    if (item.waiting || scheduler.hasBatch(item.title)) continue;
+    scheduler.batch({quantity: 1, priority: item.urgent ? 0 : 100, steps: 5,
       agent: {provider: 'sim', modelId: 'sim-1', prompt: item.title}});
   }
 }
+const demoInbox=join(directory,'demo-pendiente.json');
+if(process.env.SAMPLE_FLEET==='1'){
+  demo=scenarios(scheduler,()=>avisos.changed());
+  const inbox=await readFile(demoInbox,'utf8').catch((err:NodeJS.ErrnoException)=>{if(err.code!=='ENOENT')throw err;return null});
+  if(inbox){demo.recoverInbox(JSON.parse(inbox));await rm(demoInbox)}
+}
 const server = createHttp({
+  scenario:demo?.start,
   sessions: scheduler,
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
@@ -109,11 +124,12 @@ const server = createHttp({
       if (!title) throw new RangeError('Caso de ejemplo desconocido.');
       return scheduler.batch({...input, agent: {provider: 'sim', modelId: 'sim-1', prompt: title}});
     }
-    if (model === undefined) return scheduler.batch(input);
+    const nameForRun = (serial: number) => launcherName(input.priority, serial, prompt);
+    if (model === undefined) return scheduler.batch({...input, nameForRun});
     const ref = await credentials.validarModelo(model);
     const missing = tools?.find(name => !adapter.toolNames.includes(name));
     if (missing !== undefined) throw new RangeError('Herramienta no disponible: ' + missing + '.');
-    return scheduler.batch({...input, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
+    return scheduler.batch({...input, nameForRun, agent: {...ref, prompt: prompt ?? '', ...(tools ? {tools} : {})}});
   },
   credentials,
   wake: async id => (await runtime.signal(id)) === 'delivered'
@@ -121,6 +137,7 @@ const server = createHttp({
 server.listen(port, access.host, () => {
   const address = server.address();
   if (address && typeof address === 'object') console.log('http://127.0.0.1:' + address.port);
+  console.log('Datos en ' + directory);
   if (!isLoopback(access.host) && !access.token) {
     console.warn('Aviso: el servidor escucha en ' + access.host + ' sin ACCESS_TOKEN. Cualquiera en la red puede usarlo.');
   }
@@ -131,6 +148,9 @@ async function stop() {
   stopping = true;
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
   // Disconnect clients before disposing of the scheduler they read.
+  const pendingDemo=demo?.state();
+  if(pendingDemo?.pendingIncident)await writeFile(demoInbox,JSON.stringify(pendingDemo),{mode:0o600});
+  demo?.close();
   avisos.close();
   scheduler.closeWaits();
   server.closeAllConnections();

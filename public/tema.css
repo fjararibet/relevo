@@ -1,0 +1,59 @@
+html[data-tema="claro"] {
+  color-scheme: light;
+  --tema-canvas: #f6f7f9;
+  --tema-surface: #ffffff;
+  --tema-subtle: #eef0f4;
+  --tema-hover: #e2e5eb;
+  --tema-line: #c8ccd4;
+  --tema-track: #d6d9e1;
+  --tema-mark: #747988;
+  --tema-ink: #222630;
+  --tema-muted: #505665;
+  --tema-accent: #604298;
+  --tema-tint: #ebe4f6;
+  --tema-green: #246444;
+  --tema-amber: #785514;
+  --tema-red: #963742;
+  --tema-blue: #2a547c;
+  --tema-green-bg: #d9eddf;
+  --tema-amber-bg: #f8eac5;
+  --tema-red-bg: #f9dee1;
+  --tema-blue-bg: #dcebf8;
+  --tema-progress: #9380ae;
+}
+html [data-cambiar-tema] {
+  border: 1px solid var(--tema-line, #47484e);
+  border-radius: 6px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+html [data-cambiar-tema][aria-pressed="true"] { background: var(--tema-tint); color: var(--tema-accent); }
+html[data-tema="claro"] .cell[data-state] { color: white; }
+html[data-tema="claro"] :is(#filter, select) { appearance: auto; background-image: none; }
+html[data-tema="claro"] :focus-visible { outline-color: #604298; }
+
+/* Tipografía de la maqueta. Las métricas y los controles conservan su letra de interfaz. */
+html {
+  --letra-titular: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+html .hero h1,
+html #detailHeading #runTitle {
+  font-family: var(--letra-titular);
+  font-weight: 500;
+  font-size: clamp(1.9rem, 2.45vw, 2.55rem);
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  margin-block: .15em .18em;
+  text-wrap: balance;
+}
+html main h2 {
+  font-family: var(--letra-titular);
+  font-weight: 500;
+  letter-spacing: -.015em;
+}
+html .hero small {
+  font-family: inherit;
+  font-size: .8rem;
+  letter-spacing: normal;
+  text-transform: none;
+}

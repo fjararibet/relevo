@@ -1009,6 +1009,8 @@ export class PiDurableAdapter {
 // ---------------------------------------------------------------------------------------------------------------
 
 export type AgentSpec = {
+	/** Pausa de presentación por paso, exclusiva de los ejemplos del modelo local. */
+	demoPauseMs?: number;
 	provider: string;
 	modelId: string;
 	instructions?: string;
@@ -1174,6 +1176,10 @@ export class PiDurableRuntime {
 				return this.#cancel(id, step);
 			}
 			if (state.step !== step - 1) return "failed";
+			if (context.agent?.provider === SIM_PROVIDER && context.agent.demoPauseMs) {
+				try { await sleep(context.agent.demoPauseMs, context.signal); }
+				catch { return this.#cancel(id, step); }
+			}
 			const granted = await this.adapter.grant(id, `${id}#${step}`);
 			if (!granted.ok) return "failed";
 		}

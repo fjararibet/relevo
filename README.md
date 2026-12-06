@@ -6,14 +6,24 @@ Proyecto para Hack Infra Futuro 2026, Track 05 (Infraestructura y Dev Tools). En
 
 ## Ejecutar
 
-Con Node.js 24.12 o posterior y npm:
+Con Node.js 22.19 o posterior:
+
+```sh
+npx relevo-ai
+```
+
+Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor: muestra la flota (`/relevo.html`). El panel anterior sigue en `/index.html`. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `~/.relevo`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+
+Para instalarlo una vez y lanzarlo después con `relevo-ai`, usar `npm install -g relevo-ai`.
+
+### Desde el repositorio
 
 ```sh
 npm ci
 npm start
 ```
 
-Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+Con Node.js 24.12 o posterior, el servidor corre directo desde `src/` y guarda las bases en `./data`. `npm run build` compila a `dist/` lo que se publica en npm.
 
 ### Abrirlo desde otro equipo o detrás de un dominio
 
@@ -37,9 +47,19 @@ Consulta [cómo integrar un lanzador, qué ocurre entre equipos y las historias 
 
 ## Panel Relevo en Pi
 
-Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
+Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instálalo desde npm con `pi install npm:relevo-pi`; durante el desarrollo puedes instalar el directorio local con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
 
 Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Cada TUI de Pi con la extensión cargada pide un cupo antes de cada turno. Si está en cola, muestra «Relevo · esperando cupo». Esc cancela la espera. La respuesta y las herramientas siguen en el chat; al terminar el turno, el cupo queda libre. Consulta la [guía para probarlo con dos terminales](docs/producto/EXTENSION-PI.md#probar-con-dos-terminales).
+
+En Pi, `/demo` lanza diez agentes en bucle y configura el scheduler compartido con diez cupos, mínimo cero y sin objetivos de CPU o RAM. Con los diez trabajando, los datos suman 10,78 GiB más la memoria de Pi. Para reducir la carga en vivo, abre `/relevo` y ajusta **Memoria disponible mínima (MiB)**. Si falta memoria, Relevo reduce los cupos. Al terminar su ciclo, cada agente que queda en cola libera sus datos y los vuelve a cargar al recuperar un cupo. Borra el objetivo para volver a la carga inicial. Observa la cola en `/relevo threads` y los ciclos en `/resume`.
+
+`/kill` detiene todos los agentes lanzados por Relevo en el perfil local, incluidos los ajenos a la demo, y mueve sus historiales fuera de `/resume`. Los archivos quedan en `relevo-jobs/archivadas` dentro del directorio del perfil de Pi. Si estás observando un agente en vivo, pulsa Esc para volver al chat antes de ejecutar el comando.
+
+En Pi, `/priority` permite elegir la prioridad del chat actual. También puedes escribir `/priority 10`. El rango va de 0 (más urgente) a 100 (menos urgente) y el valor inicial es 50. La elección se guarda en la conversación. Los servidores actuales actualizan también el turno en cola y los anteriores aplican el cambio desde el próximo turno.
+
+Desde la TUI, `/relevo threads` abre el monitor del scheduler. También puedes elegir **Ver threads** en `/relevo`. La lista se actualiza cada dos segundos. Pulsa Tab para ver quién está en ejecución, esperando cupo, inactivo o pausado. Escribe para buscar dentro del filtro. Selecciona una fila con las flechas. Pulsa Ctrl+O para abrir su conversación en esta TUI o Enter para ver los detalles. Desde la ficha, Enter también abre la sesión si hay historial local. Los hijos de la skill muestran el nombre guardado en Pi cuando está disponible en este equipo.
+
+Usa `/resume` para ver en vivo la respuesta y la actividad de herramientas de un agente en curso. Para enviar una corrección, pulsa Ctrl+S, escribe y confirma con Enter. Dentro de ese editor, Ctrl+C interrumpe el turno y permite continuar en el mismo chat. [Agentes en segundo plano](docs/producto/EXTENSION-PI.md#agentes-en-segundo-plano).
 
 ## Agentes con modelos reales
 
@@ -137,16 +157,16 @@ Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para e
 
 ![Matriz de la flota con ejecuciones activas, en cola y esperando señal](docs/producto/imagenes/flota-ciruela.png)
 
-Para probar la maqueta con ocho tareas de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
+Para probar la maqueta con cinco tareas iniciales de ejemplo, usa Node.js 24.12 o posterior y ejecuta desde la raíz del repositorio:
 
 ```sh
 npm ci
 HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
 ```
 
-Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso y su costo, abrir el chat, pausar y reanudar la ejecución, cambiar su prioridad o cancelarla. El botón «Drenar» deja de entregar pasos y avisa cuando es seguro reiniciar. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, conecta los proveedores de modelos y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
+Abre [la flota local](http://127.0.0.1:3019/relevo.html). Selecciona una celda para ver su ficha de uso y su costo, abrir el chat, pausar y reanudar la ejecución, cambiar su prioridad o cancelarla. El botón «Drenar» deja de entregar pasos y avisa cuando es seguro reiniciar. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, conecta los proveedores de modelos y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
 
-Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor no consulta con temporizador: sigue los avisos de `/api/stream`, que traen el estado cuando cambia y el bloque `host` cada dos segundos, incluso con los objetivos de CPU y memoria desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
+Con el servidor iniciado, abrir `/relevo.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/relevo.html`. El monitor no consulta con temporizador: sigue los avisos de `/api/stream`, que traen el estado cuando cambia y el bloque `host` cada dos segundos, incluso con los objetivos de CPU y memoria desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
 
 ## Presentar en una máquina, sin credenciales
 
@@ -157,3 +177,15 @@ PORT=3018 DATA_DIR="$PWD/data/presentacion" npm start
 ```
 
 Abre http://127.0.0.1:3018/presentar.html. En **Prioridad**, inicia la demostración: una auditoría P90 consulta el primer lote; una consulta P25 lee la factura F-8472, y la auditoría continúa desde el lote siguiente. La demostración supone la política por defecto, en la que lo más urgente desplaza. En **Espera humana**, confirma la revisión una vez que la consulta haya respondido. En **Chat y herramientas**, prepara una ejecución Pi, abre su chat y sigue el recorrido. Los tres casos usan agentes de Pi Durable con el modelo local de prueba, que es determinista, y nueve facturas ficticias. Se lanzan con `POST /api/batches` y el campo `sample`. Cada nueva tanda crea ejecuciones en SQLite; no borra el historial.
+
+### Tres casos para probar en la matriz
+
+En una instancia de ejemplo (`SAMPLE_FLEET=1`), abre `/relevo.html` y selecciona **Matriz**. Los botones aparecen sobre el diagrama del host. Usa una flota de ejemplo con cupos disponibles y sin otros trabajos en curso o en cola.
+
+- **Rotar agentes** lanza al menos seis tareas con P50. Comparten los cupos en turnos de un paso hasta completar cuatro pasos cada una.
+- **Trabajo entrante** llena los cupos con migraciones del SDK P90. Mientras trabajan, entra una solicitud simulada de integración continua o de calidad. Su origen y su título aparecen cuando se recibe. Asigna un valor de 0 a 100 para admitirlo. Si eliges un número menor que 90 mientras las migraciones ocupan los cupos, verás el relevo. La matriz muestra qué migración cedió, qué guardó y en qué paso retomó.
+- **Preparar reunión** inicia tareas simuladas y muestra los controles del host. Elige el objetivo de CPU y el mínimo de RAM disponible, y pulsa **Aplicar límites**. **Terminar reunión y restaurar recursos** recupera los valores anteriores y deja terminar las tareas pendientes.
+
+Los dos primeros ejemplos restauran la política anterior al acabar, salvo que se haya cambiado entretanto. En el tercero el host mide la presión real del equipo. Los objetivos regulan cuántos pasos admite el scheduler. No imponen cuotas de CPU o memoria al proceso del sistema operativo.
+
+**Reiniciar demo** detiene los trabajos del ejemplo seleccionado, descarta su solicitud pendiente y recupera los límites anteriores si había una reunión en curso. El historial sigue disponible en «Todos los estados».
