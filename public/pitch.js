@@ -142,6 +142,10 @@
   // Sin teclado: tocar la derecha avanza y la izquierda retrocede.
   lienzo.addEventListener("click", evento => {
     if (evento.target.closest("dialog, button, a, input")) return;
+    if (escenas[actual].id === "demo" && videoDemo.paused && !videoDemo.ended) {
+      videoDemo.play().catch(() => {});
+      return;
+    }
     if (evento.clientX > innerWidth * 0.3) adelante();
     else atras();
   });
