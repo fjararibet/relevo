@@ -2,7 +2,7 @@
 
 ## Configurar el uso del equipo
 
-El comando `/relevo` abre una configuración persistente y compartida en el servidor. El slider fija el máximo de turnos simultáneos entre 0 y 64. Enter guarda el valor y Esc descarta la edición. Para volver a aumentar la concurrencia se mueve el mismo slider.
+El comando `/relevo` abre una configuración persistente y compartida en el servidor. El slider fija el objetivo de uso de CPU total del equipo (1–100 %). Después de 100 % se puede elegir «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Para volver a aumentar la concurrencia se mueve el mismo slider.
 
 | Ajuste | Qué controla |
 | --- | --- |
@@ -21,9 +21,9 @@ Si se necesita limitar directamente a procesos que ya están ejecutando herramie
 
 ## Historias de usuario y aceptación
 
-- **Ajustar durante una reunión.** Con cuatro cupos, abrir el slider, elegir dos y pulsar Esc conserva cuatro. Repetir y confirmar permite ver el máximo de dos al abrir el panel desde otra terminal.
+- **Ajustar durante una reunión.** Con cuatro cupos y CPU objetivo al 70 %, mover el slider a 60 % y pulsar Esc conserva el 70 %. Repetir y confirmar muestra 60 % en otra terminal y conserva los cuatro cupos máximos.
 - **Dejar margen a Meet.** Configurar CPU, memoria y mínimo cero. Con tareas de varios pasos y carga real, observar los cupos ocupados y efectivos. Los pasos activos pueden tardar en ceder. Al recuperar margen, las mismas ejecuciones continúan.
-- **Volver al trabajo.** Subir el slider desde otra terminal recupera concurrencia hasta el máximo elegido y conserva los objetivos de CPU y memoria.
+- **Volver al trabajo.** Subir el objetivo de CPU o elegir «Sin objetivo» desde otra terminal conserva el margen de memoria y el máximo de turnos.
 - **Abrir Pi como siempre.** Pendiente de implementación: cada sesión interactiva debe adquirir un permiso del mismo servicio antes de cada turno. Validar con tres terminales y comprobar que cerrar una sesión en espera retira su solicitud.
 - **Recuperarse de una desconexión.** Pendiente: reconciliar sesiones y permisos ante cancelación o cierre inesperado sin duplicar concesiones ni perder el historial.
 

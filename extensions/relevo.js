@@ -14,38 +14,39 @@ async function api(path, data) {
 
 const fields = [
   ["minSlots", "Mínimo de cupos", 0, 64],
-  ["targetCpuPercent", "Objetivo de CPU (%)", 1, 100],
+  ["maxSlots", "Máximo de turnos simultáneos", 0, 64],
   ["minAvailableMemoryMiB", "Memoria disponible mínima (MiB)", 1, Number.MAX_SAFE_INTEGER],
 ];
 
 function panel(ctx, state) {
   const r = state.resources;
-  const maximum = 64;
-  let limit = r.maxSlots;
+  // Después de 100 % se puede desactivar el objetivo sin cambiar los demás ajustes.
+  const off = 101;
+  let cpu = r.targetCpuPercent ?? off;
   let row = 0;
   return ctx.ui.custom((tui, theme, keys, done) => ({
     render(width) {
-      const size = Math.max(4, Math.min(24, width - 15));
-      const marker = Math.round(limit / maximum * (size - 1));
-      const slider = "─".repeat(marker) + "●" + "─".repeat(size - marker - 1) + "  " + limit;
-      const options = ["Turnos simultáneos   " + slider,
+      const size = Math.max(3, Math.min(24, width - 28));
+      const marker = Math.round((cpu - 1) / (off - 1) * (size - 1));
+      const slider = "─".repeat(marker) + "●" + "─".repeat(size - marker - 1);
+      const options = ["CPU objetivo   " + (cpu === off ? "Sin objetivo" : cpu + " %") + "  " + slider,
         ...fields.map(([key, label]) => label + "   " + (r[key] ?? "Sin configurar")), "Política de planificación"];
       return [theme.fg("accent", "Relevo"), "Máximo " + r.maxSlots +
         "   ·   " + state.occupied + " ocupados   ·   " + r.effectiveLimit + " efectivos   ·   " + state.queue.length + " en cola",
         "", ...options.map((label, i) => i === row ? theme.fg("accent", "› " + label) : "  " + label),
-        "", "↑↓ Elegir   ←→ Ajustar turnos   Enter Aplicar/editar   Esc Cerrar"].map(line => truncateToWidth(line, width));
+        "", "↑↓ Elegir   ←→ Ajustar CPU   Enter Aplicar/editar   Esc Cerrar"].map(line => truncateToWidth(line, width));
     },
     handleInput(key) {
       if (keys.matches(key, "tui.select.cancel")) return done(null);
       if (keys.matches(key, "tui.select.confirm")) {
-        done({ row, limit });
+        done({ row, targetCpuPercent: cpu === off ? undefined : cpu });
         return;
       }
       if (matchesKey(key, Key.up)) row = Math.max(0, row - 1);
       if (matchesKey(key, Key.down)) row = Math.min(fields.length + 1, row + 1);
       if (row === 0) {
-        if (matchesKey(key, Key.left)) limit = Math.max(0, limit - 1);
-        if (matchesKey(key, Key.right)) limit = Math.min(maximum, limit + 1);
+        if (matchesKey(key, Key.left)) cpu = Math.max(1, cpu - 1);
+        if (matchesKey(key, Key.right)) cpu = Math.min(off, cpu + 1);
       }
       tui.requestRender();
     },
@@ -58,9 +59,7 @@ async function configure(ctx) {
     const state = await api("state");
     const choice = await panel(ctx, state);
     if (!choice) return;
-    if (choice.row === 0) {
-      await api("limit", { limit: choice.limit });
-    } else if (choice.row === fields.length + 1) {
+    if (choice.row === fields.length + 1) {
       const { policy, recipes } = await api("policy");
       const custom = "Editar política completa";
       const name = await ctx.ui.select("Política de planificación", [custom, ...recipes.map(r => r.name)]);
@@ -73,17 +72,27 @@ async function configure(ctx) {
         await api("policy", recipes.find(r => r.name === name).policy);
       }
     } else {
-      const [key, label, min, max] = fields[choice.row - 1];
-      const raw = await ctx.ui.input(label + " (vacío para desactivar)", String(state.resources[key] ?? ""));
-      if (raw === undefined) continue;
-      const value = raw.trim() ? Number(raw) : undefined;
-      if (value !== undefined && (!Number.isSafeInteger(value) || value < min || value > max)) {
-        ctx.ui.notify("Valor fuera de rango.", "warning");
-        continue;
+      let key = "targetCpuPercent";
+      let value = choice.targetCpuPercent;
+      if (choice.row !== 0) {
+        const [field, label, min, max] = fields[choice.row - 1];
+        key = field;
+        const hint = key === "maxSlots" ? label : label + " (vacío para desactivar)";
+        const raw = await ctx.ui.input(hint, String(state.resources[key] ?? ""));
+        if (raw === undefined) continue;
+        value = raw.trim() ? Number(raw) : undefined;
+        if (value === undefined ? key === "maxSlots" : !Number.isSafeInteger(value) || value < min || value > max) {
+          ctx.ui.notify("Valor fuera de rango.", "warning");
+          continue;
+        }
       }
-      const { resources } = await api("state");
-      const targets = Object.fromEntries(fields.map(([k]) => [k, resources[k]]));
-      await api("resources", { ...targets, [key]: value });
+      if (key === "maxSlots") {
+        await api("limit", { limit: value });
+      } else {
+        const { resources } = await api("state");
+        const { minSlots, targetCpuPercent, minAvailableMemoryMiB } = resources;
+        await api("resources", { minSlots, targetCpuPercent, minAvailableMemoryMiB, [key]: value });
+      }
     }
     ctx.ui.notify("Configuración guardada en Relevo.", "info");
   }
