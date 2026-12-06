@@ -206,7 +206,7 @@ Cada reserva `{ "slots", "maxPriority" }` aparta `slots` cupos para las ejecucio
 
 ## Reanudar antes de perder el caché
 
-Con el criterio `cache` en `order`, entre ejecuciones listas de igual prioridad pasa primero aquella cuyo prefijo reutilizable vence antes. El runner de la aplicación puede devolver `{ state: "ready", cacheExpiresAt }` o incluir el mismo campo en `waiting`. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.
+Con el criterio `cache` en `order`, entre ejecuciones de aplicación listas de igual prioridad pasa primero aquella cuyo prefijo reutilizable vence antes. Cuando la última respuesta del modelo registra tokens de lectura o escritura en caché y el catálogo de Pi conoce su duración, el servicio estima el vencimiento desde el inicio de esa llamada. Guarda la estimación con el punto seguro. Reanudar una herramienta o reiniciar el proceso conserva el instante original.
 
 Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el siguiente criterio de `order` y la rotación configurada. Una espera durable solo compite al despertar. Este criterio puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.
 

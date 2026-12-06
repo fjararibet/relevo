@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-362c4a23.js";
+            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-2a2c8d87.js"></script>
+        <script src="toc-d4f63ea3.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -190,8 +190,8 @@
 <tr><th>Campo</th><th>Tipo</th><th>Contrato</th></tr>
 </thead>
 <tbody>
-<tr><td><code>input</code></td><td>JSON</td><td>Obligatorio. La aplicación define su contenido.</td></tr>
-<tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. La aplicación resuelve el modelo, las instrucciones, herramientas y habilidades.</td></tr>
+<tr><td><code>input</code></td><td>JSON</td><td>Obligatorio. Una cadena se envía como texto y debe contener algún carácter distinto de espacios. Los demás valores se serializan como JSON.</td></tr>
+<tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. Incluye <code>model</code> con <code>provider</code> y <code>modelId</code>, <code>instructions</code> como texto, <code>tools</code> como lista de nombres y <code>skills</code> como lista de objetos con <code>instructions</code>. Las dos listas pueden quedar vacías.</td></tr>
 <tr><td><code>priority</code></td><td>entero</td><td>De 0 a 100. Por defecto 50. El menor número es el más urgente. La <a href="politicas-de-scheduling.html">política</a> decide cómo se usa.</td></tr>
 <tr><td><code>deadlineAt</code></td><td>cadena</td><td>Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola.</td></tr>
 </tbody>
@@ -200,9 +200,9 @@
 <pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: revision-8472' \
-  -d '{"input":"Revisa el ticket 8472","agent":{"model":"soporte","instructions":"Cita la evidencia","tools":["tickets.read"],"skills":[]},"priority":25}'
+  -d '{"input":"Revisa el ticket 8472","agent":{"model":{"provider":"sim","modelId":"echo"},"instructions":"Cita la evidencia","tools":[],"skills":[]},"priority":25}'
 </code></pre>
-<p>La respuesta es <code>201 Created</code>, con cuerpo <code>{"id":"…"}</code> y cabecera <code>Location: /api/runs/&lt;id&gt;</code>. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. Instala un runner para que las ejecuciones en cola puedan avanzar.</p>
+<p>La respuesta es <code>201 Created</code>, con cuerpo <code>{"id":"…"}</code> y cabecera <code>Location: /api/runs/&lt;id&gt;</code>. Si se repite la misma solicitud con la misma clave, se devuelve el ID original, incluso después de reiniciar. Reutilizarla con otra solicitud devuelve 409. El servicio concede el turno y comienza la ejecución en Pi Durable cuando hay un cupo.</p>
 <h2 id="consultar-y-despertar"><a class="header" href="#consultar-y-despertar">Consultar y despertar</a></h2>
 <div class="table-wrapper">
 <table>

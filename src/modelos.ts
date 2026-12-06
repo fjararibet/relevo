@@ -164,8 +164,13 @@ export class Credenciales {
 				return { id, nombre: provider.name, credencial, suscripcion, modelos: credencial ? this.models.getModels(id).map((m) => ({ id: m.id, nombre: m.name || m.id })) : [] };
 			}),
 		);
-		const login = this.#login && { proveedor: this.#login.proveedor, estado: this.#login.estado, eventos: this.#login.eventos, pregunta: this.#login.pregunta, ...(this.#login.error ? { error: this.#login.error } : {}) };
-		return { proveedores, login };
+		return { proveedores, login: this.estadoLogin() };
+	}
+
+	estadoLogin(): EstadoLogin | null {
+		if (!this.#login) return null;
+		const { proveedor, estado, eventos, pregunta, error } = this.#login;
+		return { proveedor, estado, eventos, pregunta, error };
 	}
 
 	async guardarClave(proveedor: unknown, clave: unknown): Promise<void> {

@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-362c4a23.js";
+            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-2a2c8d87.js"></script>
+        <script src="toc-d4f63ea3.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -401,7 +401,7 @@
 <li>Las reservas usan siempre la prioridad propia. No las alteran el envejecimiento ni <code>priority: "ignore"</code>.</li>
 </ul>
 <h2 id="reanudar-antes-de-perder-el-caché"><a class="header" href="#reanudar-antes-de-perder-el-caché">Reanudar antes de perder el caché</a></h2>
-<p>Con el criterio <code>cache</code> en <code>order</code>, entre ejecuciones listas de igual prioridad pasa primero aquella cuyo prefijo reutilizable vence antes. El runner de la aplicación puede devolver <code>{ state: "ready", cacheExpiresAt }</code> o incluir el mismo campo en <code>waiting</code>. El valor es una estimación en milisegundos Unix para la próxima llamada. El scheduler la guarda con el checkpoint. El runner debe omitirla si cambió el prefijo, si desconoce el vencimiento o si el siguiente turno no puede aprovecharlo.</p>
+<p>Con el criterio <code>cache</code> en <code>order</code>, entre ejecuciones de aplicación listas de igual prioridad pasa primero aquella cuyo prefijo reutilizable vence antes. Cuando la última respuesta del modelo registra tokens de lectura o escritura en caché y el catálogo de Pi conoce su duración, el servicio estima el vencimiento desde el inicio de esa llamada. Guarda la estimación con el punto seguro. Reanudar una herramienta o reiniciar el proceso conserva el instante original.</p>
 <p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el siguiente criterio de <code>order</code> y la rotación configurada. Una espera durable solo compite al despertar. Este criterio puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
 <h2 id="objetivos-de-cpu-y-memoria-de-la-máquina"><a class="header" href="#objetivos-de-cpu-y-memoria-de-la-máquina">Objetivos de CPU y memoria de la máquina</a></h2>
 <p><code>POST /api/resources</code> y <code>scheduler.setResourceTargets(config)</code> reemplazan los objetivos globales. Ejemplo:</p>

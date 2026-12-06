@@ -1,3 +1,4 @@
+import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission } from './runs.ts';
 /**
  * Adaptador entre el scheduler (cola y cupos en SQLite, en el servidor) y Pi Durable, más un modelo simulado
  * reproducible para los agentes de prueba.
@@ -96,9 +97,11 @@
  * declarar `replay`, para que Pi nunca la repita sola. También debe estacionarse en el permiso, como `gatedTool`.
  * El simulador pide una herramienta por ronda; con varias llamadas por ronda, cada llamada pediría su propio permiso.
  */
+import type { Agent as AgentSpec, StepContext as SchedulerStep, StepResult } from "./scheduler.ts";
+export type { Agent as AgentSpec, StepResult } from "./scheduler.ts";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { AssistantMessage, Message, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
+import { getPromptCacheTtlMs, type AssistantMessage, type Message, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import { createModels, createProvider, type Models, type Provider } from "@earendil-works/pi-ai/models";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
@@ -238,7 +241,7 @@ export type AdapterOptions = {
  * - `external`: rondas (pasos pares) que usan `sim_external`, un efecto externo no repetible.
  */
 export type SimSpec = {
-	steps: number;
+	steps: number | null;
 	/** Agente real: modelo de pi-ai e instrucción inicial. Sin él, responde el modelo simulado. */
 	agent?: AgentSpec;
 	seed: number;
@@ -246,8 +249,6 @@ export type SimSpec = {
 	waits?: { afterStep: number; key: string; timeoutMs?: number }[];
 	external?: number[];
 };
-
-export type AgentSpec = { provider: string; modelId: string; prompt: string };
 
 /** Instrucciones de los agentes reales: una herramienta por turno, para que cada ronda sea un solo paso. */
 const AGENT_INSTRUCTIONS =
@@ -280,7 +281,7 @@ export function simStepMs(spec: SimSpec, step: number): number {
 /** Qué responde el modelo simulado en el paso `step` (impar). Pura: depende solo de `spec` y `step`. */
 export function simAction(spec: SimSpec, step: number): SimAction {
 	const modelMs = simStepMs(spec, step);
-	if (step >= spec.steps) return { kind: "answer", step, modelMs, text: `Listo: ${spec.steps} pasos (semilla ${spec.seed}).` };
+	if (spec.steps !== null && step >= spec.steps) return { kind: "answer", step, modelMs, text: `Listo: ${spec.steps} pasos (semilla ${spec.seed}).` };
 	const round = step + 1;
 	return { kind: "tool", step, modelMs, tool: spec.external?.includes(round) ? "sim_external" : "sim_work", toolMs: simStepMs(spec, round) };
 }
@@ -290,12 +291,12 @@ const SIM_MODEL = "sim-1";
 const SIM_PREFIX = "SIM:";
 
 function validateSpec(spec: SimSpec): void {
-	if (!Number.isInteger(spec.steps) || spec.steps < 1) throw new RangeError("steps debe ser un entero >= 1");
+	if (spec.steps === null ? !spec.agent : !Number.isInteger(spec.steps) || spec.steps < 1) throw new RangeError("steps debe ser un entero >= 1");
 	if (!Number.isInteger(spec.seed)) throw new RangeError("seed debe ser un entero");
 	const keys = new Set<string>();
 	const after = new Set<number>();
 	for (const w of spec.waits ?? []) {
-		if (!(Number.isInteger(w.afterStep) && w.afterStep >= 1 && w.afterStep <= spec.steps)) throw new RangeError(`la espera ${w.key} está fuera de 1..steps`);
+		if (!(Number.isInteger(w.afterStep) && w.afterStep >= 1 && w.afterStep <= (spec.steps ?? Infinity))) throw new RangeError(`la espera ${w.key} está fuera de 1..steps`);
 		if (keys.has(w.key) || after.has(w.afterStep)) throw new RangeError("esperas repetidas");
 		keys.add(w.key);
 		after.add(w.afterStep);
@@ -335,8 +336,12 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
  * en el primer mensaje del usuario, y el paso es 2 × (respuestas previas del asistente) + 1.
  */
 export function simProvider(timeScale = 1): Provider {
-	const core = createFauxCore({ api: "sim", provider: SIM_PROVIDER, models: [{ id: SIM_MODEL, contextWindow: 1_000_000 }] });
-	const respond = async (context: TranscriptContext, options: SimpleStreamOptions | undefined): Promise<AssistantMessage> => {
+	const core = createFauxCore({ api: "sim", provider: SIM_PROVIDER, models: [SIM_MODEL, "echo"].map(id => ({ id, contextWindow: 1_000_000 })) });
+	const respond = async (modelId: string, context: TranscriptContext, options: SimpleStreamOptions | undefined): Promise<AssistantMessage> => {
+		if (modelId === "echo") {
+			const input = context.messages.findLast(message => message.role === "user");
+			return fauxAssistantMessage(input ? messageText(input) : "");
+		}
 		const spec = specFromContext(context.messages);
 		const step = 2 * context.messages.filter((m) => m.role === "assistant").length + 1;
 		const action = simAction(spec, step);
@@ -349,11 +354,11 @@ export function simProvider(timeScale = 1): Provider {
 	// El núcleo faux consume una respuesta por solicitud; se encola una justo antes de cada una para que haya siempre
 	// exactamente una, también con muchas conversaciones en paralelo.
 	const stream: typeof core.stream = (model, context, options) => {
-		core.appendResponses([(ctx, opts) => respond(ctx, opts)]);
+		core.appendResponses([(ctx, opts) => respond(model.id, ctx, opts)]);
 		return core.stream(model, context, options);
 	};
 	const streamSimple: typeof core.streamSimple = (model, context, options) => {
-		core.appendResponses([(ctx, opts) => respond(ctx, opts)]);
+		core.appendResponses([(ctx, opts) => respond(model.id, ctx, opts)]);
 		return core.streamSimple(model, context, options);
 	};
 	return createProvider({
@@ -434,6 +439,7 @@ function copy(state: Readonly<ExecState>): ExecState {
 
 export class PiDurableAdapter {
 	readonly harness: Harness;
+	readonly models: Models;
 	/** Ejecuciones vivas encontradas al abrir, antes de autorizar nada. */
 	readonly recovered: readonly ExecState[];
 	#ctx: Context = BACKGROUND_CONTEXT;
@@ -450,9 +456,10 @@ export class PiDurableAdapter {
 		harness: Harness,
 		recovered: ExecState[],
 		listeners: Set<(event: DurableEvent) => void>,
-		parts: { agentTools: readonly ToolRegistration[]; limitTask: LimitTaskDef; options: AdapterOptions },
+		parts: { models: Models; agentTools: readonly ToolRegistration[]; limitTask: LimitTaskDef; options: AdapterOptions },
 	) {
 		this.harness = harness;
+		this.models = parts.models;
 		this.recovered = recovered;
 		this.#listeners = listeners;
 		this.#agentTools = parts.agentTools;
@@ -484,10 +491,11 @@ export class PiDurableAdapter {
 		const registry = createRegistry();
 		const parts = schedulerExtension(emit);
 		registry.install(parts.extension);
+		const models = options.models ?? createSimModels(options.simTimeScale ?? 1);
 		const harness = await Harness.open(
 			storage,
 			{
-				models: options.models ?? createSimModels(options.simTimeScale ?? 1),
+				models,
 				registry,
 				// Los reintentos de Pi (3, con 2-8 s de espera) cubren fallos breves y llamadas cortadas por un reinicio, y
 				// conservan el cupo. Si se agotan, o el error es un límite de plan que Pi no reintenta, `#limitWait` lo
@@ -505,7 +513,7 @@ export class PiDurableAdapter {
 			const state = await harness.snapshot(ExecDoc, conversationId, BACKGROUND_CONTEXT);
 			if (state !== undefined) recovered.push(copy(state));
 		}
-		const adapter = new PiDurableAdapter(harness, recovered, listeners, { agentTools: parts.agentTools, limitTask: parts.limitTask, options });
+		const adapter = new PiDurableAdapter(harness, recovered, listeners, { models, agentTools: parts.agentTools, limitTask: parts.limitTask, options });
 		harness.resume();
 		for (const state of recovered) {
 			if (state.submissionId !== null) adapter.#watchFinish(state.execId, state.conversationId, state.submissionId);
@@ -525,12 +533,19 @@ export class PiDurableAdapter {
 		validateSpec(spec);
 		const existing = await this.state(execId);
 		if (existing !== undefined) return existing;
+		const toolNames = spec.agent?.tools;
+		const tools = toolNames ? this.#agentTools.filter(tool => toolNames.includes(tool.name)) : this.#agentTools;
 		let created: ExecState | undefined;
 		await this.harness.createConversation(
 			{
 				ownership: { kind: "ownerless" },
 				agent: spec.agent
-					? { model: { provider: spec.agent.provider, modelId: spec.agent.modelId }, modelTools: [...this.#agentTools], instructions: AGENT_INSTRUCTIONS }
+					? {
+						model: { provider: spec.agent.provider, modelId: spec.agent.modelId },
+						tools,
+						modelTools: tools,
+						instructions: spec.agent.instructions ?? AGENT_INSTRUCTIONS,
+					}
 					: { model: { provider: SIM_PROVIDER, modelId: SIM_MODEL } },
 				init: async (tx, conversationId) => {
 					const index = await tx.doc(IndexDoc);
@@ -708,6 +723,22 @@ export class PiDurableAdapter {
 		return this.stateOf(conversationId);
 	}
 
+	async lastAssistantMessage(execId: string): Promise<AssistantMessage | undefined> {
+		const id = await this.#conversationId(execId);
+		if (id === undefined) return;
+		const conversation = await this.harness.conversation(id, this.#ctx);
+		if (!conversation) return;
+		let cursor: Parameters<Conversation["entries"]>[2];
+		do {
+			const page = await conversation.entries({ order: "descending" }, 16, cursor, this.#ctx);
+			for (const entry of page.items) {
+				const message = entry.model?.findLast(message => message.role === "assistant");
+				if (message) return message;
+			}
+			cursor = page.next;
+		} while (cursor !== undefined);
+	}
+
 	/** Mensajes guardados (sin los de sistema), para depurar y para comprobar que el simulador es reproducible. */
 	async transcript(execId: string): Promise<{ role: string; text: string }[]> {
 		const conversationId = await this.#conversationId(execId);
@@ -868,29 +899,13 @@ export class PiDurableAdapter {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Runtime para el scheduler SQLite (`SchedulerRuntime` de src/scheduler.ts, rama feat/scheduler-sqlite)
+// Integración de Pi Durable con el scheduler SQLite
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
-export type StepContext = {
-	id: string;
-	priority: number;
-	step: number;
-	steps: number;
-	deadline: number | null;
-	signal: AbortSignal;
-	stepMs?: number;
-	waitAfterStep?: number | null;
-	/** Plazo de la espera en ms (temporizador durable de Pi); `null` o ausente = solo señal. */
-	waitMs?: number | null;
-	/** Agente real; sin él, el simulado. */
-	agent?: AgentSpec | null;
-};
-/**
- * `finished`: el agente respondió antes de agotar sus pasos. `limited`: límite de uso del proveedor; el paso no
- * cuenta, la ejecución libera el cupo y despierta con `(id, step - 1)` para repetirlo.
- */
-export type StepResult = "completed" | "waiting" | "failed" | "finished" | "limited";
+type OptionalSettings = "stepMs" | "waitAfterStep" | "waitMs" | "agent";
+export type StepContext = Omit<SchedulerStep, OptionalSettings | "steps"> &
+	Partial<Pick<SchedulerStep, OptionalSettings>> & { steps: number | null };
 
 /** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
 export type WakeHandler = (id: string, step: number) => boolean;
@@ -903,7 +918,7 @@ export function seedOf(id: string): number {
 }
 
 /**
- * Implementa `SchedulerRuntime` sobre el adaptador:
+ * Coordina los permisos y las señales de Pi Durable:
  *
  * - `runStep`: autoriza exactamente el paso `step` (permiso idempotente `${id}#${step}`) y resuelve cuando Pi guardó
  *   el punto seguro (`completed`, también al terminar en el último paso), cuando quedó en espera durable (`waiting`) o
@@ -932,6 +947,48 @@ export class PiDurableRuntime {
 	async connect(wake: WakeHandler): Promise<void> {
 		this.#wake = wake;
 		for (const { execId, step } of await this.adapter.pendingWakes()) await this.#deliver(execId, step);
+	}
+
+	async cancelParked(id: string): Promise<void> {
+		await this.adapter.abort(id, "deadline");
+	}
+
+	validateAgent(request: Submission): AgentSpec {
+		const agent = piAgent(request);
+		if ((agent.provider === SIM_PROVIDER && agent.modelId === SIM_MODEL) || !this.adapter.models.getModel(agent.provider, agent.modelId)) {
+			throw new InvalidSubmission(`Unavailable agent model: ${agent.provider}/${agent.modelId}`);
+		}
+		return agent;
+	}
+
+	async advance(grant: Grant, recovering: boolean): Promise<Outcome | "retry" | "limited"> {
+		let agent: AgentSpec;
+		try {
+			agent = this.validateAgent(grant);
+		} catch (error) {
+			if (error instanceof InvalidSubmission) return { state: "failed", error: error.message };
+			throw error;
+		}
+		const context = { id: grant.id, step: grant.step, steps: null, agent,
+			priority: grant.priority, deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
+		const result = recovering ? await this.recoverStep(context) : await this.runStep(context);
+		if (result === "retry" || result === "limited") return result;
+		if (result === "failed") return { state: "failed", error: (await this.adapter.state(grant.id))?.detail ?? "Pi Durable execution failed" };
+		if (result === "finished") {
+			const message = await this.adapter.lastAssistantMessage(grant.id);
+			return { state: "completed", output: message ? messageText(message) : "" };
+		}
+		const state = result === "waiting" ? "waiting" : "ready";
+		const model = this.adapter.models.getModel(agent.provider, agent.modelId);
+		const ttl = model && getPromptCacheTtlMs(model, undefined);
+		if (ttl) {
+			const message = await this.adapter.lastAssistantMessage(grant.id);
+			if (message && message.provider === agent.provider && message.model === agent.modelId &&
+				(message.usage.cacheRead > 0 || message.usage.cacheWrite > 0)) {
+				return { state, cacheExpiresAt: message.timestamp + ttl };
+			}
+		}
+		return { state };
 	}
 
 	/** Entrega una señal externa a la espera vigente de `id`. */
@@ -1005,7 +1062,7 @@ export class PiDurableRuntime {
 			return state.phase === "failed" || (state.phase === "aborted" && state.step === step && state.wokenStep !== step) ? "failed" : "waiting";
 		}
 		if (state.phase === "failed" || state.phase === "aborted") return "failed";
-		return state.phase === "done" && step < context.steps ? "finished" : "completed";
+		return state.phase === "done" && (context.steps === null || step < context.steps) ? "finished" : "completed";
 	}
 
 	/** Aborta en Pi y espera a que cese la actividad. */
@@ -1081,7 +1138,7 @@ async function settleStep(tx: Tx, conversationId: ConversationId, taskId: TaskId
 	doc.wait = null;
 	doc.limitHits = 0;
 	// `final`: el modelo ya respondió (un agente real puede terminar antes de agotar sus pasos).
-	if (k >= doc.spec.steps || final) return { kind: "finish" };
+	if (final || (doc.spec.steps !== null && k >= doc.spec.steps)) return { kind: "finish" };
 	doc.phase = "safe_point";
 	doc.gateTaskId = taskId;
 	doc.seq += 1;

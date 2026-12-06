@@ -31,7 +31,7 @@ export interface Controls {
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
   wake(id: string): Promise<boolean>;
-  credentials?: Pick<Credenciales, 'estado' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
+  credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
 
 class RequestError extends Error {
@@ -86,6 +86,7 @@ export function createHttp(controls: Controls) {
           const record = controls.getRun(run[1]);
           return record ? json(200, record) : json(404, {error:'Unknown run'});
         }
+        if (route === '/api/credentials/login' && controls.credentials) return json(200, controls.credentials.estadoLogin());
         if (route === '/api/credentials' && controls.credentials) return json(200, await controls.credentials.estado());
         const name = route === '/' ? 'index.html' : route.slice(1);
         if (/^[\w-]+\.(html|css|js)$/.test(name)) {

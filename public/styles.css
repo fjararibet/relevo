@@ -162,24 +162,20 @@ kbd { font: inherit; font-size: .75rem; border: 1px solid var(--line); border-bo
 .model-group { display: grid; gap: 2px; padding-block: 6px; }
 .model-group + .model-group { border-top: 1px solid var(--line); }
 .model-group header { display: flex; align-items: center; gap: 8px; padding: 2px 8px 4px; font-size: .85rem; }
-.model-group header .link { margin-left: auto; }
-.model-group.disconnected { padding-block: 2px; }
 .model-option { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; background: transparent; color: var(--ink); font-weight: 400; text-align: left; white-space: normal; }
 .model-option:hover, .model-option:focus-visible { background: var(--accent-soft); }
 .model-option.current { color: var(--accent); font-weight: 700; }
 .check { color: var(--accent); }
-.connect { display: grid; gap: 6px; padding: 0 8px 4px; }
-.connect input { height: 34px; }
-.connect button { min-height: 34px; padding-inline: 12px; }
 .link { border: 0; background: transparent; padding: 0; min-height: 0; color: var(--accent); font-weight: 400; font-size: .85rem; text-decoration: underline; justify-self: start; }
 .link:hover { background: transparent; border: 0; color: var(--accent-deep); }
 .link.quiet { color: var(--muted); font-size: .8rem; }
 .link.quiet:hover { color: var(--error); }
-.menu-note, .note { font-size: .78rem; color: var(--muted); line-height: 1.35; }
-.menu-note code { font-size: .9em; }
+.note { font-size: .78rem; color: var(--muted); line-height: 1.35; }
 .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 1px 8px; font-size: .72rem; font-weight: 700; background: var(--card); color: var(--muted); }
-.chip.ok { background: var(--ok-soft); color: var(--ok); }
 .chip.warn { background: var(--warn-soft); color: var(--ink); }
+#providers-dialog { width: min(440px, 92vw); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+#providers-dialog[open] { display: grid; gap: 12px; }
+#providers-dialog::backdrop { background: rgb(22 18 39 / 35%); }
 .login { border-radius: 10px; padding: 14px; background: var(--accent-soft); display: grid; gap: 12px; }
 .login h3 { color: var(--accent-deep); }
 .login ul { margin: 0; padding-left: 1.2em; font-size: .85rem; display: grid; gap: 6px; overflow-wrap: anywhere; }

@@ -112,18 +112,7 @@
               <div id="model-menu" class="menu" role="dialog" aria-label="Elegir modelo" hidden>
                 <input type="search" id="model-search" placeholder="Buscar modelo o proveedor…" autocomplete="off" aria-label="Buscar modelo">
                 <div id="model-list" class="model-list"></div>
-                <div id="login-panel" class="login" hidden aria-live="polite">
-                  <h3 id="login-title"></h3>
-                  <ul id="login-events"></ul>
-                  <div id="login-answer" hidden>
-                    <label for="login-value" id="login-question"></label>
-                    <div class="inline"><input id="login-value" autocomplete="off"><select id="login-options" hidden></select><button type="button" id="login-send">Enviar</button></div>
-                  </div>
-                  <div class="inline"><button type="button" id="login-cancel">Cancelar</button><button type="button" id="login-close" hidden>Listo</button></div>
-                  <p class="feedback" role="status"></p>
-                </div>
-                <p class="feedback" id="menu-feedback" role="status"></p>
-                <p class="menu-note">Las credenciales se guardan en <code>DATA_DIR/credenciales.json</code>, fuera del repositorio y del estado durable.</p>
+                <button id="manage-providers" type="button">Conectar proveedor</button>
               </div>
             </div>
             <label class="compact" title="0 es la más urgente y 100 la menos">Prioridad<input name="priority" id="priority" type="number" max="100" min="0" step="1" value="100" required></label>
@@ -147,6 +136,29 @@
           <p class="feedback" role="status"></p>
           <p class="hint"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> lanza · prioridad de 0 (la más urgente) a 100 · los pasos son el máximo: un agente real termina antes si responde.</p>
         </form>
+        <dialog id="providers-dialog" aria-labelledby="providers-title">
+          <h3 id="providers-title">Proveedores de modelos</h3>
+          <label>Proveedor <select id="provider-select"></select></label>
+          <p id="provider-status"></p>
+          <form id="provider-key" class="inline">
+            <label>API key <input type="password" required autocomplete="off"></label>
+            <button>Guardar</button>
+          </form>
+          <button type="button" id="provider-login">Iniciar sesión con la suscripción</button>
+          <button type="button" id="provider-logout">Desconectar</button>
+          <div id="login-panel" class="login" hidden aria-live="polite">
+            <h3 id="login-title"></h3>
+            <ul id="login-events"></ul>
+            <div id="login-answer" hidden>
+              <label for="login-value" id="login-question"></label>
+              <div class="inline"><input id="login-value" autocomplete="off"><select id="login-options" hidden></select><button type="button" id="login-send">Enviar</button></div>
+            </div>
+            <div class="inline"><button type="button" id="login-cancel">Cancelar</button><button type="button" id="login-close" hidden>Listo</button></div>
+            <p class="feedback" role="status"></p>
+          </div>
+          <p id="menu-feedback" class="feedback" role="status"></p>
+          <button type="button" id="providers-close">Cerrar</button>
+        </dialog>
       </section>
 
       <section class="card queue-card" aria-labelledby="queue-title">

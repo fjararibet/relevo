@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-362c4a23.js";
+            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-2a2c8d87.js"></script>
+        <script src="toc-d4f63ea3.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -181,22 +181,22 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
-<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y el runner guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
+<p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
-<p>Guarda el <a href="scheduler.html#runner-de-la-aplicación">runner de ejemplo</a> como <code>mi-runner.ts</code> en la raíz del repositorio. Este ejemplo devuelve la entrada y funciona sin credenciales. Con Node.js 24.12 o posterior, inicia el servicio:</p>
+<p>Con Node.js 24.12 o posterior, inicia el servicio. El ejemplo usa un modelo local que devuelve el texto recibido y funciona sin credenciales.</p>
 <pre><code class="language-sh">npm ci
-RUNNER_MODULE=./mi-runner.ts npm start
+npm start
 </code></pre>
 <p>Desde otra terminal, envía la entrada y la definición del agente:</p>
 <pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"input":"Hola","agent":{"model":"eco-local","instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
+  -d '{"input":"Hola","agent":{"model":{"provider":"sim","modelId":"echo"},"instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 </code></pre>
-<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Consulta la ruta de la cabecera <code>Location</code> con <code>GET</code>. Cuando el runner informe que terminó, verás <code>"status":"finished"</code> y <code>"output":"Hola"</code>. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
+<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Consulta la ruta de la cabecera <code>Location</code> con <code>GET</code>. Cuando termine la ejecución, verás <code>"status":"finished"</code> y <code>"output":"Hola"</code>. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
 <h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
-<p>Tu aplicación define el agente y ejecuta cada turno hasta un punto seguro. El scheduler conserva la solicitud, concede los turnos y registra el resultado. Consulta el <a href="scheduler.html">contrato del runner</a> y la <a href="api.html">referencia HTTP</a>.</p>
+<p>Tu aplicación envía la definición del agente en cada solicitud. El scheduler concede los turnos y Pi Durable llama al modelo, ejecuta las herramientas y guarda el progreso en el mismo proceso. Consulta la <a href="scheduler.html">guía de ejecución</a> y la <a href="api.html">referencia HTTP</a>.</p>
 <h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
-<p>El límite de cupos controla cuántos pasos pueden estar activos a la vez. Cada ejecución tiene una prioridad de 0 a 100, donde 0 es la más urgente. El scheduler no conoce otra clase de urgencia.</p>
+<p>El límite de cupos controla cuántas ejecuciones pueden estar activas a la vez. Cada ejecución tiene una prioridad de 0 a 100, donde 0 es la más urgente. El scheduler no conoce otra clase de urgencia.</p>
 <p>La política de scheduling decide cómo se reparten los cupos. Es global por instalación y se edita desde el panel o por HTTP. Combina cinco decisiones: el reparto entre prioridades, el desempate dentro de una prioridad, la preempción, el lugar al que vuelve quien cede y las reservas. Por defecto, lo más urgente desplaza en el siguiente punto seguro y la ejecución desplazada vuelve a su lugar original.</p>
 <pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/policy
 </code></pre>
@@ -210,12 +210,11 @@ RUNNER_MODULE=./mi-runner.ts npm start
 <tbody>
 <tr><td><code>PORT</code></td><td>Puerto HTTP. Por defecto, 3000.</td></tr>
 <tr><td><code>DATA_DIR</code></td><td>Directorio de persistencia. Por defecto, <code>./data</code>. Usa una instancia por directorio.</td></tr>
-<tr><td><code>RUNNER_MODULE</code></td><td>Ruta al módulo de ejecución de la aplicación. Exporta un runner por defecto.</td></tr>
 </tbody>
 </table>
 </div>
 <p>El proceso escucha en <code>0.0.0.0</code>. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
-<p>Conserva <code>queue.sqlite</code> y el almacenamiento durable del runner para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
+<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
 
                     </main>
 
