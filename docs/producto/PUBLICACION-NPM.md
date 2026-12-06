@@ -1,6 +1,6 @@
 # Plan: publicar Relevo en npm
 
-**Estado:** propuesta. Hay dos frentes independientes, cada uno con su paquete, su tag y su workflow de GitHub Actions.
+**Estado:** propuesta. Hay dos frentes independientes, cada uno con su paquete y su workflow de GitHub Actions.
 
 | Frente | Paquete npm | Directorio | Para quién | Depende de |
 | --- | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ Revisado en el registro de npm el 2026-12-06:
 - **Paquetes (decidido):** `relevo-pi` para la extensión y `relevo-ai` para el paquete genérico, ambos sin scope. Están libres y no hay que crear una organización.
 - **Comando:** `relevo-ai`, no `relevo`. Así no choca con el comando del otro paquete `relevo` si alguien instala ambos de forma global.
 - **Raíz del repo:** `redesigned-waffle` pasa a `relevo-server` y sigue con `private: true`. El nombre aparece en `package.json` y en `package-lock.json`.
-- **Tags:** `pi-v<versión>` publica la extensión y `client-v<versión>` publica el paquete genérico. Cada paquete versiona por separado.
+- **Versiones:** cada paquete versiona por separado. Publicar una versión nueva consiste en subir `version` en su `package.json`, agregar la entrada al CHANGELOG y llegar a `main`.
 
 ## Publicación común a ambos frentes
 
@@ -32,6 +32,8 @@ Se usa Trusted Publishing (OIDC): GitHub Actions publica sin token guardado y np
 2. Hacer a mano el primer `npm publish --access public` de cada paquete. npm solo deja configurar un publicador de confianza en un paquete que ya existe.
 3. En npmjs.com → paquete → Settings → Trusted Publisher → GitHub Actions: owner `fjararibet`, repositorio `relevo` y el archivo de workflow correspondiente (`publish-pi.yml` o `publish-client.yml`).
 4. En el `package.json` de cada paquete, `repository.url` debe ser `git+https://github.com/fjararibet/relevo.git`. Sin eso, npm rechaza la publicación por OIDC.
+
+**Cuándo publica cada workflow.** Al hacer push a `main` que cambie el `package.json` del paquete (también se puede lanzar a mano desde la pestaña Actions). Primero consulta npm: si esa versión ya existe, termina sin publicar. Así, un cambio en `package.json` que no toque la versión no falla, y no hacen falta tags.
 
 Alternativa sin OIDC: un token granular de npm como secret `NPM_TOKEN` y `env: NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}` en el paso de publicación.
 
@@ -58,34 +60,7 @@ Alternativa sin OIDC: un token granular de npm como secret `NPM_TOKEN` y `env: N
 - Pi muestra `CHANGELOG.md` tras cada actualización si tiene encabezados `## [0.1.0]`.
 - Cuando exista la API de cupos, el adaptador de turnos de Pi va en esta misma extensión y usa `relevo-ai` como `dependency`. Se puede porque el cliente no tiene dependencias y no arrastra paquetes del host.
 
-`.github/workflows/publish-pi.yml`:
-
-```yaml
-name: Publicar relevo-pi
-on:
-  push:
-    tags: ["pi-v*"]
-
-permissions:
-  contents: read
-  id-token: write
-
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: extensions
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@latest
-      - run: test "pi-v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-      - run: npm publish --access public
-```
+`.github/workflows/publish-pi.yml` publica desde `extensions/` según la regla común descrita arriba.
 
 Instalación para usuarios: `pi install npm:relevo-pi`. En el README, esa línea reemplaza a `pi install ./extensions`, que se mantiene para desarrollo.
 
@@ -128,7 +103,7 @@ packages/client/
 
 Para compartir el `typescript` de la raíz y que `npm run check` también revise este paquete, se agrega `"workspaces": ["packages/*"]` al `package.json` de la raíz. `extensions/` queda fuera del workspace porque Pi lo instala por su cuenta.
 
-`.github/workflows/publish-client.yml`: igual que el de Pi, con `tags: ["client-v*"]`, `working-directory: packages/client`, `npm ci` en la raíz antes de publicar y la comprobación `client-v<versión>`. `prepublishOnly` compila.
+`.github/workflows/publish-client.yml`: igual que el de Pi, desde `packages/client/` y con `npm ci` en la raíz antes de publicar. `prepublishOnly` compila.
 
 ## Orden propuesto
 

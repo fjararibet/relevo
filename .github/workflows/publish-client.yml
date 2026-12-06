@@ -1,11 +1,18 @@
 name: Publicar relevo-ai
+# Publica cuando cambia la versión en packages/client/package.json y esa versión aún no está en npm.
 on:
   push:
-    tags: ["client-v*"]
+    branches: [main]
+    paths: ["packages/client/package.json"]
+  workflow_dispatch:
 
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: publicar-relevo-ai
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -20,8 +27,19 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
-      - run: npm ci
+      - name: Comprobar si la versión ya está publicada
+        id: version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "relevo-ai@$version" version >/dev/null 2>&1; then
+            echo "relevo-ai@$version ya está en npm; no hay nada que publicar."
+            echo "publicar=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publicar=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.publicar == 'true'
+        run: npm ci
         working-directory: .
-      - name: Comprobar que el tag coincide con la versión
-        run: test "client-v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-      - run: npm publish --access public
+      - if: steps.version.outputs.publicar == 'true'
+        run: npm publish --access public
