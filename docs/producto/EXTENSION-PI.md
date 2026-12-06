@@ -6,8 +6,9 @@
 
 Cada terminal con la extensión solicita permiso al mismo scheduler antes de cada turno. Al activar eco desde cualquiera de ellas, el servicio aplica el techo al conjunto de sesiones, incluidas las que se abran después. Los turnos que ya comenzaron conservan el permiso hasta su punto seguro.
 
-- `/scheduler eco` activa un techo temporal de un cupo.
-- `/scheduler eco 2` fija el techo temporal en dos cupos compartidos. La capacidad normal y la presión de recursos pueden reducir aún más la concurrencia.
+- `/scheduler eco` abre un slider de **turnos simultáneos** dentro de Pi. Las flechas izquierda y derecha recorren valores enteros desde 1 hasta el máximo normal configurado. La posición inicial es el techo eco vigente, o 1 si se entra desde modo normal. El valor elegido aparece en cifras junto al control.
+- **Enter** aplica el valor al scheduler compartido y muestra el techo confirmado. **Esc** cierra el control y conserva la configuración vigente. Si el máximo normal es cero, mostrar «Scheduler en pausa» y mantener la pausa.
+- `/scheduler eco 2` es el atajo para aplicar dos cupos compartidos directamente. La capacidad normal y la presión de recursos pueden reducir aún más la concurrencia.
 - `/scheduler estado` muestra el techo solicitado, los cupos efectivos y los ocupados.
 - `/scheduler normal` retira el techo temporal.
 
@@ -16,7 +17,8 @@ Cada terminal con la extensión solicita permiso al mismo scheduler antes de cad
 | Historia | Cómo la validamos |
 | --- | --- |
 | **Abrir Pi como siempre.** Como desarrolladora, quiero que cada terminal nueva use el scheduler automáticamente para compartir los recursos de mi PC. | Tras una instalación global, abrir Pi en tres directorios distintos. Cada sesión muestra si está conectada y solicita un cupo al mismo servicio antes de trabajar. Enviar un prompt normal basta para participar. |
-| **Hacer espacio para Meet.** Como persona que entra a una reunión, quiero escribir `/scheduler eco` una vez para reducir la concurrencia de todas las sesiones. | Con tres turnos activos, activar el modo desde una terminal. Los turnos en curso llegan a su punto seguro. Una vez liberados, avanza como máximo uno a la vez. Un límite efectivo de cero por presión de recursos sigue teniendo precedencia. Activar el modo dos veces produce el mismo resultado. |
+| **Hacer espacio para Meet.** Como persona que entra a una reunión, quiero escribir `/scheduler eco` una vez para reducir la concurrencia de todas las sesiones. | Con tres turnos activos, abrir el slider, elegir un cupo y confirmar desde una terminal. Los turnos en curso llegan a su punto seguro. Una vez liberados, avanza como máximo uno a la vez. Un límite efectivo de cero por presión de recursos sigue teniendo precedencia. Activar el modo dos veces produce el mismo resultado. |
+| **Ajustar el esfuerzo visualmente.** Quiero elegir cuántos turnos pueden avanzar sin recordar un argumento numérico. | Con cuatro cupos normales, mover el slider a dos y pulsar Esc conserva el modo anterior. Repetir y pulsar Enter muestra un techo de dos en otra terminal. |
 | **Entender por qué sigue ocupada la máquina.** Como usuaria, quiero consultar `/scheduler estado` para saber si aún hay trabajos terminando. | Desde otra terminal se ve el mismo modo, el límite efectivo y cuántos turnos están en curso o esperando. Mientras termina una herramienta larga, el estado refleja su cupo ocupado. |
 | **Volver al trabajo.** Al terminar Meet, quiero ejecutar `/scheduler normal` desde cualquier terminal para recuperar la capacidad habitual. | Cerrar la terminal que activó el modo y desactivarlo desde otra. Se retira el techo temporal y se respetan los límites normales vigentes. Las sesiones que siguen abiertas conservan su historial y continúan sus turnos pendientes. |
 | **Recuperar un cupo después de un cierre.** Como usuaria, quiero cerrar una terminal sin dejar bloqueadas las demás. | Cancelar una sesión que espera retira su solicitud. El cierre de una sesión activa permite recuperar el cupo cuando cesa su trabajo. Una reconexión o una liberación repetida nunca concede dos turnos por la misma solicitud. |
@@ -30,7 +32,7 @@ Cada terminal con la extensión solicita permiso al mismo scheduler antes de cad
 
 ## Guion de la demo
 
-Abrir tres terminales con tareas de varios turnos que hagan trabajo local de CPU en tramos cortos. Observar los cupos y la CPU del equipo. Activar `/scheduler eco` mientras las tres trabajan y consultar el estado desde otra terminal. Mostrar cómo baja la concurrencia al terminar los turnos activos. Ejecutar `/scheduler normal` y mostrar que esas mismas sesiones vuelven a progresar.
+Abrir tres terminales con tareas de varios turnos que hagan trabajo local de CPU en tramos cortos. Observar los cupos y la CPU del equipo. Abrir `/scheduler eco` mientras las tres trabajan, mover el slider a un cupo, confirmar y consultar el estado desde otra terminal. Mostrar cómo baja la concurrencia al terminar los turnos activos. Ejecutar `/scheduler normal` y mostrar que esas mismas sesiones vuelven a progresar.
 
 Un cupo corresponde a un turno de Pi. Dentro del turno puede haber varias herramientas en paralelo. Un comando largo retrasa la cesión y una sesión en espera puede conservar memoria. La demo debe medir cuánto tarda en bajar la carga en el PC elegido. Los procesos iniciados fuera de Pi quedan fuera del alcance de esta integración.
 
