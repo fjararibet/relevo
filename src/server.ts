@@ -31,7 +31,7 @@ await mkdir(directory, {recursive:true});
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
 const observeHost = createHostMonitor();
 let demo:ReturnType<typeof scenarios>|undefined;
-const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state(),canResetDemo:true}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
+const state = () => ({...scheduler.snapshot(), host: observeHost(), ...(demo?{demoScene:demo.state(),canResetDemo:true,demoStepMs}:{}), sdkDemo:{packages:sdkPackages,scopes:sdkScopes}});
 // Quien mira el estado se entera de cada cambio sin preguntar. El scheduler y las credenciales se crean después.
 const avisos: Avisos = new Avisos({state, host: () => ({host: observeHost(), resources: scheduler.resources()})});
 const ended = new Set(['finished', 'failed', 'cancelled']);
@@ -64,7 +64,7 @@ const adapter = await PiDurableAdapter.open({path:join(directory, 'pi.sqlite'), 
 const ownTools = [{name: 'anotar', description: 'Registra un avance intermedio del trabajo.', source: 'scheduler'}];
 const runtime = new PiDurableRuntime(adapter);
 const scheduler: Scheduler = new Scheduler(join(directory, 'queue.sqlite'), 2, runtime,
-  {retentionMs: retentionDays * 86_400_000, onChange: () => {avisos.changed();demo?.schedule()}, onPurge: ids => {
+  {resourceSampleMs: process.env.SAMPLE_FLEET === '1' ? 500 : undefined, retentionMs: retentionDays * 86_400_000, onChange: () => {avisos.changed();demo?.schedule()}, onPurge: ids => {
     // La carpeta de trabajo se va con la ejecución. Su conversación queda en pi.sqlite: Pi Durable no ofrece cómo borrarla.
     for (const id of ids) void rm(join(workspaces, id), {recursive: true, force: true}).catch(error => console.error('Carpeta de trabajo', id, error));
   }});
