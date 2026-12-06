@@ -306,8 +306,8 @@ main {max-width:1440px}
         <form id="resources-form" hidden>
           <div class="limitSliders">
             <div><label for="slots-target">Máximo de cupos</label><output for="slots-target" id="slots-readout"></output>
-              <input id="slots-target" name="maxSlots" type="range" min="0" max="64" step="1" aria-describedby="slots-help">
-              <small id="slots-help">Con 0 se pausa la admisión de nuevos pasos.</small></div>
+              <input id="slots-target" name="maxSlots" type="range" min="1" max="10" step="1" aria-describedby="slots-help">
+              <small id="slots-help">De 1 a 10 cupos simultáneos.</small></div>
             <div><label for="cpu-target">Objetivo de CPU</label><output for="cpu-target" id="cpu-readout"></output>
               <input id="cpu-target" name="targetCpuPercent" type="range" min="1" max="101" step="1" aria-describedby="cpu-help">
               <small id="cpu-help">Del 1 al 100 %. Al extremo derecho se desactiva.</small></div>
@@ -450,11 +450,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (i >= 0) selectGroup(i);
   }, true);
   const editor = PolicyEditor.create(forms.policy.form, { onEdit: () => markEdited(forms.policy) });
+  let slotsEdited = false;
   function showTarget(){
     const fields = forms.resources.form.elements;
     const ram = Number(fields.minAvailableMemoryMiB.value);
+    const slots = slotsEdited ? Number(fields.maxSlots.value) : snap?.resources.maxSlots ?? Number(fields.maxSlots.value);
     const labels = {
-      slots: fields.maxSlots.value + (fields.maxSlots.value === "1" ? " cupo" : " cupos"),
+      slots: slots + (slots === 1 ? " cupo" : " cupos"),
       cpu: fields.targetCpuPercent.value === "101" ? "Sin objetivo" : fields.targetCpuPercent.value + " %",
       ram: ram === 0 ? "Sin objetivo" : ram % 1024 === 0 ? num(ram / 1024) + " GiB" : num(ram) + " MiB",
     };
@@ -463,7 +465,7 @@ document.addEventListener("DOMContentLoaded", () => {
       $(key + "-target").setAttribute("aria-valuetext", label);
     }
   }
-  forms.resources.form.addEventListener("input", () => { showTarget(); markEdited(forms.resources); });
+  forms.resources.form.addEventListener("input", ev => { if (ev.target.name === "maxSlots") slotsEdited = true; showTarget(); markEdited(forms.resources); });
 
   if (location.port === "3019") $("eyebrow").textContent = "Flota de ejemplo · Datos ficticios";
 
@@ -541,8 +543,8 @@ document.addEventListener("DOMContentLoaded", () => {
       minAvailableMemoryMiB: resources.minAvailableMemoryMiB ?? 0,
     };
     if (!forms.resources.edited) {
+      slotsEdited = false;
       $("ram-target").max = Math.max(1, Math.round(host?.totalMemoryMiB || 16384), values.minAvailableMemoryMiB);
-      $("slots-target").max = Math.max(64, values.maxSlots);
     }
     if (!forms.resources.edited && changed("resources", values)) {
       for (const [name, value] of Object.entries(values)) forms.resources.form.elements[name].value = value;
@@ -681,7 +683,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Omitir un objetivo lo desactiva y omitir `minSlots` lo deja en 0: se envían siempre los cuatro valores vigentes.
   bindForm("resources", "/api/resources", () => {
     const fields = forms.resources.form.elements;
-    const data = { maxSlots: Number(fields.maxSlots.value), minSlots: Number(fields.minSlots.value) };
+    const data = { maxSlots: slotsEdited ? Number(fields.maxSlots.value) : snap.resources.maxSlots, minSlots: Number(fields.minSlots.value) };
     if (fields.targetCpuPercent.value !== "101") data.targetCpuPercent = Number(fields.targetCpuPercent.value);
     if (Number(fields.minAvailableMemoryMiB.value) > 0) data.minAvailableMemoryMiB = Number(fields.minAvailableMemoryMiB.value);
     return data;

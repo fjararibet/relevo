@@ -13,11 +13,11 @@ El deck tiene cinco escenas y casi no tiene texto: lo que explica son las animac
 
 Se cuenta en primera persona, como empresa:
 
-> **En mi empresa tenemos un servidor, y está lleno de agentes. Para lanzar más —o para atender algo urgente— hoy hay que escalarlo verticalmente, matar agentes o esperar. Eso es lo que queremos cambiar.**
+> **En mi empresa los agentes acaparan los recursos. Para lanzar más —o para atender algo urgente— hoy hay que escalar verticalmente, matar agentes o esperar. Eso es lo que queremos cambiar.**
 
 Y la idea en una frase:
 
-> **Hicimos Relevo para que una empresa con un servidor lleno de agentes pueda atender lo urgente en segundos, sin escalar la máquina, sin matar a ninguno y sin esperar a que terminen.**
+> **Hicimos Relevo para que una empresa con sus recursos acaparados por agentes pueda atender lo urgente en segundos, sin escalar la máquina, sin matar a ninguno y sin esperar a que terminen.**
 
 ## Reparto del tiempo
 
@@ -60,9 +60,9 @@ Antes de cada juez: **T** para el reloj, tecla **1** (la portada), y el panel ya
 
 ### 3 · El problema (0:15–0:40)
 
-**En pantalla.** «Un servidor, lleno de agentes. Y llega algo urgente.» Con cada **→** aparece una de las tres salidas de hoy.
+**En pantalla.** «Los agentes acaparan recursos. Y llega algo urgente.» Con cada **→** aparece una de las tres salidas de hoy.
 
-- «En mi empresa tenemos un servidor, y está lleno de agentes que llevan horas trabajando. Llega algo urgente: se cayó pagos. Hoy hay tres salidas.»
+- «En mi empresa los agentes acaparan los recursos: llevan horas trabajando y ocupan todo. Llega algo urgente: se cayó pagos. Hoy hay tres salidas.»
 - **→** «Escalar verticalmente: pagar una máquina más grande, que casi siempre sobra. Es lo que hacemos hoy para lanzar más agentes, y es lo que queremos cambiar.»
 - **→** «Matarlos: pierdo el trabajo y los tokens que ya pagué.»
 - **→** «O lo urgente hace fila hasta que terminen.»
