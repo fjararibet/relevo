@@ -1,3 +1,4 @@
+import { access } from "node:fs/promises";
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { verThreads } from "./threads.js";
 import { coordinarTurnos } from "./turnos.js";
@@ -62,7 +63,8 @@ async function configure(ctx) {
     const choice = await panel(ctx, state);
     if (!choice) return;
     if (choice.row === fields.length + 2) {
-      await verThreads(ctx, api);
+      const history = await verThreads(ctx, api);
+      if (history) return history;
       continue;
     }
     if (choice.row === fields.length + 1) {
@@ -111,8 +113,15 @@ export default function relevo(pi) {
     async handler(args, ctx) {
       if (!ctx.hasUI) return ctx.ui.notify("Abre /relevo en una sesión interactiva.", "warning");
       try {
-        if (args.trim().toLowerCase() === "threads") await verThreads(ctx, api);
-        else await configure(ctx);
+        const history = args.trim().toLowerCase() === "threads" ? await verThreads(ctx, api) : await configure(ctx);
+        if (!history) return;
+        const paths = history.map(s => s.path);
+        const path = paths.length === 1 ? paths[0] : await ctx.ui.select("Abrir sesión de Pi", paths);
+        if (!path || path === ctx.sessionManager.getSessionFile()) return;
+        try { await access(path); }
+        catch { return ctx.ui.notify("El historial ya no está disponible en este equipo.", "warning"); }
+        const result = await ctx.switchSession(path);
+        if (result.cancelled) ctx.ui.notify("Cambio de sesión cancelado.", "info");
       }
       catch (error) { ctx.ui.notify("Relevo: " + error.message, "error"); }
     },
