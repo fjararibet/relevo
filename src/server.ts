@@ -48,6 +48,7 @@ if (process.env.SAMPLE_FLEET === '1') {
 }
 const observeHost = createHostMonitor();
 const server = createHttp({
+  sessions: scheduler,
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
   hold: (id, pause) => scheduler.hold(id, pause),
@@ -84,6 +85,7 @@ async function stop() {
   stopping = true;
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
   // Disconnect polling clients before disposing of the scheduler they read.
+  scheduler.closeWaits();
   server.closeAllConnections();
   await closed;
   scheduler.close({abortActive:false});
