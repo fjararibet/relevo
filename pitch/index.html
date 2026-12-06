@@ -45,6 +45,54 @@
       </table>
     </section>
 
+    <section class="slide" id="round-robin" aria-labelledby="titulo-round-robin">
+      <p class="eyebrow">Scheduling apropiativo</p>
+      <h2 id="titulo-round-robin">Round Robin</h2>
+      <table class="cpu-schedule">
+        <caption>Quantum de 2 ms. Al agotarlo, el agente vuelve al final de la cola si aún tiene trabajo.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Tiempo (ms)</th>
+            <th scope="col">0–2</th>
+            <th scope="col">2–4</th>
+            <th scope="col">4–6</th>
+            <th scope="col">6–8</th>
+            <th scope="col">8–10</th>
+            <th scope="col">10–12</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Agente de Ventas</th>
+            <td class="running" style="--start: 0"><span class="sr-only">CPU de 0 a 2 ms</span></td>
+            <td></td>
+            <td></td>
+            <td class="running" style="--start: 3"><span class="sr-only">CPU de 6 a 8 ms</span></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th scope="row">Agente de Soporte</th>
+            <td></td>
+            <td class="running" style="--start: 1"><span class="sr-only">CPU de 2 a 4 ms</span></td>
+            <td></td>
+            <td></td>
+            <td class="running" style="--start: 4"><span class="sr-only">CPU de 8 a 10 ms</span></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th scope="row">Agente de Finanzas</th>
+            <td></td>
+            <td></td>
+            <td class="running" style="--start: 2"><span class="sr-only">CPU de 4 a 6 ms</span></td>
+            <td></td>
+            <td></td>
+            <td class="running" style="--start: 5"><span class="sr-only">CPU de 10 a 12 ms</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
     <section class="slide demo" id="demo" aria-labelledby="titulo-demo">
       <div>
         <p class="eyebrow">Demo en vivo</p>
