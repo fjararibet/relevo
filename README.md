@@ -1,8 +1,8 @@
 # Relevo
 
-Una auditoría está procesando nueve facturas cuando alguien necesita la respuesta sobre una sola. Si ambos agentes comparten el último cupo de la máquina, ¿debe esa persona esperar a que termine toda la auditoría?
+Tienes varios agentes trabajando en tu computador y empieza una videollamada. Los agentes todavía tienen tareas pendientes, pero ahora tú necesitas CPU y memoria para entrar a la reunión.
 
-**Relevo deja pasar al agente urgente en cuanto el de fondo guarda su paso actual.** La persona recibe la respuesta y la auditoría continúa desde el lote siguiente. Un equipo puede aplicar la misma cola a sus agentes de Pi, a un script o a un comando de terminal. Proyecto del [Track 05 · Infraestructura y Dev Tools de Hack Infra Futuro 2026](https://hackinfrafuturo.cl/welcome#28).
+**Con Relevo puedes bajar el ritmo de los agentes mientras usas el equipo.** Fijas un objetivo de CPU y un mínimo de memoria disponible. Si la máquina está bajo presión, Relevo admite menos pasos a medida que los agentes guardan su avance. Al terminar la reunión, restauras los límites y los agentes continúan el trabajo pendiente. [Hack Infra Futuro 2026 · Track 05, Infraestructura y Dev Tools](https://hackinfrafuturo.cl/welcome#28)
 
 [Probar la demo](#probar-la-demo) · [Ver los resultados](#resultados) · [Integrar una aplicación](#integrar-una-aplicación)
 
@@ -10,20 +10,22 @@ Una auditoría está procesando nueve facturas cuando alguien necesita la respue
 
 ## Probar la demo
 
-Necesitas **Node.js 24.12 o posterior** y npm. La demo usa un modelo local determinista y nueve facturas ficticias. Funciona sin claves de proveedores. Desde la raíz del repositorio, inicia una instancia con su propio directorio de datos para que la demo tenga la cola libre.
+Necesitas **Node.js 24.12 o posterior** y npm. Desde la raíz del repositorio, inicia la flota de ejemplo con su propio directorio de datos. Funciona sin claves de proveedores.
 
 ```sh
 npm ci
-PORT=3018 DATA_DIR=./data/presentacion npm start
+SAMPLE_FLEET=1 PORT=3018 DATA_DIR=./data/demo-reunion npm start
 ```
 
-1. Abre la [sala de demo local](http://127.0.0.1:3018/presentar.html). En **Prioridad**, pulsa **Iniciar demostración**. La sala asigna un solo cupo y lanza una auditoría de fondo (P90) seguida de una consulta urgente (P25). Un número menor indica mayor prioridad.
-2. Sigue la línea de tiempo. La auditoría guarda un paso y cede el cupo. La consulta responde sobre la factura **F-8472**. La auditoría recupera el cupo y termina las nueve facturas. Los eventos y las respuestas provienen de las ejecuciones que acabas de lanzar.
-3. Para ver qué ocurre cuando el agente necesita a una persona, elige **Espera humana** e inicia otra demostración. La revisión deja libre el cupo y la consulta termina mientras la revisión sigue pendiente. Pulsa **Confirmar revisión y reanudar** para completarla.
+1. Abre el [monitor Ciruela](http://127.0.0.1:3018/ciruela.html), selecciona **Matriz** y pulsa **Preparar reunión** cuando la cola esté libre. Verás las tareas de ejemplo junto a las lecturas de CPU y memoria de tu computador.
+2. Fija un objetivo de CPU por debajo del uso que observas y pulsa **Aplicar límites**. Sigue los **cupos efectivos** junto a los **cupos en uso**. Si la presión se mantiene, Relevo reduce cuántos pasos pueden empezar mientras los que estaban en curso llegan a un punto seguro.
+3. Pulsa **Terminar reunión y restaurar recursos**. La matriz recupera los límites anteriores y puedes seguir las tareas pendientes hasta que terminen.
 
-La demo supone la política inicial de Relevo. Desde la misma instancia puedes inspeccionar las ejecuciones en el [monitor Ciruela](http://127.0.0.1:3018/ciruela.html). Para presentar el proyecto, abre el [pitch del repositorio](pitch/index.html) en un navegador desde tu copia local.
+Las tareas de esta demo son simuladas. Las lecturas de CPU y memoria vienen del equipo donde corre el servidor. Lo que puedes comprobar en la matriz es cómo cambia la concurrencia de los agentes. Para presentar el caso, abre el [pitch](pitch/index.html) en un navegador desde tu copia local.
 
 ## Resultados
+
+Además del control de recursos del equipo, medimos la espera de los trabajos urgentes y el costo de retomar el trabajo desplazado.
 
 | Pregunta | Condiciones | Resultado |
 | --- | --- | --- |
