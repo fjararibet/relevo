@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-17681ce8.js";
+            window.path_to_searchindex_js = "searchindex-5b616f59.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95fa41f8.js"></script>
@@ -183,10 +183,10 @@
                         <h1 id="scheduler-de-agentes"><a class="header" href="#scheduler-de-agentes">Scheduler de agentes</a></h1>
 <p>Ejecuta agentes con estado en una sola máquina. El scheduler decide quién recibe el próximo cupo y Pi Durable guarda el progreso entre turnos. Un agente que espera una señal libera su cupo para otros trabajos.</p>
 <h2 id="primeros-pasos"><a class="header" href="#primeros-pasos">Primeros pasos</a></h2>
-<p>Con Node.js 24.12 o posterior, inicia el servicio. El ejemplo usa un modelo local que devuelve el texto recibido y funciona sin credenciales.</p>
+<p>Con Node.js 22.19 o posterior, inicia el servicio. El ejemplo usa un modelo local que devuelve el texto recibido y funciona sin credenciales.</p>
 <pre><code class="language-sh">npx relevo-ai
 </code></pre>
-<p>Las bases quedan en <code>~/.relevo</code>. Desde un clon del repositorio, <code>npm ci</code> y <code>npm start</code> inician el mismo servicio con las bases en <code>./data</code>.</p>
+<p>Las bases quedan en <code>~/.relevo</code>. Desde un clon del repositorio y con Node.js 24.12 o posterior, <code>npm ci</code> y <code>npm start</code> inician el mismo servicio con las bases en <code>./data</code>.</p>
 <p>Desde otra terminal, envía la entrada y la definición del agente:</p>
 <pre><code class="language-sh">curl -i http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \

@@ -6,7 +6,7 @@ Proyecto para Hack Infra Futuro 2026, Track 05 (Infraestructura y Dev Tools). En
 
 ## Ejecutar
 
-Con Node.js 24.12 o posterior:
+Con Node.js 22.19 o posterior:
 
 ```sh
 npx relevo-ai
@@ -23,7 +23,7 @@ npm ci
 npm start
 ```
 
-Así el servidor corre directo desde `src/` y guarda las bases en `./data`. `npm run build` compila a `dist/` lo que se publica en npm.
+Con Node.js 24.12 o posterior, el servidor corre directo desde `src/` y guarda las bases en `./data`. `npm run build` compila a `dist/` lo que se publica en npm.
 
 ### Abrirlo desde otro equipo o detrás de un dominio
 
