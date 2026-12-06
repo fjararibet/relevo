@@ -33,7 +33,7 @@ Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambi
 
 Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
 
-Usa ↑↓ para elegir un ajuste y ←→ para mover el slider de cupos eco. Enter aplica el cambio y Esc descarta la selección. **Volver al modo normal** retira el techo temporal. Los límites se aplican a las ejecuciones gestionadas por el servidor. La coordinación automática de turnos de Pi está descrita en el [plan de la extensión](docs/producto/EXTENSION-PI.md).
+Usa ↑↓ para elegir un ajuste y ←→ para mover el slider de turnos simultáneos (0–64). Enter guarda el máximo compartido y Esc descarta la selección. Cero pausa las nuevas concesiones. Para adaptar la concurrencia al equipo, configura el objetivo de CPU total y la memoria disponible mínima en MiB. Un mínimo de cero cupos permite detener las nuevas concesiones bajo presión. Los límites se aplican a las ejecuciones gestionadas por el servidor. La coordinación automática de turnos de Pi está descrita en el [plan de la extensión](docs/producto/EXTENSION-PI.md).
 
 ## Agentes con modelos reales
 

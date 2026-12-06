@@ -35,7 +35,6 @@ export interface Snapshot {
   queue: { id: string, priority: number }[]
   resources: ResourceTargets & {
     maxSlots: number
-    ecoLimit: number | null
     effectiveLimit: number
     cpuPercent: number | null
     availableMemoryMiB: number | null
@@ -85,8 +84,6 @@ export class Scheduler {
   private resourceTimer?: ReturnType<typeof setInterval>
   private closed = false
 
-  private ecoLimit: number | null = null
-
   constructor(dbPath: string, initialLimit: number, runtime: PiDurableRuntime) {
     integer('initialLimit', initialLimit, 0)
     this.runtime = runtime
@@ -99,9 +96,6 @@ export class Scheduler {
         );
         CREATE TABLE IF NOT EXISTS scheduling_policy (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL, cursor INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS eco_mode (
-          singleton INTEGER PRIMARY KEY CHECK (singleton = 1), ceiling INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS resource_targets (
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL
@@ -123,8 +117,6 @@ export class Scheduler {
         CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL;
       `)
       this.sql('INSERT OR IGNORE INTO settings (singleton, capacity) VALUES (1, ?)').run(initialLimit)
-      const eco = this.sql('SELECT ceiling FROM eco_mode WHERE singleton = 1').get()
-      if (eco) this.ecoLimit = Number(eco.ceiling)
       const stored = this.sql('SELECT config FROM scheduling_policy WHERE singleton = 1').get()
       if (stored) this.policy = parsePolicy(JSON.parse(String(stored.config)))
       else this.sql('INSERT INTO scheduling_policy (singleton, config, cursor) VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
@@ -200,18 +192,6 @@ export class Scheduler {
     return { id, status, priority }
   }
 
-  private effectiveLimit(limit: number) {
-    return Math.min(this.host.effectiveLimit(limit), this.ecoLimit ?? limit)
-  }
-
-  setEcoLimit(limit: number | null) {
-    if (limit !== null) integer('ecoLimit', limit, 1, this.capacity().limit)
-    if (limit === null) this.sql('DELETE FROM eco_mode WHERE singleton = 1').run()
-    else this.sql('INSERT OR REPLACE INTO eco_mode VALUES (1, ?)').run(limit)
-    this.ecoLimit = limit
-    this.dispatch()
-  }
-
   setLimit(n: number): void {
     integer('limit', n, 0)
     this.sql('UPDATE settings SET capacity = ?').run(n)
@@ -244,10 +224,10 @@ export class Scheduler {
     if (!this.host.enabled) return
     this.resourceTimer = setInterval(() => {
       const { limit, occupied } = this.capacity()
-      const before = this.effectiveLimit(limit)
+      const before = this.host.effectiveLimit(limit)
       const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND manualHold = 0 LIMIT 1").get()
       this.host.sample(limit, occupied, queued)
-      if (this.effectiveLimit(limit) > before) this.dispatch()
+      if (this.host.effectiveLimit(limit) > before) this.dispatch()
     }, 2000)
   }
 
@@ -308,13 +288,13 @@ export class Scheduler {
 
   snapshot(): Snapshot {
     const { limit, occupied } = this.capacity()
-    const effectiveLimit = this.effectiveLimit(limit)
+    const effectiveLimit = this.host.effectiveLimit(limit)
     const order = this.queueOrder(Date.now())
     return {
       policy: this.getPolicy(), limit, occupied, available: Math.max(0, effectiveLimit - occupied),
       queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
         .all(...order.params) as unknown as Snapshot['queue'],
-      resources: { ...this.host.targets, maxSlots: limit, ecoLimit: this.ecoLimit, effectiveLimit, cpuPercent: this.host.cpuPercent,
+      resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
         availableMemoryMiB: this.host.availableMemoryMiB,
         limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
@@ -498,7 +478,7 @@ export class Scheduler {
    */
   private choose(current?: ActiveTurn): Choice | undefined {
     const { limit, occupied } = this.capacity()
-    const effectiveLimit = this.effectiveLimit(limit)
+    const effectiveLimit = this.host.effectiveLimit(limit)
     const ceiling = this.reservedCeiling(effectiveLimit, current)
     const self = current && current.priority <= ceiling ? current : undefined
     if (occupied - Number(!!current) >= effectiveLimit) {

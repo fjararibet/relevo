@@ -33,7 +33,6 @@ export interface Controls {
   /** Valida la política completa; lanza `RangeError` si no es válida. */
   setPolicy(policy: unknown): void;
   setResourceTargets(config: ResourceConfig): void;
-  setEcoLimit(limit: number | null): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
   hold(id:string,pause:boolean):boolean;
@@ -137,10 +136,6 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
           if (input.maxSlots !== undefined) integer(input.maxSlots, 'maxSlots', 0, 64);
           if (input.minSlots !== undefined) integer(input.minSlots, 'minSlots', 0, 64);
           controls.setResourceTargets(input);
-          return json(200, {ok:true});
-        }
-        if (route === '/api/eco') {
-          controls.setEcoLimit(input.limit === null ? null : integer(input.limit, 'limit', 1, 64));
           return json(200, {ok:true});
         }
         if (route === '/api/limit') {
