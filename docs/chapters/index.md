@@ -19,7 +19,13 @@ curl -i http://127.0.0.1:3000/api/runs \
   -d '{"input":"Hola","agent":{"model":{"provider":"sim","modelId":"echo"},"instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 ```
 
-La respuesta `201 Created` incluye un `id`. Consulta la ruta de la cabecera `Location` con `GET`. Cuando termine la ejecución, verás `"status":"finished"` y `"output":"Hola"`. El número de turnos que necesite una ejecución se determina sobre la marcha.
+La respuesta `201 Created` incluye un `id`. Para enterarte del resultado sin consultar una y otra vez, deja abierta la ruta de avisos de esa ejecución:
+
+```sh
+curl -sN http://127.0.0.1:3000/api/runs/<id>/events
+```
+
+Cada cambio llega como un aviso. El último trae `"status":"finished"` y `"output":"Hola"`, y el servidor cierra la conexión. La ruta de la cabecera `Location` devuelve lo mismo con un `GET` simple. El número de turnos que necesite una ejecución se determina sobre la marcha.
 
 ## Integrar una aplicación
 

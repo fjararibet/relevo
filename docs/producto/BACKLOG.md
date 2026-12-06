@@ -1,46 +1,49 @@
 # Backlog de producto
 
-Lo que le falta al producto, con la decisión tomada sobre cada punto. Revisado el 6 de diciembre de 2026 sobre el código de `main`. Lo que el producto ya hace está en [`PRODUCTO.md`](PRODUCTO.md).
+Lo que le falta al producto, con la decisión tomada sobre cada punto. Revisado el 6 de diciembre de 2026. Lo que el producto ya hace está en [`PRODUCTO.md`](PRODUCTO.md).
 
-## Por hacer
+## Pendiente
 
-| # | Qué | Por qué | Decisión |
-| --- | --- | --- | --- |
-| 1 | **Que los agentes tengan acceso a todas las herramientas.** | El servidor solo ofrece `anotar` y rechaza cualquier otra (`src/runs.ts`). Un agente así no puede hacer casi nada, y el producto pierde la gracia. | Se hace: ver [Herramientas](#herramientas). |
-| 2 | **Cancelar una ejecución** por ID, desde la interfaz y por HTTP. | Hoy solo cancela el vencimiento de un plazo. Una ejecución pausada queda para siempre y un agente que se equivoca o gasta de más no se puede parar. | Se hace. |
-| 3 | **Cambiar la prioridad de una ejecución en curso.** | La prioridad se fija al enviar. Si algo se vuelve urgente, no hay cómo adelantarlo sin perder su avance. | Se hace. |
-| 4 | **Acotar el historial.** | Nada borra ejecuciones ni eventos antiguos y `/api/state` los devuelve todos en cada consulta. Mientras más se usa, más lento se pone. | Se arregla. |
-| 5 | **Un error al recuperar no debe congelar las admisiones.** | Si la recuperación de una ejecución falla, queda «en recuperación» para siempre y el scheduler no entrega ningún cupo nuevo hasta reiniciar (`src/scheduler.ts`, `recovering`). | Se revisa y se arregla. |
-| 6 | **Avisar en vez de consultar.** El servidor avisa cuando algo cambia o cuando una ejecución termina. | Hoy la aplicación pregunta una y otra vez por `GET /api/runs/:id`, y las páginas consultan con temporizador. Es una mala práctica: gasta de más y llega tarde. | Se hace, y se corrigen las prácticas similares. |
-| 7 | **Conectar proveedores desde Ciruela, con todos los que admite Pi.** | La clave y el inicio de sesión solo existen en el panel anterior, y solo para 5 proveedores. La biblioteca de Pi trae 43. Mientras la conexión viva en el panel anterior, ese panel no se puede retirar. | Se hace, con todos los proveedores de Pi. |
-| 8 | **Ofrecer solo los modelos que la cuenta puede usar.** | Con sesión de ChatGPT el panel ofrece 42 modelos de OpenAI y el proveedor rechaza la mayoría (`model_not_in_accessible_catalog`). De ocho probados funcionaron dos: `gpt-6-luna` y `gpt-6.2-sol`. La ejecución falla en el primer paso. | Se arregla. |
-| 9 | **Ver el consumo por ejecución, en dinero.** | Sin esto, quien elige una política no sabe cuánto le cuesta. La biblioteca de Pi calcula el costo de cada respuesta con el precio del modelo usado (`calculateCost`), así que un modelo caro y uno barato se comparan bien. Con una suscripción ese costo es una equivalencia, no un cobro. | Se hace. |
-| 10 | **Botón «Drenar»** y aviso «seguro para reiniciar». | Para reiniciar o actualizar sin cortar a un agente a mitad de un paso. Hoy se hace a mano: límite en 0 y esperar a que los cupos ocupados lleguen a 0. | Se hace. |
+Lo que apareció al construir lo decidido. Ninguno tiene decisión todavía.
 
-Lugares que hoy consultan con temporizador y entran en el punto 6:
+| Qué | Por qué |
+| --- | --- |
+| **Aislar las herramientas.** | `bash`, `write` y `edit` corren en la máquina del scheduler con el usuario del servicio. La carpeta de cada ejecución no es una jaula: un comando puede leer `DATA_DIR`, donde están las credenciales. Hoy la única defensa es habilitarlas solo para agentes de confianza. Aislarlas pide un contenedor o un usuario sin permisos por ejecución. |
+| **Borrar las conversaciones antiguas.** | La retención borra las ejecuciones terminadas de `queue.sqlite`, pero su conversación sigue en `pi.sqlite`, que crece sin tope. Pi Durable 1.8.0 no ofrece cómo borrarla. |
+| **Confirmar qué proveedores admiten suscripción.** | La interfaz ofrece iniciar sesión con la cuenta solo en OpenAI, OpenRouter y Radius. En Anthropic, GitHub Copilot, Kimi, Meta y xAI pide API key: Anthropic lo prohíbe de forma expresa en herramientas de terceros y de los otros cuatro no consta que lo permitan. Conviene que el equipo confirme esos cuatro. |
+| **Probar la espera por límite de uso con un proveedor real.** | Funciona contra el proveedor falso. Con uno real no se puede provocar a voluntad. |
 
-- `ciruela.html`: el estado cada 1,2 s y el chat abierto cada 1,2 s.
-- `configuracion.html`: el estado, a intervalos.
-- `presentar.html`, cada 0,5 s, y `presentar-pi.html`, cada 1 s.
-- Cualquier aplicación que espere el resultado de `POST /api/runs`.
+## Por decidir
 
-Los puntos que cambien el esquema de la base obligan a regenerarla: el equipo decidió no escribir migraciones por ahora (`AGENTS.md`).
-
-### Herramientas
-
-**Decidido: el agente corre dentro de nuestro servidor**, como hoy con `POST /api/runs`, y el servidor le abre las herramientas. Pi Durable ya las trae: `read`, `write`, `edit` y `bash`, además de las de servidores MCP y las propias. Hoy cada herramienta se envuelve a mano para que espere su turno (`gatedTool` en `src/durable.ts`) y por eso solo existen dos; Pi ofrece un punto de control genérico, `beforeTool`, que permite controlar el turno de cualquiera sin conocerla.
-
-- Quien instala el scheduler elige qué herramientas y qué servidores MCP quedan disponibles, y cada aplicación nombra las que quiere usar.
-- `bash` y `write` actúan sobre la máquina del servidor, así que cada ejecución trabaja en una carpeta propia.
-
-La alternativa de [`EXTENSION-PI.md`](EXTENSION-PI.md), en la que el agente corre en su propio Pi y solo pide el turno, es una propuesta aparte y no reemplaza a este punto.
+| Qué | Estado |
+| --- | --- |
+| **Señales por ejecución**, más allá de `POST /api/wake`. | Sin decidir. |
 
 ## Hecho
 
+Las diez decisiones del 6 de diciembre de 2026 están construidas. El detalle de cómo se probó cada una está en [`PRODUCTO.md`](PRODUCTO.md#qué-está-comprobado).
+
+| # | Qué | Cómo quedó |
+| --- | --- | --- |
+| 1 | **Agentes con acceso a todas las herramientas.** | El agente corre dentro del servidor, y el servidor le abre las herramientas que habilitó quien instala: las de Pi Durable (`read`, `write`, `edit`, `bash`) y las de cualquier servidor MCP. Cada aplicación nombra las que usa en `agent.tools`. Cada llamada espera su turno. Guía: [`herramientas.md`](../chapters/herramientas.md). |
+| 2 | **Cancelar una ejecución** por ID. | `POST /api/runs/:id/cancel` y botón en Ciruela, con confirmación. En curso, el cupo se libera cuando cesa el paso. |
+| 3 | **Cambiar la prioridad de una ejecución en curso.** | `POST /api/runs/:id/priority` y campo en Ciruela. En cola compite desde ya; en curso rige desde su siguiente punto seguro. |
+| 4 | **Acotar el historial.** | El estado trae las ejecuciones vivas, las 200 terminadas más recientes y los 500 eventos más recientes. El resto se pagina. Las terminadas se borran a los 30 días (`RETENTION_DAYS`). |
+| 5 | **Un error al recuperar no congela las admisiones.** | La ejecución que Pi Durable no confirma conserva su cupo y se reintenta sola, con espera creciente. Las demás siguen recibiendo cupos. |
+| 6 | **Avisar en vez de consultar.** | El servidor avisa por Server-Sent Events: el estado global, cada ejecución de una aplicación y el avance de la conexión con un proveedor. Las cinco páginas dejaron de consultar con temporizador. |
+| 7 | **Conectar proveedores desde Ciruela, con todos los que admite Pi.** | Configuración → Proveedores ofrece 41 de los 43 de la biblioteca: API key, conexión por preguntas o inicio de sesión con la cuenta. Quedan fuera `openai-codex`, que la biblioteca da por reemplazado, y `typesafe`, que solo tiene modelos clasificadores. |
+| 8 | **Ofrecer solo los modelos que la cuenta puede usar.** | Se consulta el catálogo de la cuenta y se recuerdan los modelos que el proveedor rechazó. Un modelo fuera del alcance se rechaza al enviar, no en el primer paso. |
+| 9 | **Ver el consumo por ejecución, en dinero.** | Cada ejecución guarda tokens y costo en dólares en cada punto seguro. Ciruela lo muestra por ejecución y en total, y las aplicaciones lo reciben en `usage`. |
+| 10 | **Botón «Drenar»** y aviso «seguro para reiniciar». | Botón en Ciruela y `POST /api/drain`. El drenado sobrevive al reinicio y se quita con «Reanudar la entrega de pasos». |
+
+Antes de eso:
+
 | Qué | Resultado |
 | --- | --- |
-| **Probar con una cuenta y un modelo de verdad.** | Hecho el 6 de diciembre con una sesión de ChatGPT y `gpt-6-luna`. El detalle está en [`PRODUCTO.md`](PRODUCTO.md#qué-está-comprobado). Queda sin probar con un proveedor real la espera por límite de uso, porque no se puede provocar a voluntad. |
+| **Probar con una cuenta y un modelo de verdad.** | Hecho el 6 de diciembre con una sesión de ChatGPT y `gpt-6-luna`. |
 | **Retirar `REQUISITOS.md` y `DECISIONES.md`.** | Estaban desactualizados. Los reemplazan [`PRODUCTO.md`](PRODUCTO.md) y este backlog. Las respuestas para el jurado pasaron a [`IDEA.md`](IDEA.md#11-respuestas-para-el-jurado). |
+
+La alternativa de [`EXTENSION-PI.md`](EXTENSION-PI.md), en la que el agente corre en su propio Pi y solo pide el turno, es una propuesta aparte del punto 1 y no lo reemplaza.
 
 ## Decidido: no se hace
 
@@ -49,9 +52,3 @@ La alternativa de [`EXTENSION-PI.md`](EXTENSION-PI.md), en la que el agente corr
 | Proteger al trabajo de fondo de no avanzar nunca. | Queda como está. Quien usa el producto decide sus prioridades, y la política ya ofrece envejecimiento y reparto si los quiere. |
 | Poner un tope a la cola. | Se acepta sin límite. Encolar es la gracia del producto. |
 | Límites por recurso, por ejemplo una sola ejecución con la GPU. | Se descarta. No hay agentes que compitan por algo que solo uno pueda usar a la vez, aparte de CPU y memoria. |
-
-## Por decidir
-
-| Qué | Estado |
-| --- | --- |
-| **Señales por ejecución**, más allá de `POST /api/wake`. | Sin decidir. |

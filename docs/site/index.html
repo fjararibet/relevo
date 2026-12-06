@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e78318c7.js";
+            window.path_to_searchindex_js = "searchindex-dccb292a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d4f63ea3.js"></script>
+        <script src="toc-95fa41f8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -192,7 +192,10 @@ npm start
   -H 'Content-Type: application/json' \
   -d '{"input":"Hola","agent":{"model":{"provider":"sim","modelId":"echo"},"instructions":"Devuelve la entrada","tools":[],"skills":[]}}'
 </code></pre>
-<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Consulta la ruta de la cabecera <code>Location</code> con <code>GET</code>. Cuando termine la ejecución, verás <code>"status":"finished"</code> y <code>"output":"Hola"</code>. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
+<p>La respuesta <code>201 Created</code> incluye un <code>id</code>. Para enterarte del resultado sin consultar una y otra vez, deja abierta la ruta de avisos de esa ejecución:</p>
+<pre><code class="language-sh">curl -sN http://127.0.0.1:3000/api/runs/&lt;id&gt;/events
+</code></pre>
+<p>Cada cambio llega como un aviso. El último trae <code>"status":"finished"</code> y <code>"output":"Hola"</code>, y el servidor cierra la conexión. La ruta de la cabecera <code>Location</code> devuelve lo mismo con un <code>GET</code> simple. El número de turnos que necesite una ejecución se determina sobre la marcha.</p>
 <h2 id="integrar-una-aplicación"><a class="header" href="#integrar-una-aplicación">Integrar una aplicación</a></h2>
 <p>Tu aplicación envía la definición del agente en cada solicitud. El scheduler concede los turnos y Pi Durable llama al modelo, ejecuta las herramientas y guarda el progreso en el mismo proceso. Consulta la <a href="scheduler.html">guía de ejecución</a> y la <a href="api.html">referencia HTTP</a>.</p>
 <h2 id="ajustar-el-scheduler"><a class="header" href="#ajustar-el-scheduler">Ajustar el scheduler</a></h2>
@@ -210,11 +213,13 @@ npm start
 <tbody>
 <tr><td><code>PORT</code></td><td>Puerto HTTP. Por defecto, 3000.</td></tr>
 <tr><td><code>DATA_DIR</code></td><td>Directorio de persistencia. Por defecto, <code>./data</code>. Usa una instancia por directorio.</td></tr>
+<tr><td><code>RETENTION_DAYS</code></td><td>Días que se conservan las ejecuciones terminadas y sus eventos. Por defecto, 30. Con <code>0</code> no se borra nada. Ver <a href="api.html#retención">Retención</a>.</td></tr>
 </tbody>
 </table>
 </div>
 <p>El proceso escucha en <code>127.0.0.1</code>: solo responde en la misma máquina. La API permite modificar la configuración del scheduler. Para abrirla a la red o publicarla detrás de un dominio, ver <a href="api.html#acceso">Acceso</a>. La documentación estática puede alojarse por separado.</p>
-<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
+<p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos. Ver <a href="scheduler.html#recuperación">Recuperación</a>.</p>
+<p>Para reiniciar sin cortar un paso a medias, activa antes el <a href="api.html#drenar-antes-de-reiniciar">drenado</a> y espera a que el estado global indique <code>safeToRestart</code>.</p>
 
                     </main>
 

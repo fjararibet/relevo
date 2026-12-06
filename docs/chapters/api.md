@@ -26,8 +26,10 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 
 | Método y ruta | Respuesta o acción |
 | --- | --- |
-| `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. Si el ID no identifica una ejecución de aplicación, devuelve 404. |
+| `GET /api/runs/:id` | Devuelve `id`, `status` y `priority` de una ejecución de aplicación. `finished` incluye `output` JSON y `failed` incluye `error`. Con un modelo real incluye `usage`, su [consumo](#consumo) acumulado. Si el ID no identifica una ejecución de aplicación, devuelve 404. |
+| `GET /api/runs/:id/events` | [Avisa](#avisos-en-vez-de-consultas) cada cambio de esa ejecución, hasta que termina. |
 | `GET /api/state` | [Estado global](#estado-global) del scheduler. |
+| `GET /api/stream` | [Avisa](#avisos-en-vez-de-consultas) cada cambio del estado global. |
 | `GET /api/tools` | [Herramientas disponibles](herramientas.md#elegirlas-en-cada-ejecución) para los agentes y estado de los servidores MCP. |
 | `POST /api/wake` | Recibe `{"id":"…"}`. Devuelve `{"ok":true}` si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409. |
 | `POST /api/runs/:id/pause` | Pausa manual, con cuerpo `{}`. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó. |
@@ -38,6 +40,50 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 | `POST /api/runs/:id/chat` | Envía una indicación al agente: `{"text":"…","key":"…"}`. `key` identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve `202`, o 409 si la ejecución no admite indicaciones. |
 
 Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cancelled` y `failed`. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo o al cancelar durante un paso activo, se retiene el cupo hasta que cese la actividad.
+
+## Avisos en vez de consultas
+
+El servidor avisa cuando algo cambia, por [Server-Sent Events](https://developer.mozilla.org/es/docs/Web/API/Server-sent_events). No hace falta consultar con temporizador. Cada aviso trae el registro completo, así que perder uno no deja al cliente con datos a medias.
+
+| Ruta | Evento | Contenido |
+| --- | --- | --- |
+| `GET /api/runs/:id/events` | `run` | Lo mismo que `GET /api/runs/:id`. Llega al conectar y con cada cambio: estado, prioridad o consumo. El servidor cierra la conexión cuando la ejecución termina. Devuelve 404 si el ID no identifica una ejecución de aplicación. |
+| `GET /api/stream` | `state` | Lo mismo que `GET /api/state`. Llega al conectar y con cada cambio. Los cambios seguidos se juntan: sale como mucho un aviso cada 250 ms. |
+| `GET /api/stream` | `host` | `{"host":{…},"resources":{…}}`, cada 2 segundos: las lecturas de la máquina, que cambian aunque ninguna ejecución cambie. Reemplazan a los campos del mismo nombre del último `state`. |
+| `GET /api/credentials/login/events` | `login` | Lo mismo que `GET /api/credentials/login`, con cada avance de la conexión con un proveedor. El servidor cierra cuando la conexión termina. |
+
+Para esperar el resultado de una ejecución desde una aplicación:
+
+```sh
+curl -sN http://127.0.0.1:3000/api/runs/<id>/events
+```
+
+```text
+event: run
+data: {"id":"7a21…","priority":25,"status":"queued"}
+
+event: run
+data: {"id":"7a21…","priority":25,"usage":{"input":200,"output":40,"cacheRead":0,"cacheWrite":0,"cost":0.0027},"status":"running"}
+
+event: run
+data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"Hola"}
+```
+
+En un navegador, `new EventSource('/api/stream')` y un `addEventListener('state', …)` bastan: el navegador reconecta solo. Cuando el servidor cierra una conexión porque el registro terminó, cierra también el `EventSource` para que no reconecte. Las páginas del propio servicio usan [`public/estado.js`](https://github.com/fjararibet/redesigned-waffle/blob/main/public/estado.js).
+
+Estas rutas pasan por el mismo [control de acceso](#acceso) que el resto. Si alguna ejecución de la que esperas avisos puede haber terminado antes de conectar, no pasa nada: el primer aviso trae el registro vigente.
+
+### Consumo
+
+`usage` acumula lo que la ejecución ha gastado en el modelo, incluidos los intentos fallidos. Se actualiza en cada punto seguro.
+
+| Campo | Contenido |
+| --- | --- |
+| `input`, `output` | Tokens de entrada y de salida. |
+| `cacheRead`, `cacheWrite` | Tokens leídos de la caché del proveedor y escritos en ella. |
+| `cost` | Dólares. Es el costo que informa el proveedor o, si no lo informa, el precio de lista del modelo usado. Con una suscripción es una equivalencia, no un cobro. |
+
+Los agentes simulados no tienen consumo: el campo no aparece en `GET /api/runs/:id` y vale `null` en el estado global.
 
 ## Cancelar y cambiar la prioridad
 
@@ -94,8 +140,9 @@ Si la prioridad cambia, queda el evento `priority_changed` con `detail`: `{"from
 | `unconfirmed` | Ejecuciones que conservan su cupo porque Pi Durable aún no confirma su paso. Cada elemento tiene `id`, `attempts` y `retryAt`, la hora del próximo reintento en milisegundos Unix. Ver [Recuperación](scheduler.md#recuperación). |
 | `queue` | Lista de `{ "id", "priority" }` con las ejecuciones en cola, ordenadas según la política. |
 | `resources` | Objetivos de la máquina, `maxSlots`, `effectiveLimit`, `cpuPercent`, `availableMemoryMiB` y `limitedBy`. Ver [objetivos de CPU y memoria](politicas-de-scheduling.md#estado). |
+| `cost` | Dólares gastados en modelos por todas las ejecuciones que el historial conserva, también las que `runs` no trae. Ver [Consumo](#consumo). |
 | `events` | Los 500 eventos más recientes, ordenados por `seq`. Cada evento tiene `seq`, `id`, `type`, `step`, `time` en milisegundos Unix y `detail`. |
-| `runs` | Todas las ejecuciones no terminadas y las 200 terminadas más recientes, ordenadas por `seq`. Cada una tiene `seq`, `id`, `status`, `priority`, `step`, `kind`, `model`, `title`, `manualHold`, `cancelReason` y `endedAt`. |
+| `runs` | Todas las ejecuciones no terminadas y las 200 terminadas más recientes, ordenadas por `seq`. Cada una tiene `seq`, `id`, `status`, `priority`, `step`, `kind`, `model`, `title`, `manualHold`, `cancelReason`, `endedAt` y `usage`, su [consumo](#consumo) o `null`. |
 | `history` | Lo que quedó fuera: `runs.omitted` y `events.omitted` cuentan las ejecuciones terminadas y los eventos que no vienen en esta respuesta. `runs.before` y `events.before` son los cursores para pedirlos al [historial](#historial). Valen `null` si no quedó nada fuera. |
 | `host` | Lecturas de la máquina, aunque no haya objetivos: `cpuPercent`, `availableMemoryMiB`, `totalMemoryMiB`, `memorySource`, el consumo del propio proceso (`processCpuPercent`, `processRssMiB`) y el resto por diferencia (`otherCpuPercent`, `otherMemoryMiB`). |
 
@@ -257,6 +304,7 @@ Las credenciales de los proveedores se gestionan desde Configuración, en Ciruel
 | `GET /api/credentials` | `{"proveedores":[…],"login":…}`: el estado de cada proveedor y la conexión en curso, si hay una. |
 | `POST /api/credentials/key` | `{"provider":"openai","key":"…"}`. Guarda una API key. Solo para proveedores con `conexion: "clave"`. |
 | `POST /api/credentials/login` | `{"provider":"openai","type":"oauth"}` inicia sesión con la cuenta. `{"provider":"azure","type":"api_key"}` inicia una conexión por preguntas. Responde enseguida. Admite una conexión a la vez. |
+| `GET /api/credentials/login/events` | [Avisa](#avisos-en-vez-de-consultas) cada avance de la conexión en curso. |
 | `GET /api/credentials/login` | Avance de la conexión: `proveedor`, `tipo`, `estado` (`en_curso`, `listo` o `error`), `eventos`, `pregunta` y `error`. `null` si no hubo ninguna. |
 | `POST /api/credentials/answer` | `{"value":"…"}`. Responde la `pregunta` pendiente. En una pregunta de opciones, `value` es el `id` de la opción. |
 | `POST /api/credentials/cancel` | `{}`. Cancela la conexión en curso. |
