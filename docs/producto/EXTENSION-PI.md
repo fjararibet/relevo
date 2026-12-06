@@ -1,37 +1,39 @@
-# Modo eco del scheduler para sesiones de Pi
+# Relevo en Pi
 
-**Propuesta para validar con el equipo.** Trabajo con tres terminales de Pi y estoy por entrar a Meet. Quiero reducir la carga desde cualquiera de ellas y después continuar con los mismos agentes, conversaciones y directorios.
+## Configurar el uso del equipo
 
-## Uso propuesto
+El comando `/relevo` abre una configuración persistente y compartida en el servidor. El slider fija el objetivo de uso de CPU total del equipo (1–100 %). Después de 100 % se puede elegir «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Para volver a aumentar la concurrencia se mueve el mismo slider.
 
-Cada terminal con la extensión solicita permiso al mismo scheduler antes de cada turno. Al activar eco desde cualquiera de ellas, el servicio aplica el techo al conjunto de sesiones, incluidas las que se abran después. Los turnos que ya comenzaron conservan el permiso hasta su punto seguro.
-
-- `/scheduler eco` activa un techo temporal de un cupo.
-- `/scheduler eco 2` fija el techo temporal en dos cupos compartidos. La capacidad normal y la presión de recursos pueden reducir aún más la concurrencia.
-- `/scheduler estado` muestra el techo solicitado, los cupos efectivos y los ocupados.
-- `/scheduler normal` retira el techo temporal.
-
-## Historias de usuario y criterios de aceptación
-
-| Historia | Cómo la validamos |
+| Ajuste | Qué controla |
 | --- | --- |
-| **Abrir Pi como siempre.** Como desarrolladora, quiero que cada terminal nueva use el scheduler automáticamente para compartir los recursos de mi PC. | Tras una instalación global, abrir Pi en tres directorios distintos. Cada sesión muestra si está conectada y solicita un cupo al mismo servicio antes de trabajar. Enviar un prompt normal basta para participar. |
-| **Hacer espacio para Meet.** Como persona que entra a una reunión, quiero escribir `/scheduler eco` una vez para reducir la concurrencia de todas las sesiones. | Con tres turnos activos, activar el modo desde una terminal. Los turnos en curso llegan a su punto seguro. Una vez liberados, avanza como máximo uno a la vez. Un límite efectivo de cero por presión de recursos sigue teniendo precedencia. Activar el modo dos veces produce el mismo resultado. |
-| **Entender por qué sigue ocupada la máquina.** Como usuaria, quiero consultar `/scheduler estado` para saber si aún hay trabajos terminando. | Desde otra terminal se ve el mismo modo, el límite efectivo y cuántos turnos están en curso o esperando. Mientras termina una herramienta larga, el estado refleja su cupo ocupado. |
-| **Volver al trabajo.** Al terminar Meet, quiero ejecutar `/scheduler normal` desde cualquier terminal para recuperar la capacidad habitual. | Cerrar la terminal que activó el modo y desactivarlo desde otra. Se retira el techo temporal y se respetan los límites normales vigentes. Las sesiones que siguen abiertas conservan su historial y continúan sus turnos pendientes. |
-| **Recuperar un cupo después de un cierre.** Como usuaria, quiero cerrar una terminal sin dejar bloqueadas las demás. | Cancelar una sesión que espera retira su solicitud. El cierre de una sesión activa permite recuperar el cupo cuando cesa su trabajo. Una reconexión o una liberación repetida nunca concede dos turnos por la misma solicitud. |
+| Turnos simultáneos | Techo de concurrencia. Cero impide conceder nuevos turnos. Los pasos activos llegan al siguiente punto seguro. |
+| Objetivo de CPU (%) | Uso total del equipo, incluido Meet. Si la media suavizada supera el objetivo, el scheduler reduce la cantidad de pasos que admite. |
+| Memoria disponible mínima (MiB) | Margen para el resto del equipo. Si la estimación de memoria disponible cae por debajo del valor, se reducen los cupos. |
+| Mínimo de cupos | Cuánto trabajo se quiere mantener incluso bajo presión, siempre dentro del máximo. Cero permite ceder todos los cupos. |
 
-## Plan de implementación
+Con objetivos activos, Relevo toma muestras cada dos segundos. Cuando vuelve a haber margen y hay tareas esperando, recupera un cupo por muestra. Ejemplo para ensayar con Meet: máximo 4 turnos, objetivo de CPU 60 %, memoria disponible mínima 2048 MiB y mínimo 0. Son valores de demostración que conviene contrastar con la carga y la memoria de la máquina donde corre el servicio.
 
-1. **Comprobar el límite del turno en Pi.** Con dos sesiones y un cupo, verificar en la versión instalada que el hook elegido puede esperar antes de la primera llamada al modelo y de cada turno posterior. Comprobar la liberación después de persistir resultados, incluidos error, cancelación y herramientas paralelas. Verificar que se puede invocar el comando mientras hay trabajo en curso. Si Pi continúa al fallar un hook, resolver ese comportamiento antes de prometer control automático.
-2. **Conceder permisos desde el scheduler existente.** Representar cada solicitud con identidad de sesión y turno. Diseñar adquisición, cancelación y liberación idempotentes. Los permisos externos y las ejecuciones existentes deben compartir la cuenta de cupos y la política de admisión. Definir cómo reconciliar un cliente caído, un reinicio del servicio y posibles procesos hijos aún activos. Validar que una terminal esperando recibe turno cuando las demás ceden. Respetar el control de acceso del servidor.
-3. **Aplicar un techo temporal compartido.** Guardar el modo en el servicio. Mientras esté activo, usar el menor valor entre el techo eco elegido y la capacidad normal efectiva. Conservar los ajustes de CPU, memoria y capacidad aunque cambien durante la llamada. Exponer el estado y las operaciones de activar y desactivar a todas las sesiones.
-4. **Entregar la extensión global y ensayar la demo.** Registrar las sesiones y los comandos al cargar Pi. Mostrar espera, concesión y desconexión. Si el servicio deja de responder, mantener los turnos nuevos en espera y permitir cancelar. Usar los mismos prompts y la misma carga local para comparar el comportamiento antes, durante y después de la llamada.
+## Qué puede garantizar el ajuste
 
-## Guion de la demo
+La admisión entre pasos funciona en macOS y Linux. Un solo turno puede utilizar varios núcleos y mantener memoria mientras espera. Por eso el porcentaje de CPU es un objetivo para decidir cuándo iniciar trabajo. En macOS Relevo estima memoria disponible a partir de páginas libres y respaldadas por archivos. El indicador de presión de memoria de Apple también considera intercambio y memoria cableada. [Monitor de Actividad de Apple](https://support.apple.com/guide/activity-monitor/actmntr1004/mac)
 
-Abrir tres terminales con tareas de varios turnos que hagan trabajo local de CPU en tramos cortos. Observar los cupos y la CPU del equipo. Activar `/scheduler eco` mientras las tres trabajan y consultar el estado desde otra terminal. Mostrar cómo baja la concurrencia al terminar los turnos activos. Ejecutar `/scheduler normal` y mostrar que esas mismas sesiones vuelven a progresar.
+Si se necesita limitar directamente a procesos que ya están ejecutando herramientas en Linux, una alternativa a investigar es lanzar los procesos correspondientes dentro de un cgroup v2 y configurar `cpu.max` (cuota de CPU por período) y `memory.high` (umbral de ralentización y recuperación de memoria). Esto requiere controlar cómo se lanzan y agrupan los procesos. El panel actual actúa sobre la admisión del scheduler. [Documentación del kernel Linux](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
-Un cupo corresponde a un turno de Pi. Dentro del turno puede haber varias herramientas en paralelo. Un comando largo retrasa la cesión y una sesión en espera puede conservar memoria. La demo debe medir cuánto tarda en bajar la carga en el PC elegido. Los procesos iniciados fuera de Pi quedan fuera del alcance de esta integración.
+## Historias de usuario y aceptación
 
-**Decisión para el equipo:** ¿basta para la demo ceder entre turnos, incluso si una herramienta tarda en terminar? La primera etapa y el ensayo con carga real permiten decidir si hace falta controlar también la ejecución de herramientas individuales.
+- **Ajustar durante una reunión.** Con cuatro cupos y CPU objetivo al 70 %, mover el slider a 60 % y pulsar Esc conserva el 70 %. Repetir y confirmar muestra 60 % en otra terminal y conserva los cuatro cupos máximos.
+- **Dejar margen a Meet.** Configurar CPU, memoria y mínimo cero. Con tareas de varios pasos y carga real, observar los cupos ocupados y efectivos. Los pasos activos pueden tardar en ceder. Al recuperar margen, las mismas ejecuciones continúan.
+- **Volver al trabajo.** Subir el objetivo de CPU o elegir «Sin objetivo» desde otra terminal conserva el margen de memoria y el máximo de turnos.
+- **Abrir Pi como siempre.** Con la extensión instalada, abre dos terminales y envía un mensaje en cada una. Con un cupo, el segundo turno espera hasta que el primero termina. Esc en la terminal en cola retira la solicitud y deja el chat disponible.
+- **Recuperarse de una desconexión.** Si Relevo no concede el permiso o se pierde el latido, Pi solicita la interrupción del turno. Tras recuperar la conexión puedes volver a escribir en la misma conversación.
+
+## Integración del lanzador Pi
+
+La extensión utiliza la [API de sesiones externas](../chapters/api.md#sesiones-externas) en el modo interactivo de Pi. Al iniciar un turno registra o reutiliza una sesión, espera la concesión y renueva el permiso durante la respuesta del modelo y la ejecución de sus herramientas. Al finalizar el turno lo devuelve con `idle`. Si el modelo necesita otro turno tras una herramienta, vuelve a pedirlo. Una conversación abierta mientras escribes no ocupa cupo. Los comandos de shell escritos directamente por la persona y los procesos que una herramienta deje en segundo plano quedan fuera del turno.
+
+## Probar con dos terminales
+
+1. Conecta ambas TUI al mismo servicio y abre `/relevo`. Pon el máximo de turnos simultáneos en cero.
+2. Envía un mensaje en una de las TUI. El estado muestra «Relevo · esperando cupo» y el mensaje espera en el chat.
+3. Desde la otra TUI sube el máximo a uno. La primera muestra «Relevo · cupo activo» y recibe la respuesta en el chat. Al terminar, el servidor recupera el cupo.
+4. Repite la espera y pulsa Esc antes de devolver la capacidad. Comprueba que la solicitud sale de la cola. Al terminar, restablece los ajustes originales.

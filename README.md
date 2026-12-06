@@ -29,13 +29,47 @@ HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm start
 
 Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambiar la política y gestionar las credenciales de los proveedores. Al escuchar en la red sin clave, el servidor lo avisa al arrancar.
 
+## Cupos para aplicaciones externas
+
+La [API de sesiones externas](docs/chapters/api.md#sesiones-externas) permite pedir un turno, esperar en cola y devolver el permiso. Esta versión cambia el esquema de `queue.sqlite`. Para probarla, conserva el directorio de datos anterior e inicia el servicio con un `DATA_DIR` nuevo. El servidor genera las bases al arrancar. Esta versión no migra ejecuciones previas.
+
+Consulta [cómo integrar un lanzador, qué ocurre entre equipos y las historias de usuario](docs/producto/AGENTES-EXTERNOS.md).
+
+## Panel Relevo en Pi
+
+Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
+
+Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Cada TUI de Pi con la extensión cargada pide un cupo antes de cada turno. Si está en cola, muestra «Relevo · esperando cupo». Esc cancela la espera. La respuesta y las herramientas siguen en el chat; al terminar el turno, el cupo queda libre. Consulta la [guía para probarlo con dos terminales](docs/producto/EXTENSION-PI.md#probar-con-dos-terminales).
+
 ## Agentes con modelos reales
 
-En «Nuevo agente», el botón del modelo abre un selector con búsqueda, como en T3 Code. Arriba aparecen los modelos de los proveedores conectados y, al final, los que faltan conectar: «Conectar» pide una API key (OpenAI, Anthropic, Google, Mistral, OpenRouter) o permite iniciar sesión con la suscripción donde el proveedor lo permite (Sign in with ChatGPT y OpenRouter). Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza.
+Los proveedores se conectan en Ciruela, en [Configuración → Proveedores](http://127.0.0.1:3000/configuracion.html#proveedores). La lista trae los 41 proveedores de pi-ai que un agente puede usar, con búsqueda por nombre, y muestra cuáles están conectados y cómo. Según el proveedor, la conexión es de una de estas formas:
 
-Las credenciales quedan en `DATA_DIR/credenciales.json` con permisos 0600. Pi Durable solo guarda el nombre del modelo, así que se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
+- **API key.** Un campo y «Guardar». Es la forma de la mayoría: OpenAI, Anthropic, Google, Mistral, Groq, DeepSeek, xAI y los demás.
+- **Por preguntas.** Amazon Bedrock, Google Vertex AI, Azure y los dos proveedores de Cloudflare piden más de un dato (por ejemplo, la clave y el ID de la cuenta). «Conectar» los pide de a uno.
+- **Inicio de sesión.** Solo donde el proveedor lo destina a herramientas de terceros: Sign in with ChatGPT, que usa la suscripción, y las cuentas de OpenRouter y Radius. La página muestra el enlace de autorización y, si hace falta, la pregunta que hay que responder. Se puede cancelar.
+
+Anthropic prohíbe usar Claude Pro/Max fuera de sus productos, así que solo acepta API key. Lo mismo rige para GitHub Copilot, Kimi, Meta y xAI: su inicio de sesión se hace pasar por el cliente oficial del proveedor y no consta que lo permitan a terceros. La regla está en `src/proveedores.ts`, junto con los dos proveedores de pi-ai que no se ofrecen: `openai-codex`, reemplazado por Sign in with ChatGPT, y `typesafe`, que no tiene modelos de conversación.
+
+También sirven las variables de entorno de pi-ai, como `OPENAI_API_KEY`: el proveedor aparece conectado con las credenciales del servidor.
+
+**Solo se ofrecen los modelos que la cuenta puede usar.** Con una sesión de ChatGPT, OpenAI atiende los modelos del plan y rechaza el resto. El servidor consulta el catálogo de la cuenta donde el proveedor lo informa: OpenAI con sesión (`GET /v1/models`), OpenRouter (`GET /models/user`) y Radius. En los demás lo aprende del primer rechazo: la ejecución falla con el motivo en español, el modelo deja de ofrecerse y lanzar con él devuelve un error. Configuración lista los modelos rechazados y permite volver a ofrecerlos, por ejemplo tras cambiar de plan. Al cambiar la credencial se olvida todo lo aprendido con la anterior.
+
+En `DATA_DIR`, con permisos 0600, quedan `credenciales.json`, `catalogos.json` (el catálogo de cada cuenta) y `modelos-rechazados.json`. Pi Durable solo guarda el nombre del modelo, así que las credenciales se pueden cambiar sin afectar las ejecuciones y sobreviven al reinicio.
+
+Desde Ciruela, «Lanzar ejecución» ofrece esos modelos. En el panel anterior, el botón del modelo de «Nuevo agente» abre un selector con búsqueda y «Conectar proveedor» abre la misma lista de proveedores. La página recuerda el último modelo elegido y `⌘/Ctrl + Enter` lanza. Los pasos son el máximo: el agente termina antes si responde. Su única herramienta es `anotar`, sin efectos externos.
 
 Pi reintenta los errores pasajeros tres veces (2-8 s) conservando el cupo. Si siguen, o si el proveedor informa un límite de uso del plan, la ejecución queda en espera durable con retroceso exponencial (30 s a 15 min), libera su cupo y repite el paso al despertar. «Despertar» en «Ejecuciones» adelanta el reintento.
+
+## Herramientas de los agentes
+
+Sin configurar nada, un agente solo puede dejar avances con `anotar`. Para que lea y escriba archivos, ejecute comandos o use servidores MCP, crea `DATA_DIR/herramientas.json` y reinicia:
+
+```json
+{"tools": ["read", "write", "edit", "bash"], "mcpServers": {}}
+```
+
+Con `bash`, un agente puede ejecutar cualquier comando con el usuario del servicio. La [guía de herramientas](docs/chapters/herramientas.md) explica cada campo, cómo elegirlas por ejecución y qué límites tienen.
 
 ## Observar la preempción
 
@@ -74,7 +108,7 @@ El servidor mantiene dos bases en el mismo directorio. `queue.sqlite` registra e
 
 Cada paso impar es una llamada al modelo local y cada paso par es una ronda de una herramienta simulada. El runtime comprueba que Pi haya guardado el punto seguro antes de devolver el cupo. Al arrancar, el scheduler reconcilia cada autorización pendiente contra Pi antes de admitir otro paso. Un permiso identificado por ejecución y paso evita duplicaciones. El simulador incluye una herramienta repetible y otra que Pi marca como interrumpida si el proceso cae durante su ejecución.
 
-El panel consulta el historial una vez por segundo. Los identificadores y números de paso permiten comprobar el orden aunque varias acciones ocurran entre dos actualizaciones.
+El panel consulta el historial una vez por segundo. Los identificadores y números de paso permiten comprobar el orden aunque varias acciones ocurran entre dos actualizaciones. La consulta trae solo lo más reciente: los eventos y las ejecuciones terminadas anteriores se cargan con «Cargar anteriores». Las ejecuciones terminadas se borran, con sus eventos, a los 30 días. `RETENTION_DAYS` cambia el plazo y `0` desactiva el borrado.
 
 ## Documentación
 
@@ -89,7 +123,7 @@ mdbook build docs
 
 Con mdBook instalado, `npm run docs:build` ejecuta la misma compilación. Para editar con recarga automática, usa `mdbook serve docs --hostname 127.0.0.1 --port 8001`. Para publicar, sirve el contenido de `docs/site/` o configura `mdbook build docs` como comando de compilación y `docs/site` como directorio de salida. Incluye el sitio regenerado en el commit de cada cambio a la guía.
 
-[Guía de inicio](docs/chapters/index.md) · [Referencia HTTP](docs/chapters/api.md) · [Políticas de scheduling](docs/chapters/politicas-de-scheduling.md)
+[Guía de inicio](docs/chapters/index.md) · [Referencia HTTP](docs/chapters/api.md) · [Herramientas](docs/chapters/herramientas.md) · [Políticas de scheduling](docs/chapters/politicas-de-scheduling.md)
 
 | Documento | Qué responde |
 |---|---|
@@ -110,9 +144,9 @@ npm ci
 HOST=127.0.0.1 PORT=3019 DATA_DIR=./data/flota-ejemplos SAMPLE_FLEET=1 npm start
 ```
 
-Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso, abrir el chat, o pausar y reanudar la ejecución. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
+Abre [la flota local](http://127.0.0.1:3019/ciruela.html). Selecciona una celda para ver su ficha de uso y su costo, abrir el chat, pausar y reanudar la ejecución, cambiar su prioridad o cancelarla. El botón «Drenar» deja de entregar pasos y avisa cuando es seguro reiniciar. La vista [Configuración](http://127.0.0.1:3019/configuracion.html) edita la política de scheduling y los objetivos de la máquina, conecta los proveedores de modelos y muestra el orden de la cola. Los casos son ficticios y funcionan sin credenciales. Los recursos que muestra la pantalla corresponden al equipo donde corre el servidor.
 
-Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor consulta `/api/state` y lee el bloque adicional `host` incluso cuando los objetivos de CPU y memoria están desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
+Con el servidor iniciado, abrir `/ciruela.html` en el mismo origen. Ejemplo local: `HOST=127.0.0.1 PORT=3017 npm start` y `http://127.0.0.1:3017/ciruela.html`. El monitor no consulta con temporizador: sigue los avisos de `/api/stream`, que traen el estado cuando cambia y el bloque `host` cada dos segundos, incluso con los objetivos de CPU y memoria desactivados. La primera muestra de CPU requiere dos lecturas de los contadores. En Linux se utiliza MemAvailable. En macOS se estiman los bytes disponibles sumando páginas libres y respaldadas por archivos según vm_stat. El panel y el umbral de admisión comparten la lectura. Si no está disponible, se usa la memoria libre de Node. Las ejecuciones y eventos proceden del directorio SQLite del servidor. El botón de lote utiliza el modelo local de prueba y no necesita credenciales.
 
 ## Presentar en una máquina, sin credenciales
 

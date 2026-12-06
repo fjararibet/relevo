@@ -7,6 +7,8 @@
   <title>Panel de agentes · Pi Durable</title>
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./politica.js"></script>
+  <script defer src="./proveedores.js"></script>
+  <script defer src="./estado.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
@@ -139,25 +141,7 @@
         </form>
         <dialog id="providers-dialog" aria-labelledby="providers-title">
           <h3 id="providers-title">Proveedores de modelos</h3>
-          <label>Proveedor <select id="provider-select"></select></label>
-          <p id="provider-status"></p>
-          <form id="provider-key" class="inline">
-            <label>API key <input type="password" required autocomplete="off"></label>
-            <button>Guardar</button>
-          </form>
-          <button type="button" id="provider-login">Iniciar sesión con la suscripción</button>
-          <button type="button" id="provider-logout">Desconectar</button>
-          <div id="login-panel" class="login" hidden aria-live="polite">
-            <h3 id="login-title"></h3>
-            <ul id="login-events"></ul>
-            <div id="login-answer" hidden>
-              <label for="login-value" id="login-question"></label>
-              <div class="inline"><input id="login-value" autocomplete="off"><select id="login-options" hidden></select><button type="button" id="login-send">Enviar</button></div>
-            </div>
-            <div class="inline"><button type="button" id="login-cancel">Cancelar</button><button type="button" id="login-close" hidden>Listo</button></div>
-            <p class="feedback" role="status"></p>
-          </div>
-          <p id="menu-feedback" class="feedback" role="status"></p>
+          <div id="providers"></div>
           <button type="button" id="providers-close">Cerrar</button>
         </dialog>
       </section>
@@ -181,6 +165,7 @@
         </div>
         <p id="events-empty" class="empty">Esperando datos…</p>
         <div class="pager" id="events-pager" hidden><button type="button" data-offset="-1">Anterior</button><span></span><button type="button" data-offset="1">Siguiente</button></div>
+        <p class="older" id="events-older" hidden>Se muestran los más recientes. <button type="button">Cargar eventos anteriores</button></p>
       </div>
       <div id="runs-view" hidden>
         <form id="wake-form">
@@ -193,6 +178,7 @@
         </div>
         <p id="runs-empty" class="empty">Esperando datos…</p>
         <div class="pager" id="runs-pager" hidden><button type="button" data-offset="-1">Anterior</button><span></span><button type="button" data-offset="1">Siguiente</button></div>
+        <p class="older" id="runs-older" hidden>Se muestran los más recientes. <button type="button">Cargar ejecuciones terminadas anteriores</button></p>
       </div>
     </section>
   </main>

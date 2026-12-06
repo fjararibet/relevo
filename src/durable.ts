@@ -1,4 +1,4 @@
-import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission } from './runs.ts';
+import { InvalidSubmission, piAgent, type Grant, type Outcome, type RunUsage, type Submission } from './runs.ts';
 /**
  * Adaptador entre el scheduler (cola y cupos en SQLite, en el servidor) y Pi Durable, más un modelo simulado
  * reproducible para los agentes de prueba.
@@ -80,8 +80,8 @@ import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission }
  * ## Agentes reales y límites de uso
  *
  * Con `spec.agent`, la conversación usa ese modelo de pi-ai (ver src/modelos.ts) y el texto de la instrucción como
- * entrada. Solo se le ofrece `anotar`, una herramienta sin efectos externos que se estaciona en el permiso como las del
- * simulador. `steps` es el máximo: si el modelo responde antes, `runStep` devuelve `finished`. Cuando Pi agota sus
+ * entrada. Se le ofrecen `anotar`, una herramienta sin efectos externos, y las que habilitó quien instala el scheduler
+ * (ver src/herramientas.ts). Todas se estacionan en el permiso como las del simulador. `steps` es el máximo: si el modelo responde antes, `runStep` devuelve `finished`. Cuando Pi agota sus
  * reintentos o el proveedor informa un límite de plan, la ejecución pasa a `waiting` con la tarea durable
  * `sched.limit` en el mismo commit y `runStep` devuelve `limited`. Al vencer (o con `signal`), la tarea la deja en el
  * punto seguro del paso anterior y avisa `(id, step - 1)`. El siguiente permiso repite el paso con un `continue` de
@@ -94,8 +94,9 @@ import { InvalidSubmission, piAgent, type Grant, type Outcome, type Submission }
  * no la vuelve a ejecutar y el modelo recibe un resultado de error `interrupted`. Mientras una herramienta espera su
  * permiso, un reinicio no ejecuta su código. Una herramienta real con efectos externos debe elegir uno de dos
  * caminos: ser idempotente (memorizar una clave con `api.memo` antes del efecto) y declarar `replay: "safe"`, o no
- * declarar `replay`, para que Pi nunca la repita sola. También debe estacionarse en el permiso, como `gatedTool`.
- * El simulador pide una herramienta por ronda; con varias llamadas por ronda, cada llamada pediría su propio permiso.
+ * declarar `replay`, para que Pi nunca la repita sola. `gate` hace que cualquier herramienta se estacione en el
+ * permiso, sin conocerla. El simulador pide una herramienta por ronda; un modelo real puede pedir varias, que corren
+ * de a una y cada una con su propio permiso, así que cada llamada cuenta como un paso.
  */
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -112,6 +113,7 @@ import {
 	type AfterToolsDecision,
 	type Conversation,
 	InboxDoc,
+	UsageDoc,
 	GenerationTask,
 	Harness,
 	hook,
@@ -127,7 +129,10 @@ import {
 	type SubmissionId,
 	type TaskId,
 } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { num, obj, str } from "@earendil-works/pi-schema";
 import { conclusion, evidence, exampleFor } from "./sample-work.ts";
 import { esLimiteDeUso } from "./limites.ts";
@@ -219,6 +224,10 @@ export type AdapterOptions = {
 	simTimeScale?: number;
 	/** Modelos y credenciales (ver src/modelos.ts). Por defecto, solo el simulado. */
 	models?: Models;
+	/** Herramientas que habilitó quien instala (ver src/herramientas.ts). El adaptador les agrega la espera del permiso. */
+	tools?: readonly ToolRegistration[];
+	/** Carpeta donde cada ejecución con herramientas recibe su propio directorio de trabajo. */
+	workspaceRoot?: string;
 	/** Primera espera tras un límite de uso; se duplica en cada límite seguido, hasta `limitMaxMs`. */
 	limitBaseMs?: number;
 	limitMaxMs?: number;
@@ -250,10 +259,11 @@ export type SimSpec = {
 	external?: number[];
 };
 
-/** Instrucciones de los agentes reales: una herramienta por turno, para que cada ronda sea un solo paso. */
+/** Instrucciones de los agentes reales que no traen las suyas. */
 const AGENT_INSTRUCTIONS =
-	"Trabajas por pasos y cada paso necesita un permiso del scheduler. Usa la herramienta `anotar` para dejar avances " +
-	"intermedios, como máximo una llamada por turno. Cuando termines, responde con el resultado final.";
+	"Trabajas por pasos: cada llamada al modelo y cada llamada a una herramienta espera un permiso del scheduler, así " +
+	"que entre una y otra puede pasar tiempo. Usa la herramienta `anotar` para dejar avances intermedios. Cuando " +
+	"termines, responde con el resultado final.";
 
 export type SimAction =
 	| { kind: "tool"; step: number; modelMs: number; tool: "sim_work" | "sim_external"; toolMs: number }
@@ -434,6 +444,9 @@ const Permit = defineSignal({ name: "sched.permit", version: 1, schema: obj({ gr
 /** Despertar de una espera durable; `payload` es JSON serializado. */
 const Wake = defineSignal({ name: "sched.wake", version: 1, schema: obj({ payload: str() }) });
 
+/** Herramientas propias del scheduler, sin efectos fuera de la conversación. Las demás trabajan en una carpeta. */
+const OWN_TOOLS: ReadonlySet<string> = new Set(["anotar", "consultar_registro"]);
+
 /** Clave de la señal que despierta una espera por límite de uso. */
 const LIMIT_KEY = "limite";
 
@@ -457,6 +470,7 @@ export class PiDurableAdapter {
 	#watching = new Set<string>();
 	#closed = false;
 	#agentTools: readonly ToolRegistration[];
+	#workspaceRoot: string | undefined;
 	#now: () => number;
 	#limitBaseMs: number;
 	#limitMaxMs: number;
@@ -473,6 +487,7 @@ export class PiDurableAdapter {
 		this.recovered = recovered;
 		this.#listeners = listeners;
 		this.#agentTools = parts.agentTools;
+		this.#workspaceRoot = parts.options.workspaceRoot;
 		this.#limitTask = parts.limitTask;
 		this.#now = parts.options.now ?? Date.now;
 		this.#limitBaseMs = parts.options.limitBaseMs ?? 30_000;
@@ -499,7 +514,7 @@ export class PiDurableAdapter {
 			}
 		};
 		const registry = createRegistry();
-		const parts = schedulerExtension(emit);
+		const parts = schedulerExtension(emit, options.tools ?? []);
 		registry.install(parts.extension);
 		const models = options.models ?? createSimModels(options.simTimeScale ?? 1);
 		const harness = await Harness.open(
@@ -511,6 +526,10 @@ export class PiDurableAdapter {
 				// conservan el cupo. Si se agotan, o el error es un límite de plan que Pi no reintenta, `#limitWait` lo
 				// vuelve una espera durable que sí lo libera.
 				settings: { toolExecution: "sequential", afterFailedRun: "withdraw" },
+				// Las herramientas de Pi (read, write, edit, bash) actúan en la carpeta de trabajo de su ejecución.
+				...(options.workspaceRoot !== undefined
+					? { env: ({ cwd }: { cwd?: string }) => new NodeExecutionEnv({ cwd: cwd ?? options.workspaceRoot! }) }
+					: {}),
 				...(options.onReport !== undefined ? { onReport: options.onReport } : {}),
 				...(options.now !== undefined ? { now: options.now } : {}),
 				...(options.setTimer !== undefined ? { setTimer: options.setTimer } : {}),
@@ -547,6 +566,12 @@ export class PiDurableAdapter {
 		// `consultar_registro` lee los casos de ejemplo: solo la reciben los agentes simulados.
 		const available = this.#agentTools.filter(tool => spec.agent?.provider === SIM_PROVIDER || tool.name !== "consultar_registro");
 		const tools = toolNames ? available.filter(tool => toolNames.includes(tool.name)) : available;
+		// Carpeta propia para las ejecuciones que reciben herramientas del instalador. Es su punto de partida, no una jaula.
+		let cwd: string | undefined;
+		if (spec.agent && this.#workspaceRoot !== undefined && tools.some(tool => !OWN_TOOLS.has(tool.name))) {
+			cwd = join(this.#workspaceRoot, execId);
+			await mkdir(cwd, { recursive: true });
+		}
 		let created: ExecState | undefined;
 		await this.harness.createConversation(
 			{
@@ -557,6 +582,7 @@ export class PiDurableAdapter {
 						tools,
 						modelTools: tools,
 						instructions: spec.agent.instructions ?? AGENT_INSTRUCTIONS,
+						...(cwd !== undefined ? { cwd } : {}),
 					}
 					: { model: { provider: SIM_PROVIDER, modelId: SIM_MODEL } },
 				init: async (tx, conversationId) => {
@@ -571,6 +597,11 @@ export class PiDurableAdapter {
 			this.#ctx,
 		);
 		return created!;
+	}
+
+	/** Nombres de las herramientas que un agente real puede pedir. */
+	get toolNames(): string[] {
+		return this.#agentTools.filter(tool => tool.name !== "consultar_registro").map(tool => tool.name);
 	}
 
 	/** Estado durable actual; también de ejecuciones terminadas en este proceso. */
@@ -733,6 +764,23 @@ export class PiDurableAdapter {
 		}
 		await this.#finish(execId, conversationId, "aborted", reason);
 		return this.stateOf(conversationId);
+	}
+
+	/** Tokens y costo acumulados de la ejecución, tal como los lleva Pi Durable. Los intentos fallidos también cuentan. */
+	async usage(execId: string): Promise<RunUsage | undefined> {
+		const id = await this.#conversationId(execId);
+		if (id === undefined) return;
+		const state = await this.harness.snapshot(UsageDoc, id, this.#ctx);
+		if (state === undefined) return;
+		const total: RunUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+		for (const usage of [...Object.values(state.models), ...Object.values(state.tools)]) {
+			total.input += usage.input;
+			total.output += usage.output;
+			total.cacheRead += usage.cacheRead;
+			total.cacheWrite += usage.cacheWrite;
+			total.cost += usage.cost.total;
+		}
+		return total;
 	}
 
 	async lastAssistantMessage(execId: string): Promise<AssistantMessage | undefined> {
@@ -1039,10 +1087,22 @@ export class PiDurableRuntime {
 		if ((agent.provider === SIM_PROVIDER && agent.modelId === SIM_MODEL) || !this.adapter.models.getModel(agent.provider, agent.modelId)) {
 			throw new InvalidSubmission(`Unavailable agent model: ${agent.provider}/${agent.modelId}`);
 		}
+		const available = this.adapter.toolNames;
+		const missing = agent.tools.find(name => !available.includes(name));
+		if (missing !== undefined) throw new InvalidSubmission(`Herramienta no disponible: ${missing}. Disponibles: ${available.join(", ")}.`);
 		return agent;
 	}
 
+	/** Da un paso y, si el agente usa un modelo real, agrega al resultado el consumo acumulado de la ejecución. */
 	async advance(grant: TurnRequest, recovering: boolean): Promise<Outcome> {
+		const outcome = await this.#advance(grant, recovering);
+		const provider = grant.kind === "batch" ? grant.agent?.provider : grant.agent.model.provider;
+		if (provider === undefined || provider === SIM_PROVIDER) return outcome;
+		const usage = await this.adapter.usage(grant.id);
+		return usage ? { ...outcome, usage } : outcome;
+	}
+
+	async #advance(grant: TurnRequest, recovering: boolean): Promise<Outcome> {
 		if (grant.kind === "batch") {
 			const result = recovering ? await this.recoverStep(grant) : await this.runStep(grant);
 			switch (result) {
@@ -1241,7 +1301,7 @@ function sleepFor(settle: Settle): { signals: SignalKey<unknown>[]; until?: numb
 	return { signals: [Permit.key("go")] };
 }
 
-function schedulerExtension(emit: (event: DurableEvent) => void) {
+function schedulerExtension(emit: (event: DurableEvent) => void, installed: readonly ToolRegistration[]) {
 	/**
 	 * Compuerta de tarea. `afterTools` la crea al terminar cada ronda (paso par) y `afterRun` tras la respuesta final
 	 * (paso impar). Cierra el paso con `settleStep` en el mismo commit en que se duerme. Tras una ronda, el permiso deja
@@ -1270,31 +1330,36 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 	});
 
 	/**
-	 * Herramienta simulada con compuerta propia: antes de la ronda (paso par), la llamada se estaciona en el punto seguro
-	 * que dejó la llamada al modelo y solo corre al recibir el permiso. Así el modelo nunca encadena una ronda sin otro
-	 * permiso. Entre el commit del punto seguro y el estacionamiento solo queda devolver el park; si el proceso muere
-	 * ahí, Pi no ejecuta nada externo (la llamada se repite si es `replay: "safe"`, o termina `interrupted` si no).
+	 * Compuerta de herramienta. Antes de ejecutarse, la llamada se estaciona en el punto seguro que dejó el paso anterior
+	 * y solo corre al recibir el permiso. Así ninguna herramienta corre sin su permiso, sea del simulador, de Pi o de
+	 * un servidor MCP: el scheduler no necesita saber qué hace. Entre el commit del punto seguro y el estacionamiento
+	 * solo queda devolver el park; si el proceso muere ahí, Pi no ejecuta nada externo (la llamada se repite si es
+	 * `replay: "safe"`, o termina `interrupted` si no).
 	 */
+	const gate = (tool: ToolRegistration): ToolRegistration => ({
+		...tool,
+		execute: async (args, api, context) => {
+			const permit = await api.readSignal(Permit, "go", context);
+			if (permit?.kind !== "value") {
+				const events: DurableEvent[] = [];
+				const settle = await api.commit((tx) => settleStep(tx, api.conversationId, api.taskId, api.now(), events), context);
+				for (const event of events) emit(event);
+				if (settle.kind === "aborting") return { output: [{ type: "text", text: "cancelada" }], isError: true };
+				if (settle.kind === "finish") return { output: [{ type: "text", text: "sin pasos restantes" }], control: { terminate: true } };
+				return { kind: "sleep", ...sleepFor(settle), checkpoint: {} };
+			}
+			return tool.execute(args, api, context);
+		},
+	});
 	// `args` llega validado por el esquema de cada herramienta.
 	const gatedTool = <P extends object>(name: string, description: string, parameters: P, replaySafe: boolean, run: (args: any, signal: AbortSignal | undefined) => Promise<string>) =>
-		defineTool({
+		gate(defineTool({
 			name,
 			description,
 			parameters,
 			...(replaySafe ? { replay: "safe" as const } : {}),
-			execute: async (args, api, context) => {
-				const permit = await api.readSignal(Permit, "go", context);
-				if (permit?.kind !== "value") {
-					const events: DurableEvent[] = [];
-					const settle = await api.commit((tx) => settleStep(tx, api.conversationId, api.taskId, api.now(), events), context);
-					for (const event of events) emit(event);
-					if (settle.kind === "aborting") return { output: [{ type: "text", text: "cancelada" }], isError: true };
-					if (settle.kind === "finish") return { output: [{ type: "text", text: "sin pasos restantes" }], control: { terminate: true } };
-					return { kind: "sleep", ...sleepFor(settle), checkpoint: {} };
-				}
-				return { output: [{ type: "text", text: await run(args, context.abortSignal) }] };
-			},
-		});
+			execute: async (args, _api, context) => ({ output: [{ type: "text", text: await run(args, context.abortSignal) }] }),
+		}) as ToolRegistration);
 	const simParams = obj({ step: num(), ms: num() });
 	const simRun = (external: boolean) => async (args: { step: number; ms: number }, signal: AbortSignal | undefined) => {
 		await sleep(args.ms, signal);
@@ -1341,6 +1406,11 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
 	});
 
+	const reserved = new Set(["anotar", "consultar_registro", "sim_work", "sim_external"]);
+	const clash = installed.find(tool => reserved.has(tool.name));
+	if (clash) throw new RangeError(`La herramienta ${clash.name} usa un nombre reservado del scheduler.`);
+	const extra = installed.map(gate);
+
 	const extension = defineExtension({
 		name: "scheduler",
 		tasks: [Gate, Limit],
@@ -1349,6 +1419,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 			gatedTool("sim_work", "Trabajo simulado de un paso, sin efectos externos.", simParams, true, simRun(false)),
 			gatedTool("sim_external", "Efecto externo simulado que no es seguro repetir.", simParams, false, simRun(true)),
 			anotar,
+			...extra,
 		],
 		hooks: [
 			hook(GenerationTask, {
@@ -1357,7 +1428,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 			}),
 		],
 	});
-	return { extension, agentTools: [anotar,consultar] as readonly ToolRegistration[], limitTask: Limit };
+	return { extension, agentTools: [anotar, consultar, ...extra] as readonly ToolRegistration[], limitTask: Limit };
 }
 
 type LimitTaskDef = ReturnType<typeof schedulerExtension>["limitTask"];

@@ -1,0 +1,6 @@
+{
+  "name": "relevo-pi",
+  "private": true,
+  "type": "module",
+  "pi": { "extensions": ["./relevo.js"] }
+}
