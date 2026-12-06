@@ -80,7 +80,7 @@ input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 0; padding
 .tabs a:hover { background: #303136; color: #f2f0ed; }
 .tabs a[aria-current=page] { background: #e9e4f0; color: #28232d; }
 
-/* Vista: la política a la izquierda; recursos y cola a la derecha */
+/* Vista: la política y los proveedores a la izquierda; recursos y cola a la derecha */
 .layout { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr); gap: 14px; align-items: start; }
 .side { display: grid; gap: 14px; min-width: 0; }
 .cardhead { flex-wrap: wrap; margin-bottom: 6px; }
@@ -137,6 +137,39 @@ legend small { margin-right: 4px; color: #ceb8fa; }
 .queue .chip { white-space: nowrap; color: #c1bdcc; }
 .queue .empty { margin: 0; }
 
+/* Proveedores de modelos: el marcado lo construye proveedores.js */
+.prov-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+.prov-tools input { flex: 1 1 220px; }
+.prov-count { margin: 0; white-space: nowrap; }
+.prov-flash { margin: 10px 0 0; color: #d6c3fd; overflow-wrap: anywhere; }
+.prov-flash:empty { display: none; }
+.prov-flash.error, .prov-error { color: #f3a6ad; }
+.prov-list { max-height: 470px; overflow: auto; margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid #414247; }
+.prov-item { border-bottom: 1px solid #414247; }
+.prov-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 6px; border: 0; border-radius: 0; background: transparent; text-align: left; }
+.prov-toggle:hover { background: #2c2d32; }
+.prov-toggle:focus-visible { outline-offset: -2px; }
+.prov-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.prov-state { flex: none; color: #b7b7bf; font-weight: 400; }
+.prov-state.on { background: #3d3457; color: #e6dcff; }
+.prov-state.warn { background: #4b3c25; color: #f5d9a8; }
+.prov-caret { color: #b7b7bf; }
+.prov-toggle[aria-expanded=true] .prov-caret { transform: rotate(180deg); }
+.prov-panel { display: grid; gap: 10px; padding: 2px 6px 16px; }
+.prov-panel p { margin: 0; }
+.prov-inline, .prov-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.prov-key { margin: 0; }
+.prov-key label { flex: 1 0 100%; }
+.prov-key input, .prov-answer input, .prov-answer select { flex: 1 1 200px; }
+.prov-panel [data-armed] { border-color: #f3a6ad; color: #f8c9cd; white-space: normal; text-align: left; }
+.prov-login { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #47484e; border-radius: 8px; background: #1f2023; }
+.prov-login.done { border-color: #6e9c7b; }
+.prov-login.failed { border-color: #b3646b; }
+.prov-login-title { font-weight: 650; color: #f2f0ed; }
+.prov-events { display: grid; gap: 5px; margin: 0; padding-left: 18px; list-style: disc; color: #c1c2c8; overflow-wrap: anywhere; }
+.prov-answer { display: grid; gap: 6px; }
+.prov-code { padding: 2px 6px; border-radius: 4px; background: #35353b; font-family: ui-monospace, SFMono-Regular, monospace; letter-spacing: .08em; }
+
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
 }
@@ -150,6 +183,7 @@ legend small { margin-right: 4px; color: #ceb8fa; }
 }
 </style>
 <script defer src="/politica.js"></script>
+<script defer src="/proveedores.js"></script>
 </head>
 <body>
 <main>
@@ -166,11 +200,12 @@ legend small { margin-right: 4px; color: #ceb8fa; }
   </header>
 
   <div class="hero between">
-    <div><small id="eyebrow">POLÍTICA Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1></div>
+    <div><small id="eyebrow">POLÍTICA, PROVEEDORES Y RECURSOS DEL SCHEDULER</small><h1>Configuración</h1></div>
   </div>
   <p id="connection-note" role="status" hidden></p>
 
   <div class="layout">
+    <div class="side">
     <section class="card" aria-labelledby="policy-title">
       <div class="between cardhead">
         <h2 id="policy-title">Política de scheduling</h2>
@@ -241,6 +276,13 @@ legend small { margin-right: 4px; color: #ceb8fa; }
         </div>
       </form>
     </section>
+
+    <section class="card" id="proveedores" aria-labelledby="providers-title">
+      <h2 id="providers-title">Proveedores</h2>
+      <p class="note">Conecta las cuentas con las que los agentes llaman a un modelo real. Las credenciales quedan en esta máquina, fuera del repositorio, y al lanzar una ejecución solo se ofrecen los modelos que cada cuenta puede usar.</p>
+      <div id="providers"></div>
+    </section>
+    </div>
 
     <div class="side">
       <section class="card" aria-labelledby="resources-title">
@@ -447,6 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("clock").textContent = connected ? " · " + new Date().toLocaleTimeString()
       : snap ? " · última lectura conservada" : " · sin datos";
     if (!snap) return;
+    const first = forms.policy.form.hidden;
     for (const entry of Object.values(forms)) {
       entry.form.hidden = false;
       entry.wait.hidden = true;
@@ -454,6 +497,9 @@ document.addEventListener("DOMContentLoaded", () => {
     renderPolicy(snap.policy);
     renderResources(snap);
     renderQueue(snap);
+    // Los formularios aparecen con la primera lectura y desplazan la página: un enlace a una sección
+    // (por ejemplo, `#proveedores` desde la Flota) se vuelve a ubicar.
+    if (first && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
 
   async function sync() {
@@ -523,6 +569,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     return data;
   }, "Recursos aplicados.", "No se aplicaron los recursos: ");
+
+  // --- Proveedores de modelos: la lista, la búsqueda y las conexiones viven en proveedores.js -------------------------
+
+  const providers = Proveedores.create($("providers"));
+  providers.refresh();
+  // Otra pestaña o una ejecución pueden haber cambiado el estado (por ejemplo, un modelo rechazado): se relee al volver.
+  window.addEventListener("focus", providers.refresh);
+  window.addEventListener("online", providers.refresh);
 
   window.addEventListener("online", sync);
   render();

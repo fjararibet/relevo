@@ -7,7 +7,7 @@ import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {loadToolsConfig, opensTools, openToolbox} from './herramientas.ts';
 import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
-import {ArchivoCredenciales, Credenciales, crearModelos} from './modelos.ts';
+import {ArchivoCatalogos, ArchivoCredenciales, Credenciales, ModelosRechazados, crearModelos} from './modelos.ts';
 import {recipes} from './policy.ts';
 import {Scheduler} from './scheduler.ts';
 
@@ -18,7 +18,10 @@ const directory = resolve(process.env.DATA_DIR || 'data');
 await mkdir(directory, {recursive:true});
 // Credenciales en DATA_DIR (fuera del repositorio), nunca en las bases durables.
 const store = new ArchivoCredenciales(join(directory, 'credenciales.json'));
-const models = crearModelos({credentials: store});
+// Lo aprendido de cada cuenta vive junto a su credencial: el catálogo que informa el proveedor y los modelos que rechazó.
+const catalogos = new ArchivoCatalogos(join(directory, 'catalogos.json'));
+const rechazos = await ModelosRechazados.abrir(join(directory, 'modelos-rechazados.json'));
+const models = crearModelos({credentials: store, catalogos, rechazos});
 // Identificador estable de esta instalación, que algunos OAuth piden (por ejemplo, Sign in with ChatGPT).
 const devicePath = join(directory, 'dispositivo');
 let device = (await readFile(devicePath, 'utf8').catch(() => '')).trim();
@@ -26,7 +29,10 @@ if (!device) {
   device = randomUUID();
   await writeFile(devicePath, device, {mode: 0o600});
 }
-const credentials = new Credenciales(models, store, () => device);
+const credentials = new Credenciales(models, store, () => device, {catalogos, rechazos});
+// Primero el catálogo guardado de cada cuenta, sin red; la consulta al proveedor sigue en segundo plano.
+await models.refresh({allowNetwork: false});
+void credentials.refrescarCatalogos();
 // Herramientas que habilitó quien instala. Con ellas un agente puede actuar sobre esta máquina.
 const toolsPath = process.env.TOOLS_CONFIG ? resolve(process.env.TOOLS_CONFIG) : join(directory, 'herramientas.json');
 const toolsConfig = await loadToolsConfig(toolsPath);

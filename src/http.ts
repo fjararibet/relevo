@@ -41,7 +41,7 @@ export interface Controls {
   batch(input: Batch): string[] | Promise<string[]>;
   hold(id:string,pause:boolean):boolean;
   wake(id: string): Promise<boolean>;
-  credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
+  credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'olvidarRechazos' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
 
 class RequestError extends Error {
@@ -164,7 +164,8 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
           const action = route.slice('/api/credentials/'.length);
           if (action === 'key') await credentials.guardarClave(input.provider, input.key);
           else if (action === 'logout') await credentials.cerrarSesion(input.provider);
-          else if (action === 'login') credentials.iniciarLogin(input.provider);
+          else if (action === 'forget') await credentials.olvidarRechazos(input.provider);
+          else if (action === 'login') credentials.iniciarLogin(input.provider, input.type ?? 'oauth');
           else if (action === 'answer') credentials.responderLogin(input.value);
           else if (action === 'cancel') credentials.cancelarLogin();
           else throw new RequestError(404, 'Ruta desconocida.');
