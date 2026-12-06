@@ -65,6 +65,7 @@ def launch(key, continuous, prompt, demo_index=None):
                     cmd.extend(["--model", model])
                 env = dict(os.environ, RELEVO_LIVE_ID=job, RELEVO_LIVE_DIR=str(directory),
                            RELEVO_URL=os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127")
+                env.pop("RELEVO_DEMO_INDEX", None)
                 if demo_index is not None:
                     env["RELEVO_DEMO_INDEX"] = str(demo_index)
                     cmd.extend(["-e", str(EXTENSION.with_name("demo-local.js")), "--offline",

@@ -13,7 +13,7 @@ const jobId = /^pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function iniciarSesionViva(pi) {
   for (const [command, description] of [
-    ["demo", "Lanzar diez agentes de carga local de CPU y RAM"],
+    ["demo", "Lanzar diez agentes de CPU y RAM sin pasar por el scheduler"],
     ["kill", "Detener todos los agentes locales de Relevo y archivar sus historiales de /resume"],
   ]) {
     pi.registerCommand(command, { description, async handler(_args, ctx) {
@@ -23,7 +23,7 @@ export function iniciarSesionViva(pi) {
         if (command === "kill") args.push("--current-session", ctx.sessionManager.getSessionId());
         const { stdout } = await exec("python3", args, { cwd: ctx.cwd });
         const result = JSON.parse(stdout);
-        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo lanzados.", "info");
+        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo lanzados sin scheduler. Sigue su actividad en /resume.", "info");
         else {
           if (result.currentArchived) await ctx.newSession();
           ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived + " historiales archivados.", "info");
@@ -77,6 +77,9 @@ export function iniciarSesionViva(pi) {
     const file = join(dir, "estado.json");
     await writeFile(file + ".tmp", JSON.stringify({ status, ...last }), { mode: 0o600 });
     await rename(file + ".tmp", file);
+  }
+  if (process.env.RELEVO_DEMO_INDEX !== undefined) {
+    pi.on("turn_start", (_event, ctx) => owns(ctx) ? record("running") : undefined);
   }
   pi.on("turn_end", async (event, ctx) => {
     if (!owns(ctx)) return;
