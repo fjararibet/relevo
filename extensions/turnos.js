@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 
 // Una instancia de la extensión por sesión de Pi. Ningún prompt ni credencial del modelo sale hacia Relevo.
-export function coordinarTurnos(pi, api) {
+export function coordinarTurnos(pi, api, onStatus) {
   let session;
   let current;
   let closing = false;
@@ -79,6 +79,7 @@ export function coordinarTurnos(pi, api) {
       signal.throwIfAborted();
       let view = await request(ctx, signal);
       const turn = session.turn;
+      if (view.status === "queued") await onStatus?.(ctx, "queued");
       while (view.status === "queued" && view.turn === turn) {
         ctx.ui.setStatus("relevo", "Relevo · esperando cupo");
         view = await api("sessions/" + view.id + "?wait=10000", undefined, { signal, timeout: 15000 });
@@ -90,6 +91,7 @@ export function coordinarTurnos(pi, api) {
       slot.granted = true;
       ctx.ui.setStatus("relevo", "Relevo · cupo activo");
       keepAlive(slot, ctx, view);
+      await onStatus?.(ctx, "running");
     } catch (error) {
       // Pi registra los errores de extensiones y continúa. Abortar explícitamente impide enviar el prompt.
       if (!signal.aborted) { ctx.abort(); warn(ctx, error); }

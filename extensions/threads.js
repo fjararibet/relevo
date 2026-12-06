@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { entrarEnVivo, esSesionViva } from "./en-vivo.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Input, Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 
@@ -88,6 +89,20 @@ export function verThreads(ctx, api) {
         row.status, row.statusText].join(" ")).includes(query)) : rows;
     }
 
+    let opening = false;
+    async function open(row) {
+      if (!row || opening) return;
+      opening = true;
+      try {
+        if (esSesionViva(row.piId) && await entrarEnVivo(row.piId, tui)) return;
+        const history = histories.get(row.piId);
+        if (history) return done(history);
+        detail = row.id;
+        tui.requestRender();
+      } catch (error) { ctx.ui.notify(clean(error.message), "error"); }
+      finally { opening = false; }
+    }
+
     void refresh();
     return {
       render(width) {
@@ -103,7 +118,8 @@ export function verThreads(ctx, api) {
             lines.push("Origen  " + clean(row.model || row.kind), `Paso  ${row.step}   Prioridad  ${row.priority}`);
             if (row.event) lines.push("Última actividad  " + new Date(row.event.time).toLocaleString());
           } else lines.push("El thread ya no figura en este scheduler.");
-          if (histories.has(row?.piId)) lines.push("", "Enter Abrir sesión · Esc Volver");
+          if (esSesionViva(row?.piId)) lines.push("", "Enter Entrar en vivo / abrir historial · Ctrl+B, d para salir de tmux");
+          else if (histories.has(row?.piId)) lines.push("", "Enter Abrir sesión · Esc Volver");
           else lines.push("", indexing && row?.piId ? "Buscando historial en Pi…" : "Sin historial de Pi en este equipo", "Esc Volver");
         } else {
           lines.push(...search.render(width));
@@ -117,26 +133,25 @@ export function verThreads(ctx, api) {
             const line = (i === index ? "› " : "  ") + r.statusText.padEnd(16) + "  " + title(r);
             lines.push(i === index ? theme.fg("accent", line) : line);
           }
-          if (histories.has(list[index]?.piId)) lines.push("Ctrl+O Abrir sesión");
+          if (esSesionViva(list[index]?.piId)) lines.push("Ctrl+O Entrar en vivo / abrir historial");
+          else if (histories.has(list[index]?.piId)) lines.push("Ctrl+O Abrir sesión");
           if (list.length) lines.push(`${index + 1} de ${list.length} · ↑↓ Elegir · RePág/AvPág · Enter Detalle`);
           lines.push("Esc Cerrar");
         }
         return lines.map(line => truncateToWidth(line, width));
       },
       handleInput(key) {
+        if (opening) return;
         if (keys.matches(key, "tui.select.cancel")) {
           if (!detail) return done();
           detail = undefined;
         } else if (detail) {
-          const history = histories.get(rows.find(r => r.id === detail)?.piId);
-          if (history && keys.matches(key, "tui.select.confirm")) return done(history);
+          if (keys.matches(key, "tui.select.confirm")) void open(rows.find(r => r.id === detail));
         } else {
           const list = visible();
           const index = Math.max(0, list.findIndex(r => r.id === selected));
           if (matchesKey(key, Key.ctrl("o"))) {
-            const history = histories.get(list[index]?.piId);
-            if (history) return done(history);
-            detail = selected = list[index]?.id;
+            void open(list[index]);
           } else if (keys.matches(key, "tui.select.confirm")) detail = selected = list[index]?.id;
           else if ([Key.up, Key.down, Key.pageUp, Key.pageDown].some(k => matchesKey(key, k))) {
             const jump = matchesKey(key, Key.pageUp) || matchesKey(key, Key.pageDown) ? pageSize() : 1;
