@@ -22,15 +22,17 @@ export default function demoLocal(pi) {
         try {
           stream.push({ type: "start", partial: msg });
           stream.push({ type: "text_start", contentIndex: 0, partial: msg });
-          // Datos reproducibles con páginas distintas para que la compresión de RAM
-          // del sistema no reduzca el conjunto de trabajo a unas pocas páginas.
+          // Mezclar bloques de alta entropía con registros repetidos, como en un volcado
+          // estructurado. Todos se escriben y se vuelven a leer en cada pasada.
           const memory = Buffer.allocUnsafe(mib * 1024 * 1024);
           const block = Buffer.alloc(1024 * 1024);
           const seed = Buffer.alloc(32, Number(process.env.RELEVO_DEMO_INDEX) + 1);
+          const record = Buffer.from("relevo|demo|" + name + "|registro|");
           const generator = createCipheriv("aes-256-ctr", seed, Buffer.alloc(16));
           for (let offset = 0; offset < memory.length; offset += block.length) {
             options?.signal?.throwIfAborted();
-            generator.update(block).copy(memory, offset);
+            if ((offset / block.length) % 4 === 0) generator.update(block).copy(memory, offset);
+            else memory.fill(record, offset, offset + block.length);
             // Escalonar las páginas tocadas por los diez procesos durante el arranque.
             if ((offset + block.length) % (16 * block.length) === 0) {
               await delay(350, undefined, { signal: options?.signal });
