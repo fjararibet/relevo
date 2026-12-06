@@ -9,7 +9,7 @@ export default function demoLocal(pi) {
   const index = Number(process.env.RELEVO_DEMO_INDEX);
   const [name, , mib, passes] = tasks[index];
   let worker;
-  let cycle = 0;
+  let cycle = Number(process.env.RELEVO_DEMO_TURN ?? 1) - 1;
   async function releaseMemory() {
     const previous = worker;
     worker = undefined;

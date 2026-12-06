@@ -16,8 +16,6 @@ import re
 import subprocess
 import sys
 import uuid
-from urllib.request import Request, urlopen
-from urllib.parse import urljoin
 
 ROOT = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent")).expanduser().resolve() / "relevo-jobs/live"
 EXTENSION = Path(__file__).resolve().with_name("relevo.js")
@@ -36,10 +34,10 @@ def worker_active(directory, state):
     return False
 
 
-def launch(key, continuous, prompt, demo_index=None, title=None):
+def launch(key, continuous, prompt):
     if not prompt.strip() or not key.strip():
         raise ValueError("Se necesita una clave y el encargo por stdin.")
-    model = "relevo-demo/cpu-ram" if demo_index is not None else os.environ.get("RELEVO_PI_MODEL", "")
+    model = os.environ.get("RELEVO_PI_MODEL", "")
     job = "pi-live-" + str(uuid.uuid5(uuid.NAMESPACE_URL, str(ROOT) + "/" + key))
     directory = ROOT / job
     directory.mkdir(parents=True, exist_ok=True)
@@ -62,18 +60,15 @@ def launch(key, continuous, prompt, demo_index=None, title=None):
                     return handle("status", job)
                 if continuous:
                     (directory / "continuo").touch()
-                title = title or "Relevo · " + " ".join(prompt.split())[:75]
+                title = "Relevo · " + " ".join(prompt.split())[:75]
                 cmd = ["pi", "-p", "-e", str(EXTENSION), "--session-id", job, "--name", title]
                 if model:
                     cmd.extend(["--model", model])
                 env = dict(os.environ, RELEVO_LIVE_ID=job, RELEVO_LIVE_DIR=str(directory),
                            RELEVO_URL=os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127")
                 env.pop("RELEVO_DEMO_INDEX", None)
-                if demo_index is not None:
-                    env["RELEVO_DEMO_INDEX"] = str(demo_index)
-                    cmd.extend(["-e", str(EXTENSION.with_name("demo-local.js")), "--offline",
-                                "--no-tools", "--no-mcp", "--no-skills", "--no-context-files"])
-                    (directory / "demo").touch()
+                env.pop("RELEVO_DEMO_SESSION", None)
+                env.pop("RELEVO_DEMO_TURN", None)
                 with TemporaryFile() as task, (directory / "stderr.log").open("wb") as errors:
                     task.write(prompt.encode())
                     task.seek(0)
@@ -87,6 +82,10 @@ def handle(command, job):
     if not re.fullmatch(r"pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", job) or not (ROOT / job / "signature").is_file():
         raise ValueError("ID de sesión desconocido en este perfil.")
     directory = ROOT / job
+    if command in ("pause", "takeover"):
+        with (directory / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (directory / "scheduled").unlink(missing_ok=True)
     if command == "takeover":
         return takeover(directory, job)
     if command == "pause":
@@ -94,31 +93,40 @@ def handle(command, job):
     state = directory / "estado.json"
     result = json.loads(state.read_text()) if state.exists() else {"status": "starting"}
     live = worker_active(directory, result)
+    try:
+        scheduled = (directory / "scheduled").read_text() == (ROOT / "fleet-running").read_text()
+    except FileNotFoundError:
+        scheduled = False
+    if not live and scheduled:
+        live = True
+        result["status"] = "queued"
     if command == "active":
         return live
     if not live and result["status"] in ("starting", "queued", "running"):
         result = {**result, "status": "failed", "error": "Pi terminó antes de completar la tarea."}
-    return {"id": job, "live": live, "continuous": live and (directory / "continuo").exists(), **result}
+    return {"id": job, "live": live, "continuous": live and (scheduled or (directory / "continuo").exists()), **result}
 
 
 def demo():
     for marker in ROOT.glob("*/demo"):
         if handle("active", marker.parent.name):
             raise ValueError("Ya hay una demo en curso.")
-    batch = str(uuid.uuid4())
-    tasks = json.loads(EXTENSION.with_name("demo.json").read_text())
-    url = urljoin(os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127", "/api/resources")
-    headers = {"Content-Type": "application/json"}
-    if token := os.environ.get("RELEVO_TOKEN"):
-        headers["Authorization"] = "Bearer " + token
-    config = json.dumps({"maxSlots": len(tasks), "minSlots": 0}).encode()
-    with urlopen(Request(url, data=config, headers=headers), timeout=5) as response:
-        response.read()
-    jobs = []
-    for i, (name, _, mib, passes, title) in enumerate(tasks):
-        prompt = f"{title}. Demo local de {name}: {passes} pasadas por ciclo sobre {mib} MiB, en bucle."
-        jobs.append(launch(f"{batch}-{i}", True, prompt, i, title)["id"])
-    return {"agents": jobs}
+    with (ROOT / "fleet.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Ya hay una demo en curso.")
+        env = dict(os.environ, RELEVO_URL=os.environ.get("RELEVO_URL") or "http://127.0.0.1:3127")
+        (ROOT / "fleet-running").write_text(str(uuid.uuid4()))
+        with (ROOT / "fleet.log").open("w") as log:
+            child = subprocess.Popen([sys.executable, str(EXTENSION.with_name("demo-fleet.py"))],
+                                     env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                                     pass_fds=(lock.fileno(),), start_new_session=True, text=True)
+            with child.stdout:
+                ready = child.stdout.readline()
+            if not ready:
+                raise ValueError("Falló la demo. Consulta " + str(ROOT / "fleet.log"))
+            return json.loads(ready)
 
 
 def lock_holders(files):
@@ -167,6 +175,9 @@ def takeover(directory, job):
 
 
 def kill_agents(current_session):
+    (ROOT / "fleet-running").unlink(missing_ok=True)
+    with (ROOT / "fleet.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
     jobs = {p.parent.name for p in ROOT.glob("pi-live-*/signature")}
     locks = []
     groups = set()

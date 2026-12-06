@@ -82,7 +82,7 @@ Con el servidor corriendo, abre Pi y escribe:
 | `/relevo` | Ajusta los cupos y los objetivos de CPU y memoria. |
 | `/priority 10` | Le da prioridad 10 al chat actual: pasa antes que el trabajo de fondo. |
 | `/relevo threads` | Muestra quién trabaja, quién espera y quién está pausado. |
-| `/demo` | Lanza diez agentes en bucle para ver a Relevo regulando la carga. |
+| `/demo` | Encola 100 agentes en bucle y respeta los cupos configurados. |
 
 Cada sesión de Pi pide un cupo antes de cada turno y lo devuelve al terminar.
 

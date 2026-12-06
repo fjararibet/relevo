@@ -57,6 +57,13 @@ export function coordinarTurnos(pi, api, onStatus) {
   });
 
   async function request(ctx, signal) {
+    if (worker(ctx) && process.env.RELEVO_DEMO_SESSION) {
+      const id = process.env.RELEVO_DEMO_SESSION;
+      const turn = Number(process.env.RELEVO_DEMO_TURN);
+      session = await api(path(id, "heartbeat"), { turn });
+      if (session.turn !== turn || session.status !== "running") throw Error("El cupo de la demo caducó.");
+      return session;
+    }
     if (session && replaceSession === session.id) {
       try { await api(path(session.id, "cancel"), {}); }
       catch (error) { if (error.status !== 404 && !(error.status === 409 && ["cancelled", "finished", "failed"].includes(error.view?.status))) throw error; }
@@ -176,7 +183,9 @@ export function coordinarTurnos(pi, api, onStatus) {
   pi.on("agent_settled", (event, ctx) => {
     if (!worker(ctx)) return;
     const error = workerFailure || (event.aborted ? "Turno interrumpido" : undefined);
-    return endTurn(ctx, error ? {next: "failed", error} : {next: "done"});
+    const fleet = Boolean(process.env.RELEVO_DEMO_SESSION);
+    return endTurn(ctx, error ? {next: "failed", error} : {next: fleet ? "idle" : "done"})
+      .finally(() => { if (fleet) session = undefined; });
   });
   pi.on("session_shutdown", async (_event, ctx) => {
     closing = true;
