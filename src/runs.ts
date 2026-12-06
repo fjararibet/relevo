@@ -4,7 +4,8 @@ export interface AgentDefinition {
   [key: string]: Json
   model: { provider: string, modelId: string, [key: string]: Json }
   instructions: string
-  tools: 'anotar'[]
+  /** Nombres de herramientas. Las disponibles dependen de la instalación: ver `GET /api/tools`. */
+  tools: string[]
   skills: { instructions: string, [key: string]: Json }[]
 }
 
@@ -17,7 +18,7 @@ export interface Submission {
 }
 
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'cancelling' | 'finished' | 'failed' | 'cancelled'
-export type RunRecord = { id: string, priority: number } & (
+export type RunRecord = { id: string, priority: number, usage?: RunUsage } & (
   | { status: 'finished', output: Json }
   | { status: 'failed', error: string }
   | { status: Exclude<RunStatus, 'finished' | 'failed'> }
@@ -30,12 +31,25 @@ export interface Grant extends Submission {
   signal: AbortSignal
 }
 
-export type Outcome =
+/**
+ * Consumo acumulado de una ejecución. `cost` es en dólares: lo que informa el proveedor si lo cobra, o el precio de
+ * catálogo del modelo usado. Con una suscripción es una equivalencia, no un cobro.
+ */
+export interface RunUsage {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  cost: number
+}
+
+export type Outcome = (
   | { state: 'retry' }
   | { state: 'limited' }
   | { state: 'ready' | 'waiting', cacheExpiresAt?: number }
   | { state: 'completed', output: Json }
   | { state: 'failed', error: string }
+) & { usage?: RunUsage }
 
 export class InvalidSubmission extends Error {}
 export class SubmissionConflict extends Error {}
@@ -49,7 +63,10 @@ function validateAgent(agent: Record<string, Json>): asserts agent is AgentDefin
   if (typeof instructions !== 'string' || !Array.isArray(tools) || !Array.isArray(skills)) {
     throw new InvalidSubmission('Expected instructions, tools and skills in agent')
   }
-  if (tools.some(tool => tool !== 'anotar')) throw new InvalidSubmission('Available tool: anotar')
+  if (tools.some(tool => typeof tool !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(tool))) {
+    throw new InvalidSubmission('Each tool must be a name of up to 64 letters, digits, hyphens or underscores')
+  }
+  if (new Set(tools).size !== tools.length) throw new InvalidSubmission('Repeated tool')
   for (const skill of skills) {
     if (!skill || typeof skill !== 'object' || Array.isArray(skill) || typeof skill.instructions !== 'string') {
       throw new InvalidSubmission('Each inline skill requires instructions')

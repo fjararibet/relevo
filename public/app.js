@@ -23,22 +23,38 @@ const labels = new Map(Object.entries({
   blocked: "Bloqueada", woken: "Despertada", completed: "Completada",
   finished: "Finalizada", failed: "Fallida", cancelled: "Cancelada",
   canceled: "Cancelada", expired: "Plazo vencido", limit: "Límite de uso",
+  priority_changed: "Prioridad cambiada",
 }));
+const reasons = { manual: "por una persona", deadline: "plazo vencido", lease: "sesión sin señales", drain: "drenado" };
 
 let state;
 let runPriority = new Map(); // prioridad por id de ejecución, para el historial
+// `/api/state` trae solo lo más reciente. La página conserva lo que ya vio, por `seq`, y pide lo anterior con el
+// cursor del servidor (`/api/history/…`). `older` es ese cursor: `null` cuando no queda nada más antiguo.
+const seen = { events: new Map(), runs: new Map() };
+const listed = { events: [], runs: [] };
+const older = { events: undefined, runs: undefined };
+let newestEvent = 0;
 let limitEdited = false;
 let policyEdited = false;
 let resourcesEdited = false;
 // El editor de la política vive en `politica.js`, compartido con Ciruela.
 const policyEditor = PolicyEditor.create(byId("policy-form"), { onEdit: () => { policyEdited = true; } });
 const resourcesForm = byId("resources-form");
-let pollTimer;
-let polling = false;
-let refreshPending = false;
+// Quienes esperan un estado que cumpla una condición (ver `waitForState`).
+const stateWaiters = new Set();
 
 function label(value) {
   return labels.get(value.toLowerCase().replaceAll("-", "_")) ?? value;
+}
+
+// Nombre del evento con su dato propio: quién canceló, el cambio de prioridad o el reintento pendiente.
+function eventLabel(event) {
+  const detail = event.detail;
+  const extra = !detail ? "" : detail.reason ? reasons[detail.reason] ?? detail.reason
+    : detail.from !== undefined ? detail.from + " → " + detail.to
+    : detail.attempt !== undefined ? "intento " + detail.attempt : "";
+  return label(event.type) + (extra ? " · " + extra : "");
 }
 
 function renderChanged(key, data) {
@@ -77,12 +93,12 @@ function renderResources(resources) {
 
 function renderPage(view) {
   if (!state) return;
-  const items = state[view];
+  const items = listed[view];
   const total = Math.max(1, Math.ceil(items.length / pageSize));
   const page = Math.max(0, Math.min(pages[view], total - 1));
   pages[view] = page;
   const rows = items.slice(page * pageSize, (page + 1) * pageSize).map((item) => view === "events"
-    ? [item.seq, timeFormat.format(item.time), item.id, runPriority.get(item.id) ?? "—", label(item.type), item.step]
+    ? [item.seq, timeFormat.format(item.time), item.id, runPriority.get(item.id) ?? "—", eventLabel(item), item.step]
     : [item.id, label(item.status), item.priority, item.model ?? (item.kind === "application" ? "Aplicación" : "Simulado"), item.step]);
   if (!renderChanged(view, [page, total, rows])) return;
   const body = document.createDocumentFragment();
@@ -100,12 +116,70 @@ function renderPage(view) {
   pager.querySelector("span").textContent = (page + 1) + " / " + total;
   pager.firstElementChild.disabled = page === 0;
   pager.lastElementChild.disabled = page === total - 1;
+  byId(view + "-older").hidden = older[view] == null;
+}
+
+// Lo que el panel acumula como máximo de cada lista. Al pasarse, parte de nuevo desde la lectura más reciente y lo
+// anterior se vuelve a pedir con «Cargar anteriores».
+const seenLimit = { events: 5000, runs: 2000 };
+const aliveStatuses = new Set(["queued", "running", "waiting", "cancelling"]);
+
+// Suma a lo ya visto la lectura más reciente y deja las listas ordenadas: eventos del más nuevo al más antiguo y
+// ejecuciones por orden de creación. Solo reordena cuando la lectura trae algo nuevo.
+function accumulate(snapshot) {
+  const restart = { events: false, runs: false };
+  // Entre dos lecturas hubo más eventos que el tope: lo acumulado ya no es continuo.
+  if (newestEvent && snapshot.events.length && snapshot.events[0].seq > newestEvent + 1) restart.events = true;
+  newestEvent = snapshot.events.at(-1)?.seq ?? newestEvent;
+  // El estado trae todas las ejecuciones no terminadas. Si falta una que se vio viva, terminó sin que el panel se
+  // enterara (por ejemplo, durante una desconexión) y ya salió de las más recientes: tampoco es continuo.
+  const current = new Set(snapshot.runs.map((run) => run.seq));
+  for (const run of seen.runs.values()) {
+    if (aliveStatuses.has(run.status) && !current.has(run.seq)) restart.runs = true;
+  }
+  let changed = false;
+  for (const view of ["events", "runs"]) {
+    if (restart[view] || seen[view].size > seenLimit[view]) {
+      seen[view].clear();
+      older[view] = undefined;
+      changed = true;
+    }
+    for (const item of snapshot[view]) {
+      // Un evento no cambia; una ejecución sí, y entonces llega como otro objeto con otros valores.
+      const known = seen[view].get(item.seq);
+      if (known && (view === "events" || JSON.stringify(known) === JSON.stringify(item))) continue;
+      seen[view].set(item.seq, item);
+      changed = true;
+    }
+    if (older[view] === undefined) older[view] = snapshot.history[view].before;
+  }
+  if (changed) relist();
+}
+
+function relist() {
+  listed.events = [...seen.events.values()].sort((a, b) => b.seq - a.seq);
+  listed.runs = [...seen.runs.values()].sort((a, b) => a.seq - b.seq);
+  runPriority = new Map(listed.runs.map((run) => [run.id, run.priority]));
+}
+
+async function loadOlder(view, button) {
+  button.disabled = true;
+  try {
+    const page = await request("history/" + view + "?limit=200&before=" + older[view]);
+    for (const item of page[view]) if (!seen[view].has(item.seq)) seen[view].set(item.seq, item);
+    older[view] = page.next;
+    relist();
+    if (state) renderState(state);
+  } catch {
+    // La próxima lectura del estado avisa si se perdió la conexión; el botón queda para reintentar.
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderState(snapshot) {
-  snapshot.events.sort((a, b) => b.seq - a.seq);
   state = snapshot;
-  runPriority = new Map(state.runs.map((run) => [run.id, run.priority]));
+  accumulate(snapshot);
   byId("occupied").textContent = state.occupied;
   byId("available").textContent = state.available;
   renderResources(state.resources);
@@ -140,24 +214,59 @@ function connection(online) {
   indicator.textContent = online ? "En vivo" : "Sin conexión · Reintentando";
 }
 
-async function refresh() {
-  clearTimeout(pollTimer);
-  if (polling) {
-    refreshPending = true;
-    return;
+// El servidor avisa cada cambio (`estado.js`): el panel no consulta con temporizador.
+let latest = null;
+let recipesRequest;
+
+async function showState(snapshot) {
+  latest = snapshot;
+  for (const waiter of stateWaiters) waiter(snapshot);
+  if (!policyEditor.recipes) {
+    // Las recetas se piden una vez. Si falla, se reintenta con el próximo aviso.
+    recipesRequest ??= request("policy")
+      .then(({ recipes }) => policyEditor.loadRecipes(recipes))
+      .finally(() => { recipesRequest = undefined; });
+    try {
+      await recipesRequest;
+    } catch {
+      return;
+    }
   }
-  polling = true;
-  try {
-    if (!policyEditor.recipes) policyEditor.loadRecipes((await request("policy")).recipes);
-    renderState(await request("state"));
-    connection(true);
-  } catch {
-    connection(false);
-  } finally {
-    polling = false;
-    pollTimer = setTimeout(refresh, refreshPending ? 0 : 1000);
-    refreshPending = false;
-  }
+  renderState(latest);
+}
+
+const feed = seguirEstado({ onState: showState, onStatus: connection });
+
+/** Lee el estado una vez, para mostrar de inmediato el efecto de un cambio propio. */
+function refresh() {
+  feed.refresh().catch(() => {});
+}
+
+/**
+ * Resuelve con el primer estado para el que `done` devuelve `true`, contando el más reciente. Rechaza si `done` lanza
+ * o si vence el plazo.
+ */
+function waitForState(done, timeoutMs, timeoutMessage) {
+  return new Promise((resolve, reject) => {
+    // La espera debe terminar aunque la pestaña quede oculta, así que retiene la conexión de avisos.
+    const release = feed.pin();
+    const finish = (settle, value) => {
+      clearTimeout(timer);
+      stateWaiters.delete(check);
+      release();
+      settle(value);
+    };
+    const check = (snapshot) => {
+      try {
+        if (done(snapshot)) finish(resolve, snapshot);
+      } catch (error) {
+        finish(reject, error);
+      }
+    };
+    const timer = setTimeout(() => finish(reject, new Error(timeoutMessage)), timeoutMs);
+    stateWaiters.add(check);
+    if (latest) check(latest);
+  });
 }
 
 function bindForm(formId, path, payload, success) {
@@ -260,6 +369,7 @@ for (const view of ["events", "runs"]) {
       renderPage(view);
     });
   }
+  byId(view + "-older").querySelector("button").addEventListener("click", (event) => loadOlder(view, event.currentTarget));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -267,13 +377,8 @@ for (const view of ["events", "runs"]) {
 // ---------------------------------------------------------------------------------------------------------------
 
 const SIM = { provider: "", nombre: "Simulado", id: "sim-1", label: "sim-1" };
-const credentialLabels = { api_key: "API key", oauth: "Suscripción", env: "Variable de entorno" };
 let providers = [];
-let login = null;
 let selected = SIM;
-let credentialTimer;
-let selectAfterLogin = false;
-let credentialReads = Promise.resolve();
 
 function element(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
@@ -318,24 +423,6 @@ function restoreSelection() {
   else if (isReal()) select(SIM, { focus: false });
 }
 
-async function credentialAction(path, data) {
-  const feedback = byId("menu-feedback");
-  feedback.classList.remove("error");
-  feedback.textContent = "Enviando…";
-  try {
-    await request("credentials/" + path, data);
-    if (path === "login") selectAfterLogin = true;
-    feedback.textContent = "";
-    return true;
-  } catch (error) {
-    feedback.classList.add("error");
-    feedback.textContent = error.message;
-    return false;
-  } finally {
-    refreshCredentials(path === "key" || path === "logout");
-  }
-}
-
 function option(choice) {
   const current = selected.provider === choice.provider && selected.id === choice.id;
   const button = element("button", { type: "button", className: "model-option" + (current ? " current" : "") }, [
@@ -362,122 +449,40 @@ function renderMenu() {
   byId("model-list").replaceChildren(...(groups.length ? groups : ["Ningún modelo coincide."]));
 }
 
-const providerSelect = byId("provider-select");
-const keyForm = byId("provider-key");
-const keyInput = keyForm.querySelector("input");
-
-function renderProvider() {
-  const provider = providers.find(p => p.id === providerSelect.value);
-  const connected = Boolean(provider?.credencial);
-  keyForm.hidden = !provider || connected;
-  byId("provider-login").hidden = !provider || connected || provider.suscripcion !== "permitida";
-  byId("provider-logout").hidden = !connected || provider.credencial === "env";
-  byId("provider-status").textContent = connected ? credentialLabels[provider.credencial]
-    : provider?.suscripcion === "prohibida" ? "Este proveedor admite solo API key." : "";
-}
-
-providerSelect.onchange = () => { keyInput.value = ""; renderProvider(); };
-keyForm.onsubmit = async event => {
-  event.preventDefault();
-  if (await credentialAction("key", { provider: providerSelect.value, key: keyInput.value })) keyInput.value = "";
-};
-byId("provider-login").onclick = () => credentialAction("login", { provider: providerSelect.value });
-byId("provider-logout").onclick = () => credentialAction("logout", { provider: providerSelect.value });
+// La conexión de proveedores (lista con búsqueda, API key, inicio de sesión) vive en `proveedores.js`, compartida con
+// Ciruela. Aquí solo se actualiza el selector de modelos con lo que esa lista informa.
+const providersUi = Proveedores.create(byId("providers"), {
+  onChange: (data) => {
+    providers = data.providers;
+    restoreSelection();
+    renderMenu();
+  },
+  // Tras iniciar sesión, el compositor queda con el primer modelo de esa cuenta.
+  onLoginDone: (provider) => {
+    const model = provider.modelos[0];
+    if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
+  },
+});
 byId("manage-providers").onclick = () => {
   closeMenu();
   byId("providers-dialog").showModal();
-  refreshCredentials();
+  providersUi.refresh();
 };
 byId("providers-close").onclick = () => byId("providers-dialog").close();
-byId("providers-dialog").onclose = () => { keyInput.value = ""; byId("model-button").focus(); };
+byId("providers-dialog").onclose = () => byId("model-button").focus();
 
 function openMenu() {
   byId("model-menu").hidden = false;
   byId("model-button").setAttribute("aria-expanded", "true");
   renderMenu();
   byId("model-search").focus();
-  refreshCredentials();
+  providersUi.refresh();
 }
 
 function closeMenu() {
   byId("model-menu").hidden = true;
   byId("model-button").setAttribute("aria-expanded", "false");
   byId("model-search").value = "";
-}
-
-function link(url, text) {
-  return element("a", { href: url, target: "_blank", rel: "noopener", textContent: text });
-}
-
-function renderLogin() {
-  const panel = byId("login-panel");
-  panel.hidden = !login;
-  if (!login) return;
-  const running = login.estado === "en_curso";
-  const name = providers.find((p) => p.id === login.proveedor)?.nombre ?? login.proveedor;
-  panel.classList.toggle("done", login.estado === "listo");
-  panel.classList.toggle("failed", login.estado === "error");
-  byId("login-title").textContent = (running ? "Iniciando sesión en " : login.estado === "listo" ? "Sesión iniciada en " : "No se pudo iniciar sesión en ") + name;
-  const items = login.eventos.map((event) => {
-    if (event.type === "auth_url") return element("li", {}, ["Abre ", link(event.url, "la página de autorización"), " y vuelve aquí al terminar."]);
-    if (event.type === "device_code") {
-      return element("li", {}, ["Ingresa el código ", element("span", { className: "code", textContent: event.userCode }), " en ", link(event.verificationUri, event.verificationUri)]);
-    }
-    return element("li", {}, [event.message, ...(event.links ?? []).flatMap((l) => [" ", link(l.url, l.label ?? l.url)])]);
-  });
-  if (login.error) items.push(element("li", { className: "feedback error", textContent: login.error }));
-  byId("login-events").replaceChildren(...items);
-  const question = login.pregunta;
-  byId("login-answer").hidden = !question;
-  if (question && byId("login-question").textContent !== question.mensaje) {
-    byId("login-question").textContent = question.mensaje;
-    const options = byId("login-options");
-    const value = byId("login-value");
-    options.hidden = question.tipo !== "select";
-    value.hidden = question.tipo === "select";
-    value.type = question.tipo === "secret" ? "password" : "text";
-    value.value = "";
-    options.replaceChildren(...(question.opciones ?? []).map((o) => element("option", { value: o.id, textContent: o.label })));
-  }
-  byId("login-cancel").hidden = !running;
-  byId("login-close").hidden = running;
-}
-
-function refreshCredentials(catalog = true) {
-  // Serializar las lecturas también cuando una acción coincide con el temporizador OAuth.
-  credentialReads = credentialReads.then(async () => {
-    clearTimeout(credentialTimer);
-    try {
-      if (!catalog) {
-        login = await request("credentials/login");
-        catalog = login?.estado === "listo";
-      }
-      if (catalog) {
-        const data = await request("credentials");
-        providers = data.proveedores;
-        login = data.login;
-        const previous = providerSelect.value;
-        providerSelect.replaceChildren(...providers.map(p => element("option", { value: p.id, textContent: p.nombre })));
-        if (providers.some(p => p.id === previous)) providerSelect.value = previous;
-        renderProvider();
-        restoreSelection();
-        renderMenu();
-        if (selectAfterLogin && login?.estado === "listo") {
-          const provider = providers.find(p => p.id === login.proveedor);
-          const model = provider?.modelos[0];
-          if (model) select({ provider: provider.id, nombre: provider.nombre, id: model.id, label: model.nombre }, { focus: false });
-          selectAfterLogin = false;
-        }
-      }
-      if (renderChanged("login", login)) renderLogin();
-    } catch (error) {
-      byId("menu-feedback").textContent = error.message;
-    } finally {
-      if (login?.estado === "error") selectAfterLogin = false;
-      if (login?.estado === "en_curso" || selectAfterLogin) credentialTimer = setTimeout(() => refreshCredentials(false), 1000);
-    }
-  });
-  return credentialReads;
 }
 
 byId("model-button").addEventListener("click", () => (byId("model-menu").hidden ? openMenu() : closeMenu()));
@@ -505,19 +510,6 @@ document.addEventListener("pointerdown", (event) => {
   if (!byId("model-menu").hidden && !event.target.closest(".picker")) closeMenu();
 });
 
-byId("login-send").addEventListener("click", () => {
-  const options = byId("login-options");
-  credentialAction("answer", { value: options.hidden ? byId("login-value").value : options.value });
-});
-byId("login-value").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    byId("login-send").click();
-  }
-});
-byId("login-cancel").addEventListener("click", () => credentialAction("cancel", {}));
-byId("login-close").addEventListener("click", () => { byId("login-panel").hidden = true; });
-
 // Compositor: etiqueta del botón y atajo de teclado.
 function updateLaunchLabel() {
   const n = Math.max(1, Number(byId("quantity").value) || 1);
@@ -530,8 +522,6 @@ byId("prompt").addEventListener("keydown", (event) => {
     byId("batch-form").requestSubmit();
   }
 });
-
-refresh();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Política de scheduling: el editor está en `politica.js`; aquí solo se envía y se compara
@@ -585,29 +575,24 @@ byId("scenario").addEventListener("click", async event => {
     const background = new Set(await submit(6, "background", 4, 60000));
     await new Promise(resolve => setTimeout(resolve, 200));
     const urgent = new Set([...await submit(2, "urgent", 1, 60000), ...await submit(2, "urgent", 1, 30000)]);
-    const deadline = Date.now() + 65000;
-    while (Date.now() < deadline) {
-      const current = await request("state");
+    const expected = background.size + urgent.size;
+    const current = await waitForState((current) => {
       if (JSON.stringify([current.limit, current.policy]) !== key ||
           current.runs.some(r => !previous.has(r.id) && !background.has(r.id) && !urgent.has(r.id)))
         throw new Error("La carga o la política cambió durante la prueba.");
       const runs = current.runs.filter(r => background.has(r.id) || urgent.has(r.id));
       if (runs.some(r => ["cancelled", "failed"].includes(r.status))) throw new Error("Una ejecución no completó el escenario.");
-      if (runs.every(r => r.status === "finished")) {
-        const item = document.createElement("li");
-        item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
-          scenarioMetrics(current.events, background, urgent)].join(" · ");
-        byId("scenario-results").prepend(item);
-        status.textContent = "Escenario completado.";
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    throw new Error("Venció el plazo del escenario.");
+      return runs.length === expected && runs.every(r => r.status === "finished");
+    }, 65000, "Venció el plazo del escenario.");
+    const item = document.createElement("li");
+    item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
+      scenarioMetrics(current.events, background, urgent)].join(" · ");
+    byId("scenario-results").prepend(item);
+    status.textContent = "Escenario completado.";
   } catch (error) {
     status.textContent = error.message;
   } finally {
     button.disabled = false;
   }
 });
-refreshCredentials();
+providersUi.refresh();

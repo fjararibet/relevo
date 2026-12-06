@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e36ad9b5.js";
+            window.path_to_searchindex_js = "searchindex-1ce736cb.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d4f63ea3.js"></script>
+        <script src="toc-95fa41f8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -335,6 +335,8 @@
 <p>Con varios cupos, cada ejecución se evalúa en su propio punto seguro. Cede la primera que pierde la comparación, aunque otra menos urgente siga en curso.</p>
 <p>Con <code>preempt: false</code>, una ejecución conserva su cupo hasta terminar o entrar en espera. Tampoco rota: <code>quantum</code> queda sin efecto. La prioridad y <code>order</code> siguen ordenando la cola.</p>
 <p>Una <a href="api.html#consultar-y-despertar">pausa manual</a> tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.</p>
+<p>La prioridad de una ejecución se puede <a href="api.html#cancelar-y-cambiar-la-prioridad">cambiar</a> mientras no haya terminado. La comparación usa siempre la prioridad vigente: una ejecución en cola recién promovida desplaza en el siguiente punto seguro de la que tiene el cupo, y una ejecución en curso a la que se le baja la prioridad cede en su siguiente punto seguro si en la cola hay otra mejor.</p>
+<p>Durante un <a href="api.html#drenar-antes-de-reiniciar">drenado</a> no se entrega ningún paso: cada ejecución en curso cede al terminar el suyo, sin comparación y sin contar como desplazamiento.</p>
 <p>Dos cesiones no dependen de <code>preempt</code>. Una ejecución cede en su punto seguro si <a href="#cuando-sobran-ejecuciones-activas">sobran ejecuciones activas</a> y no está entre las más urgentes, o si una <a href="#5-reservas">reserva</a> ya no le permite ocupar su cupo.</p>
 <h3 id="rotación"><a class="header" href="#rotación">Rotación</a></h3>
 <p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando la primera de la cola es igual de elegible: misma prioridad y mismos valores en los criterios de <code>order</code>. Con <code>priority: "ignore"</code>, todas las prioridades cuentan como iguales.</p>
@@ -356,6 +358,7 @@
 <tr><td>Ceder ante una ejecución en cola de menor prioridad.</td><td>Rotar por <code>quantum</code>.</td></tr>
 <tr><td>Ceder ante una ejecución en cola con mejor valor en un criterio de <code>order</code>.</td><td>Ceder por un recorte de cupos o por una reserva.</td></tr>
 <tr><td>Ceder el turno a otro tramo en reparto ponderado.</td><td>Entrar en espera o repetir un paso tras un reinicio.</td></tr>
+<tr><td></td><td>Ceder por un drenado.</td></tr>
 </tbody>
 </table>
 </div>
@@ -382,11 +385,12 @@
 <tbody>
 <tr><td>Desplazada por otra ejecución</td><td>Según <code>resume</code>.</td></tr>
 <tr><td>Cede por un recorte de cupos o por una reserva</td><td>Según <code>resume</code>.</td></tr>
-<tr><td>Cede tras reconciliar un paso interrumpido por un reinicio</td><td>Según <code>resume</code>.</td></tr>
+<tr><td>Cede tras reconciliar un paso interrumpido por un reinicio o por un error de Pi Durable</td><td>Según <code>resume</code>.</td></tr>
+<tr><td>Cede por un drenado</td><td>Siempre su lugar original.</td></tr>
 <tr><td>Rota por <code>quantum</code></td><td>Siempre al final.</td></tr>
 <tr><td>Despierta de una espera</td><td>Siempre al final.</td></tr>
 <tr><td>Se reanuda tras una pausa manual</td><td>Siempre al final.</td></tr>
-<tr><td>Repite un paso interrumpido por un reinicio</td><td>Siempre su lugar original.</td></tr>
+<tr><td>Repite un paso interrumpido por un reinicio o por un error de Pi Durable</td><td>Siempre su lugar original.</td></tr>
 </tbody>
 </table>
 </div>
@@ -458,7 +462,7 @@
 
                     <nav class="nav-wrapper" aria-label="Page navigation">
                         <!-- Mobile navigation buttons -->
-                            <a rel="prev" href="scheduler.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                            <a rel="prev" href="herramientas.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
@@ -469,7 +473,7 @@
             </div>
 
             <nav class="nav-wide-wrapper" aria-label="Page navigation">
-                    <a rel="prev" href="scheduler.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                    <a rel="prev" href="herramientas.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 

@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e36ad9b5.js";
+            window.path_to_searchindex_js = "searchindex-1ce736cb.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d4f63ea3.js"></script>
+        <script src="toc-95fa41f8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -200,28 +200,54 @@
 <li>La respuesta <code>201</code> contiene <code>{"id":"…"}</code> y una cabecera <code>Location</code> con la URL de consulta. <code>GET /api/runs/:id</code> devuelve el estado y la prioridad. Al finalizar incluye <code>output</code> o, en caso de fallo, <code>error</code>.</li>
 <li>La prioridad es un entero de 0 (más urgente) a 100 (menos urgente), con 50 por defecto. Es lo único que el scheduler conoce de la urgencia de una ejecución. La <a href="politicas-de-scheduling.html">política</a> decide cómo se usa. Con la política por defecto, en cada punto seguro recibe el cupo la ejecución elegible con el número más bajo y los empates se resuelven por orden de llegada. Las ejecuciones de aplicación y los lotes de prueba compiten bajo las mismas reglas.</li>
 <li><code>deadlineAt</code> es un instante opcional con zona horaria, por ejemplo <code>2026-12-07T18:00:00Z</code>. Incluye la espera en cola. Al vencer durante un paso, se solicita su cancelación y se mantiene el cupo hasta el acuse.</li>
+<li>Una ejecución no terminada se puede <a href="api.html#cancelar-y-cambiar-la-prioridad">cancelar o cambiar de prioridad</a> por su ID.</li>
 <li><code>Idempotency-Key</code> es opcional. Repetir la solicitud con la misma clave devuelve el ID original, incluso tras reiniciar. Cambiar la solicitud con esa clave devuelve <code>409</code>.</li>
 </ul>
 <h2 id="ejecución-con-pi-durable"><a class="header" href="#ejecución-con-pi-durable">Ejecución con Pi Durable</a></h2>
 <p>Al iniciar el servicio con <code>npm start</code>, el scheduler abre <code>queue.sqlite</code> y Pi Durable abre <code>pi.sqlite</code> en <code>DATA_DIR</code>. Al conceder el primer cupo, el servicio crea una conversación con el modelo, las instrucciones y las herramientas de la solicitud. Pi conserva su progreso entre turnos. La última respuesta del asistente se devuelve en <code>output</code>.</p>
 <ul>
-<li><strong>Modelo.</strong> <code>agent.model</code> identifica un proveedor y un modelo del catálogo instalado. Para probar el flujo localmente, usa <code>{"provider":"sim","modelId":"echo"}</code>. Este modelo devuelve el texto de entrada.</li>
-<li><strong>Herramientas.</strong> <code>agent.tools</code> selecciona herramientas instaladas en el servicio. La herramienta disponible es <code>anotar</code>, que registra un avance en la conversación. Usa <code>[]</code> para una ejecución sin herramientas.</li>
+<li><strong>Modelo.</strong> <code>agent.model</code> identifica un proveedor y un modelo del catálogo instalado. Para probar el flujo localmente, usa <code>{"provider":"sim","modelId":"echo"}</code>. Este modelo devuelve el texto de entrada. Los proveedores reales se conectan en Configuración, en Ciruela, o con las variables de entorno de pi-ai. Si la cuenta conectada no puede usar el modelo, la ejecución falla en su primer paso y <code>error</code> lo dice. Ver <a href="api.html#proveedores-de-modelos">Proveedores de modelos</a>.</li>
+<li><strong>Herramientas.</strong> <code>agent.tools</code> selecciona herramientas instaladas en el servicio. Siempre está <code>anotar</code>, que registra un avance en la conversación. Las demás las habilita quien instala: ver <a href="herramientas.html">Herramientas de los agentes</a>. Usa <code>[]</code> para no ofrecer ninguna.</li>
 <li><strong>Habilidades.</strong> Cada elemento de <code>agent.skills</code> tiene la forma <code>{"instructions":"…"}</code>. Pi recibe estas instrucciones después de <code>agent.instructions</code>, en el orden indicado.</li>
 </ul>
 <h2 id="espera-política-capacidad-y-recuperación"><a class="header" href="#espera-política-capacidad-y-recuperación">Espera, política, capacidad y recuperación</a></h2>
 <ul>
 <li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera, al final de la cola. Pi Durable indica el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
 <li><code>hold(id, pause)</code> pausa o reanuda una ejecución a mano. Pausada, termina su paso en curso, cede el cupo y no vuelve a competir hasta que se reanude. Devuelve <code>false</code> si la ejecución ya terminó.</li>
+<li><code>cancel(id)</code> cancela una ejecución a pedido de una persona. En cola, en espera o en pausa termina de inmediato. En curso, pide cortar el paso y conserva el cupo hasta que cese la actividad, por el mismo camino que un plazo vencido. Devuelve el estado en que queda la ejecución, o <code>undefined</code> si el ID no existe. Los eventos <code>cancel_requested</code> y <code>cancelled</code> traen <code>detail.reason</code>: <code>"manual"</code> o <code>"deadline"</code>.</li>
+<li><code>setPriority(id, priority)</code> cambia la prioridad de una ejecución no terminada y deja el evento <code>priority_changed</code> con la anterior y la nueva. En cola compite desde ya con la prioridad nueva. En curso, la preempción de su siguiente punto seguro se evalúa con ella. Devuelve <code>{ previous, priority }</code>, <code>'ended'</code> si ya terminó o <code>undefined</code> si el ID no existe.</li>
+<li><code>setDrain(on)</code> activa o quita el <a href="api.html#drenar-antes-de-reiniciar">drenado</a>: mientras rige, no se entrega ningún paso y el límite de cupos no cambia. Persiste en SQLite.</li>
 <li><code>setPolicy(policy)</code> valida y reemplaza la política. Acepta el mismo objeto que <code>POST /api/policy</code> y lanza <code>RangeError</code> si no es válido. Rige desde la siguiente concesión. <code>getPolicy()</code> devuelve una copia de la política vigente.</li>
 <li><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts">src/policy.ts</a> exporta el tipo <code>SchedulingPolicy</code>, las recetas (<code>recipes</code>), la política por defecto (<code>defaultPolicy</code>) y el validador <code>parsePolicy</code>.</li>
 <li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.</li>
 <li><code>setResourceTargets({ maxSlots?, targetCpuPercent?, minAvailableMemoryMiB?, minSlots? })</code> reemplaza los objetivos de CPU y memoria de la máquina.</li>
-<li><code>snapshot()</code> devuelve el mismo objeto que <a href="api.html#estado-global"><code>GET /api/state</code></a>: <code>policy</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>queue</code>, <code>resources</code>, <code>events</code> y <code>runs</code>. <code>queue</code> es una lista de <code>{ id, priority }</code> ordenada según la política. Cada elemento de <code>runs</code> incluye <code>kind</code>: <code>"batch"</code> o <code>"application"</code>. <code>resources.limitedBy</code> indica el recurso que recorta los cupos, o <code>null</code>.</li>
-<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> (milisegundos Unix). Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
-<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local. Al reabrir la base, el scheduler consulta a Pi Durable para reconciliar los turnos pendientes antes de admitir trabajo nuevo.</li>
+<li><code>snapshot()</code> devuelve el mismo objeto que <a href="api.html#estado-global"><code>GET /api/state</code></a>, sin <code>host</code>: <code>policy</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>draining</code>, <code>safeToRestart</code>, <code>unconfirmed</code>, <code>queue</code>, <code>resources</code>, <code>cost</code>, <code>events</code>, <code>runs</code> e <code>history</code>. <code>queue</code> es una lista de <code>{ id, priority }</code> ordenada según la política. Cada elemento de <code>runs</code> incluye <code>kind</code>: <code>"batch"</code> o <code>"application"</code>. <code>resources.limitedBy</code> indica el recurso que recorta los cupos, o <code>null</code>.</li>
+<li><code>snapshot()</code> tiene tamaño acotado: trae todas las ejecuciones no terminadas, las 200 terminadas más recientes y los 500 eventos más recientes. <code>finishedRuns({ before?, limit })</code> y <code>eventsBefore({ before?, limit, run? })</code> paginan el resto, igual que <a href="api.html#historial"><code>GET /api/history/…</code></a>.</li>
+<li>Cada evento contiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code>, <code>time</code> (milisegundos Unix) y <code>detail</code>. Por ejemplo, <code>yield</code> registra una cesión y <code>resume</code> la readmisión de la ejecución.</li>
+<li><code>resources()</code> devuelve solo el bloque <code>resources</code>, sin recorrer ejecuciones ni eventos. Sirve para refrescar seguido las lecturas de la máquina.</li>
+<li>En cada punto seguro, el scheduler guarda el <a href="api.html#consumo">consumo</a> acumulado que informa Pi Durable. Aparece en <code>runs[].usage</code> y en <code>getRun(id).usage</code>.</li>
+<li>El cuarto argumento del constructor es opcional. <code>retentionMs</code> borra las ejecuciones terminadas y sus eventos pasado ese plazo; sin él, o con 0, no se borra nada. El servicio lo toma de <a href="api.html#retención"><code>RETENTION_DAYS</code></a>. <code>onChange</code> se llama cada vez que cambia algo de lo que entrega <code>snapshot()</code>. Puede llamarse dentro de una transacción abierta, así que quien escucha debe leer el estado después. El servicio lo usa para <a href="api.html#avisos-en-vez-de-consultas">avisar los cambios</a> (<a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/avisos.ts">src/avisos.ts</a>).</li>
+<li><code>close()</code> cierra SQLite y solicita la cancelación de la actividad local.</li>
 </ul>
-<p>Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo <code>DATA_DIR=./data-nueva npm start</code>. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio.</p>
+<p>Cuando cambie el esquema, inicia el servicio con un directorio de datos nuevo, por ejemplo <code>DATA_DIR=./data-nueva npm start</code>. El servicio crea las dos bases SQLite. Para retomar esas ejecuciones tras un reinicio, usa el mismo directorio. Si <code>queue.sqlite</code> tiene un esquema anterior, el servicio no arranca y lo indica.</p>
+<h2 id="recuperación"><a class="header" href="#recuperación">Recuperación</a></h2>
+<p>Un cupo solo se libera cuando Pi Durable confirma qué pasó con el paso que lo ocupaba. Esa regla rige tras un reinicio y también cuando Pi falla a mitad de un paso.</p>
+<p>Al reabrir la base, cada ejecución que tenía un cupo conserva su estado (<code>running</code> o <code>cancelling</code>) y sigue contando como ocupada. El scheduler le pregunta a Pi por su paso y, mientras no sepa el estado de todas, no entrega ningún paso nuevo: la primera decisión tras el reinicio se toma con todos los cupos reconciliados. Una ejecución queda reconciliada de una de tres formas:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Qué responde Pi</th><th>Qué hace el scheduler</th></tr>
+</thead>
+<tbody>
+<tr><td>El paso nunca empezó</td><td>La ejecución vuelve a su lugar original en la cola y el paso se repite.</td></tr>
+<tr><td>El paso ya terminó</td><td>Registra el resultado. Si hay otro paso, la ejecución vuelve a la cola según <code>resume</code>.</td></tr>
+<tr><td>El paso sigue en curso</td><td>La ejecución conserva su cupo y deja de retener a las demás. Al terminar el paso, sigue el caso anterior.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Si la consulta falla, la ejecución también deja de retener a las demás, pero conserva su cupo: sigue en <code>running</code> o <code>cancelling</code> hasta que Pi confirme su estado. El scheduler reintenta solo, con una espera que parte en 1 segundo, se duplica en cada fallo seguido y llega como máximo a 60 segundos. Cada fallo deja un evento <code>recovery_error</code> con el intento, la espera y el mensaje.</p>
+<p>Lo mismo ocurre si Pi falla al dar un paso fuera de la recuperación: queda un evento <code>runtime_error</code>, la ejecución conserva su cupo y el scheduler reconcilia el paso con los mismos reintentos. Así no repite un paso que Pi sí alcanzó a autorizar. La espera vuelve a 1 segundo cuando Pi confirma un paso.</p>
+<p>Mientras dura, la ejecución aparece en <code>unconfirmed</code> del <a href="api.html#estado-global">estado global</a>. Se puede cancelar: queda en <code>cancelling</code>, el reintento se adelanta y el cupo se libera cuando Pi confirma la cancelación. Repetir la cancelación vuelve a adelantarlo.</p>
 
                     </main>
 
@@ -231,7 +257,7 @@
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="politicas-de-scheduling.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="herramientas.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -245,7 +271,7 @@
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="politicas-de-scheduling.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="herramientas.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

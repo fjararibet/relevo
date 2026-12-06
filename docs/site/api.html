@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e36ad9b5.js";
+            window.path_to_searchindex_js = "searchindex-1ce736cb.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d4f63ea3.js"></script>
+        <script src="toc-95fa41f8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -191,7 +191,7 @@
 </thead>
 <tbody>
 <tr><td><code>input</code></td><td>JSON</td><td>Obligatorio. Una cadena se envía como texto y debe contener algún carácter distinto de espacios. Los demás valores se serializan como JSON.</td></tr>
-<tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. Incluye <code>model</code> con <code>provider</code> y <code>modelId</code>, <code>instructions</code> como texto, <code>tools</code> como lista de nombres y <code>skills</code> como lista de objetos con <code>instructions</code>. Las dos listas pueden quedar vacías.</td></tr>
+<tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. Incluye <code>model</code> con <code>provider</code> y <code>modelId</code>, <code>instructions</code> como texto, <code>tools</code> como lista de nombres de las <a href="herramientas.html">herramientas disponibles</a> y <code>skills</code> como lista de objetos con <code>instructions</code>. Las dos listas pueden quedar vacías.</td></tr>
 <tr><td><code>priority</code></td><td>entero</td><td>De 0 a 100. Por defecto 50. El menor número es el más urgente. La <a href="politicas-de-scheduling.html">política</a> decide cómo se usa.</td></tr>
 <tr><td><code>deadlineAt</code></td><td>cadena</td><td>Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola.</td></tr>
 </tbody>
@@ -210,17 +210,100 @@
 <tr><th>Método y ruta</th><th>Respuesta o acción</th></tr>
 </thead>
 <tbody>
-<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
+<tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Con un modelo real incluye <code>usage</code>, su <a href="#consumo">consumo</a> acumulado. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
+<tr><td><code>GET /api/runs/:id/events</code></td><td><a href="#avisos-en-vez-de-consultas">Avisa</a> cada cambio de esa ejecución, hasta que termina.</td></tr>
 <tr><td><code>GET /api/state</code></td><td><a href="#estado-global">Estado global</a> del scheduler.</td></tr>
+<tr><td><code>GET /api/stream</code></td><td><a href="#avisos-en-vez-de-consultas">Avisa</a> cada cambio del estado global.</td></tr>
+<tr><td><code>GET /api/tools</code></td><td><a href="herramientas.html#elegirlas-en-cada-ejecución">Herramientas disponibles</a> para los agentes y estado de los servidores MCP.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
 <tr><td><code>POST /api/runs/:id/pause</code></td><td>Pausa manual, con cuerpo <code>{}</code>. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó.</td></tr>
 <tr><td><code>POST /api/runs/:id/resume</code></td><td>Retira la pausa manual, con cuerpo <code>{}</code>. La ejecución vuelve al final de la cola.</td></tr>
+<tr><td><code>POST /api/runs/:id/cancel</code></td><td><a href="#cancelar-y-cambiar-la-prioridad">Cancela</a> la ejecución, con cuerpo <code>{}</code>.</td></tr>
+<tr><td><code>POST /api/runs/:id/priority</code></td><td><a href="#cancelar-y-cambiar-la-prioridad">Cambia la prioridad</a> de una ejecución no terminada: <code>{"priority":10}</code>.</td></tr>
 <tr><td><code>GET /api/runs/:id/chat</code></td><td>Conversación de Pi Durable: <code>items</code> con mensajes, llamadas a herramientas y resultados, <code>pending</code> con las indicaciones en cola, <code>phase</code>, <code>model</code> y <code>writable</code>. Si la ejecución falló, <code>detail</code> trae el motivo. Si el proveedor pidió esperar, <code>limit</code> trae <code>until</code> en milisegundos Unix y <code>detail</code>. En los demás casos ambos son <code>null</code>. Devuelve 404 si la ejecución aún no tiene conversación.</td></tr>
 <tr><td><code>POST /api/runs/:id/chat</code></td><td>Envía una indicación al agente: <code>{"text":"…","key":"…"}</code>. <code>key</code> identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve <code>202</code>, o 409 si la ejecución no admite indicaciones.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo o al cancelar durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<h2 id="avisos-en-vez-de-consultas"><a class="header" href="#avisos-en-vez-de-consultas">Avisos en vez de consultas</a></h2>
+<p>El servidor avisa cuando algo cambia, por <a href="https://developer.mozilla.org/es/docs/Web/API/Server-sent_events">Server-Sent Events</a>. No hace falta consultar con temporizador. Cada aviso trae el registro completo, así que perder uno no deja al cliente con datos a medias.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Ruta</th><th>Evento</th><th>Contenido</th></tr>
+</thead>
+<tbody>
+<tr><td><code>GET /api/runs/:id/events</code></td><td><code>run</code></td><td>Lo mismo que <code>GET /api/runs/:id</code>. Llega al conectar y con cada cambio: estado, prioridad o consumo. El servidor cierra la conexión cuando la ejecución termina. Devuelve 404 si el ID no identifica una ejecución de aplicación.</td></tr>
+<tr><td><code>GET /api/stream</code></td><td><code>state</code></td><td>Lo mismo que <code>GET /api/state</code>. Llega al conectar y con cada cambio. Los cambios seguidos se juntan: sale como mucho un aviso cada 250 ms.</td></tr>
+<tr><td><code>GET /api/stream</code></td><td><code>host</code></td><td><code>{"host":{…},"resources":{…}}</code>, cada 2 segundos: las lecturas de la máquina, que cambian aunque ninguna ejecución cambie. Reemplazan a los campos del mismo nombre del último <code>state</code>.</td></tr>
+<tr><td><code>GET /api/credentials/login/events</code></td><td><code>login</code></td><td>Lo mismo que <code>GET /api/credentials/login</code>, con cada avance de la conexión con un proveedor. El servidor cierra cuando la conexión termina.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Para esperar el resultado de una ejecución desde una aplicación:</p>
+<pre><code class="language-sh">curl -sN http://127.0.0.1:3000/api/runs/&lt;id&gt;/events
+</code></pre>
+<pre><code class="language-text">event: run
+data: {"id":"7a21…","priority":25,"status":"queued"}
+
+event: run
+data: {"id":"7a21…","priority":25,"usage":{"input":200,"output":40,"cacheRead":0,"cacheWrite":0,"cost":0.0027},"status":"running"}
+
+event: run
+data: {"id":"7a21…","priority":25,"usage":{…},"status":"finished","output":"Hola"}
+</code></pre>
+<p>En un navegador, <code>new EventSource('/api/stream')</code> y un <code>addEventListener('state', …)</code> bastan: el navegador reconecta solo. Cuando el servidor cierra una conexión porque el registro terminó, cierra también el <code>EventSource</code> para que no reconecte. Las páginas del propio servicio usan <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/public/estado.js"><code>public/estado.js</code></a>.</p>
+<p>Un navegador mantiene pocas conexiones abiertas con un mismo servidor: seis con HTTP/1.1, entre todas las pestañas. Por eso las páginas del servicio cierran su conexión de avisos cuando la pestaña queda oculta y la reabren al volver. Una página propia debería hacer lo mismo.</p>
+<p>Estas rutas pasan por el mismo <a href="#acceso">control de acceso</a> que el resto. Si alguna ejecución de la que esperas avisos puede haber terminado antes de conectar, no pasa nada: el primer aviso trae el registro vigente.</p>
+<h3 id="consumo"><a class="header" href="#consumo">Consumo</a></h3>
+<p><code>usage</code> acumula lo que la ejecución ha gastado en el modelo, incluidos los intentos fallidos. Se actualiza en cada punto seguro.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Contenido</th></tr>
+</thead>
+<tbody>
+<tr><td><code>input</code>, <code>output</code></td><td>Tokens de entrada y de salida.</td></tr>
+<tr><td><code>cacheRead</code>, <code>cacheWrite</code></td><td>Tokens leídos de la caché del proveedor y escritos en ella.</td></tr>
+<tr><td><code>cost</code></td><td>Dólares. Es el costo que informa el proveedor o, si no lo informa, el precio de lista del modelo usado. Con una suscripción es una equivalencia, no un cobro.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Los agentes simulados no tienen consumo: el campo no aparece en <code>GET /api/runs/:id</code> y vale <code>null</code> en el estado global.</p>
+<h2 id="cancelar-y-cambiar-la-prioridad"><a class="header" href="#cancelar-y-cambiar-la-prioridad">Cancelar y cambiar la prioridad</a></h2>
+<p>Las dos rutas valen para los lotes de prueba y para las ejecuciones de aplicación. Un ID desconocido devuelve 404 y una ejecución que ya terminó (<code>finished</code> o <code>failed</code>) devuelve 409. Un campo desconocido devuelve 400.</p>
+<h3 id="cancelar"><a class="header" href="#cancelar">Cancelar</a></h3>
+<p><code>POST /api/runs/:id/cancel</code> recibe <code>{}</code> y responde con el estado en que queda la ejecución:</p>
+<pre><code class="language-json">{ "ok": true, "status": "cancelled" }
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Estado al cancelar</th><th>Qué ocurre</th><th><code>status</code></th></tr>
+</thead>
+<tbody>
+<tr><td>En cola, en espera durable o en pausa manual</td><td>Termina de inmediato. Pi Durable aborta la conversación, si ya existía.</td><td><code>cancelled</code></td></tr>
+<tr><td>En curso (<code>running</code>)</td><td>Se pide cortar el paso activo. Conserva el cupo hasta que cese la actividad y entonces pasa a <code>cancelled</code>. Es el mismo camino que al vencer un plazo.</td><td><code>cancelling</code></td></tr>
+<tr><td>Ya se estaba cancelando o ya se canceló</td><td>No cambia nada. Repetir la solicitud no falla.</td><td><code>cancelling</code> o <code>cancelled</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>El historial distingue quién canceló. Los eventos <code>cancel_requested</code> y <code>cancelled</code> traen <code>detail.reason</code>: <code>"manual"</code> si lo pidió una persona o el cliente de una sesión externa, <code>"deadline"</code> si venció el plazo y <code>"lease"</code> si una <a href="#sesiones-externas">sesión externa</a> dejó de dar señales. El mismo valor queda en <code>runs[].cancelReason</code>.</p>
+<pre><code class="language-sh">curl -s -X POST http://127.0.0.1:3000/api/runs/$ID/cancel \
+  -H 'Content-Type: application/json' -d '{}'
+</code></pre>
+<h3 id="cambiar-la-prioridad"><a class="header" href="#cambiar-la-prioridad">Cambiar la prioridad</a></h3>
+<p><code>POST /api/runs/:id/priority</code> recibe <code>{"priority": n}</code>, con <code>n</code> entero de 0 a 100, y responde con la prioridad anterior y la nueva:</p>
+<pre><code class="language-json">{ "ok": true, "previous": 70, "priority": 10 }
+</code></pre>
+<ul>
+<li>Una ejecución en cola compite desde ese momento con la prioridad nueva. Conserva su orden de llegada y el tiempo que lleva esperando.</li>
+<li>Una ejecución en curso termina su paso. En su siguiente punto seguro, la <a href="politicas-de-scheduling.html#3-preempción">preempción</a> se evalúa con la prioridad nueva.</li>
+<li>Una ejecución recién promovida desplaza a otra igual que si hubiera llegado con esa prioridad: en el siguiente punto seguro de la que tiene el cupo.</li>
+<li>Una ejecución en espera usa la prioridad nueva al despertar.</li>
+</ul>
+<p>Si la prioridad cambia, queda el evento <code>priority_changed</code> con <code>detail</code>: <code>{"from":70,"to":10}</code>. Enviar la prioridad que ya tenía no deja evento. <code>GET /api/runs/:id</code> devuelve la prioridad vigente. La solicitud original conserva la suya, así que repetirla con la misma <code>Idempotency-Key</code> sigue devolviendo el mismo ID.</p>
 <h2 id="sesiones-externas"><a class="header" href="#sesiones-externas">Sesiones externas</a></h2>
 <p>Una aplicación puede usar el scheduler para coordinar sus propios turnos. Cada sesión comparte la cola, los cupos, la política y la pausa manual con Pi Durable. Las llamadas usan el mismo acceso HTTP del servidor. Si hay una clave configurada, envía <code>Authorization: Bearer &lt;clave&gt;</code>.</p>
 <div class="table-wrapper">
@@ -263,11 +346,16 @@ fi
 <tr><td><code>policy</code></td><td>Política vigente, con el mismo formato que <code>GET /api/policy</code>.</td></tr>
 <tr><td><code>limit</code></td><td>Techo de cupos configurado.</td></tr>
 <tr><td><code>occupied</code></td><td>Ejecuciones activas: <code>running</code> o <code>cancelling</code>. Puede superar el límite mientras terminan los pasos en curso.</td></tr>
-<tr><td><code>available</code></td><td>Cupos libres bajo el límite efectivo. Incluye los reservados.</td></tr>
+<tr><td><code>available</code></td><td>Cupos libres bajo el límite efectivo. Incluye los reservados. No descuenta el drenado.</td></tr>
+<tr><td><code>draining</code></td><td><code>true</code> mientras rige el <a href="#drenar-antes-de-reiniciar">drenado</a>.</td></tr>
+<tr><td><code>safeToRestart</code></td><td><code>true</code> si drena y ningún cupo está ocupado: reiniciar no corta ningún paso.</td></tr>
+<tr><td><code>unconfirmed</code></td><td>Ejecuciones que conservan su cupo porque Pi Durable aún no confirma su paso. Cada elemento tiene <code>id</code>, <code>attempts</code> y <code>retryAt</code>, la hora del próximo reintento en milisegundos Unix. Ver <a href="scheduler.html#recuperación">Recuperación</a>.</td></tr>
 <tr><td><code>queue</code></td><td>Lista de <code>{ "id", "priority" }</code> con las ejecuciones en cola, ordenadas según la política.</td></tr>
 <tr><td><code>resources</code></td><td>Objetivos de la máquina, <code>maxSlots</code>, <code>effectiveLimit</code>, <code>cpuPercent</code>, <code>availableMemoryMiB</code> y <code>limitedBy</code>. Ver <a href="politicas-de-scheduling.html#estado">objetivos de CPU y memoria</a>.</td></tr>
-<tr><td><code>events</code></td><td>Historial completo, ordenado por <code>seq</code>. Cada evento tiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> en milisegundos Unix.</td></tr>
-<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code>, <code>model</code>, <code>title</code> y <code>manualHold</code>.</td></tr>
+<tr><td><code>cost</code></td><td>Dólares gastados en modelos por todas las ejecuciones que el historial conserva, también las que <code>runs</code> no trae. Ver <a href="#consumo">Consumo</a>.</td></tr>
+<tr><td><code>events</code></td><td>Los 500 eventos más recientes, ordenados por <code>seq</code>. Cada evento tiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code>, <code>time</code> en milisegundos Unix y <code>detail</code>.</td></tr>
+<tr><td><code>runs</code></td><td>Todas las ejecuciones no terminadas y las 200 terminadas más recientes, ordenadas por <code>seq</code>. Cada una tiene <code>seq</code>, <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code>, <code>model</code>, <code>title</code>, <code>manualHold</code>, <code>cancelReason</code>, <code>endedAt</code> y <code>usage</code>, su <a href="#consumo">consumo</a> o <code>null</code>.</td></tr>
+<tr><td><code>history</code></td><td>Lo que quedó fuera: <code>runs.omitted</code> y <code>events.omitted</code> cuentan las ejecuciones terminadas y los eventos que no vienen en esta respuesta. <code>runs.before</code> y <code>events.before</code> son los cursores para pedirlos al <a href="#historial">historial</a>. Valen <code>null</code> si no quedó nada fuera.</td></tr>
 <tr><td><code>host</code></td><td>Lecturas de la máquina, aunque no haya objetivos: <code>cpuPercent</code>, <code>availableMemoryMiB</code>, <code>totalMemoryMiB</code>, <code>memorySource</code>, el consumo del propio proceso (<code>processCpuPercent</code>, <code>processRssMiB</code>) y el resto por diferencia (<code>otherCpuPercent</code>, <code>otherMemoryMiB</code>).</td></tr>
 </tbody>
 </table>
@@ -279,12 +367,33 @@ fi
 <li><code>runs[].model</code> es <code>proveedor/modelo</code> en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es <code>null</code>.</li>
 <li><code>runs[].title</code> es un texto corto para mostrar: el <code>title</code> o <code>name</code> de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser <code>null</code>.</li>
 <li><code>runs[].manualHold</code> es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en <code>queue</code>.</li>
+<li><code>runs[].seq</code> es el número de creación de la ejecución. Crece con cada una y no se reutiliza.</li>
+<li><code>runs[].endedAt</code> es la hora en que terminó, en milisegundos Unix, o <code>null</code> si no ha terminado.</li>
+<li><code>runs[].cancelReason</code> es <code>"manual"</code>, <code>"deadline"</code> o <code>"lease"</code> desde que se pide cancelar. En los demás casos es <code>null</code>.</li>
+<li><code>events[].detail</code> es <code>null</code> salvo en estos eventos:</li>
 </ul>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Evento</th><th><code>detail</code></th></tr>
+</thead>
+<tbody>
+<tr><td><code>cancel_requested</code>, <code>cancelled</code></td><td><code>{"reason":"manual"}</code>, <code>{"reason":"deadline"}</code> o <code>{"reason":"lease"}</code>.</td></tr>
+<tr><td><code>priority_changed</code></td><td><code>{"from":70,"to":10}</code>.</td></tr>
+<tr><td><code>yield</code></td><td><code>{"reason":"drain"}</code> si cedió por el drenado. Sin <code>detail</code> en las demás cesiones.</td></tr>
+<tr><td><code>runtime_error</code>, <code>recovery_error</code></td><td><code>{"attempt":2,"retryInMs":2000,"error":"…"}</code>: el número de fallos seguidos, la espera hasta el próximo reintento y el mensaje.</td></tr>
+</tbody>
+</table>
+</div>
+<p>El tamaño de la respuesta no crece con el historial. Sí crece con las ejecuciones no terminadas, que vienen todas en <code>runs</code> y en <code>queue</code>.</p>
 <p>Ejemplo con un cupo, un lote de prioridad 100 en curso y una ejecución de aplicación en cola. Se omiten <code>policy</code> y <code>events</code>:</p>
 <pre><code class="language-json">{
   "limit": 1,
   "occupied": 1,
   "available": 0,
+  "draining": false,
+  "safeToRestart": false,
+  "unconfirmed": [],
   "queue": [{ "id": "8f0c…", "priority": 25 }],
   "resources": {
     "maxSlots": 1,
@@ -294,11 +403,69 @@ fi
     "limitedBy": null
   },
   "runs": [
-    { "id": "2b7e…", "status": "running", "priority": 100, "step": 1, "kind": "batch", "model": null },
-    { "id": "8f0c…", "status": "queued", "priority": 25, "step": 0, "kind": "application", "model": null }
-  ]
+    { "seq": 41, "id": "2b7e…", "status": "running", "priority": 100, "step": 1, "kind": "batch", "model": null,
+      "title": null, "manualHold": 0, "cancelReason": null, "endedAt": null },
+    { "seq": 42, "id": "8f0c…", "status": "queued", "priority": 25, "step": 0, "kind": "application", "model": "sim/echo",
+      "title": "Revisa el ticket 8472", "manualHold": 0, "cancelReason": null, "endedAt": null }
+  ],
+  "history": {
+    "runs": { "omitted": 2840, "before": 11587 },
+    "events": { "omitted": 11620, "before": 11621 }
+  }
 }
 </code></pre>
+<h2 id="historial"><a class="header" href="#historial">Historial</a></h2>
+<p><code>GET /api/state</code> trae solo lo más reciente. El resto se pide por páginas, hacia atrás:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Método y ruta</th><th>Respuesta</th></tr>
+</thead>
+<tbody>
+<tr><td><code>GET /api/history/runs</code></td><td><code>{"runs":[…],"next":…}</code>: ejecuciones terminadas, de la más reciente a la más antigua, con los mismos campos que <code>runs</code> en el estado global.</td></tr>
+<tr><td><code>GET /api/history/events</code></td><td><code>{"events":[…],"next":…}</code>: los eventos inmediatamente anteriores al cursor, ordenados por <code>seq</code> como en el estado global.</td></tr>
+</tbody>
+</table>
+</div>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Parámetro</th><th>Contrato</th></tr>
+</thead>
+<tbody>
+<tr><td><code>limit</code></td><td>Tamaño de la página, de 1 a 1000. Por defecto 100.</td></tr>
+<tr><td><code>before</code></td><td>Cursor. Sin él, la página empieza por lo más reciente. Para continuar donde termina el estado global, usa <code>history.runs.before</code> o <code>history.events.before</code>. Para seguir hacia atrás, usa el <code>next</code> de la página anterior.</td></tr>
+<tr><td><code>run</code></td><td>Solo en eventos: limita la página a los de esa ejecución.</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>next</code> es <code>null</code> cuando no queda nada más antiguo. Los cursores son estables: cada uno identifica un punto fijo del historial, así que la actividad nueva no repite ni salta elementos al paginar. Un cursor de ejecuciones no sirve para eventos ni al revés. Un parámetro desconocido, repetido o fuera de rango devuelve 400.</p>
+<pre><code class="language-sh"># Los 100 eventos anteriores a los que trae /api/state
+curl -s "http://127.0.0.1:3000/api/history/events?before=11621"
+
+# Todo el historial de una ejecución, hasta 1000 eventos
+curl -s "http://127.0.0.1:3000/api/history/events?run=$ID&amp;limit=1000"
+</code></pre>
+<pre><code class="language-json">{
+  "events": [
+    { "seq": 11619, "id": "2b7e…", "type": "step_start", "step": 2, "time": 1796550000000, "detail": null },
+    { "seq": 11620, "id": "2b7e…", "type": "finished", "step": 2, "time": 1796550000450, "detail": null }
+  ],
+  "next": 11519
+}
+</code></pre>
+<h3 id="retención"><a class="header" href="#retención">Retención</a></h3>
+<p>Las ejecuciones terminadas se borran, con sus eventos, 30 días después de terminar. <code>RETENTION_DAYS</code> cambia el plazo. Admite decimales y <code>0</code> desactiva el borrado.</p>
+<pre><code class="language-sh">RETENTION_DAYS=7 npm start
+</code></pre>
+<ul>
+<li>Nunca se borra nada de una ejecución no terminada, por antigua que sea.</li>
+<li>Tras el borrado, <code>GET /api/runs/:id</code> devuelve 404 y su <code>Idempotency-Key</code> queda libre: repetir la solicitud crea una ejecución nueva.</li>
+<li>El borrado corre al iniciar y luego cada hora, o con más frecuencia si el plazo es corto.</li>
+<li><code>queue.sqlite</code> deja de crecer, pero el archivo no se achica: SQLite reutiliza el espacio liberado.</li>
+<li>Se borra también su <a href="herramientas.html#dónde-trabajan">carpeta de trabajo</a>, con los archivos que el agente haya dejado.</li>
+<li><code>GET /api/runs/:id/chat</code> devuelve 404. La conversación sigue guardada en <code>pi.sqlite</code>, que no deja de crecer: la versión 1.8.0 de Pi Durable no ofrece cómo eliminar una conversación.</li>
+</ul>
 <h2 id="configurar-capacidad-y-política"><a class="header" href="#configurar-capacidad-y-política">Configurar capacidad y política</a></h2>
 <div class="table-wrapper">
 <table>
@@ -307,13 +474,14 @@ fi
 </thead>
 <tbody>
 <tr><td><code>POST /api/limit</code></td><td><code>{"limit":8}</code>, entero de 0 a 64. Cero pausa las admisiones.</td></tr>
+<tr><td><code>POST /api/drain</code></td><td><code>{"on":true}</code> activa el <a href="#drenar-antes-de-reiniciar">drenado</a> y <code>{"on":false}</code> lo quita.</td></tr>
 <tr><td><code>POST /api/resources</code></td><td>Campos opcionales: <code>maxSlots</code> y <code>minSlots</code> de 0 a 64, <code>targetCpuPercent</code> entero de 1 a 100 y <code>minAvailableMemoryMiB</code> entero positivo. Omitir un objetivo lo desactiva. Omitir <code>maxSlots</code> conserva el techo.</td></tr>
 <tr><td><code>GET /api/policy</code></td><td>Devuelve <code>{"policy":{…},"recipes":[…]}</code>: la política vigente y las recetas, cada una con <code>id</code>, <code>name</code>, <code>description</code> y <code>policy</code>.</td></tr>
 <tr><td><code>POST /api/policy</code></td><td>Política nueva. Los campos omitidos toman su valor por defecto, así que <code>{}</code> restablece la política por defecto.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Las tres rutas POST devuelven <code>200</code> con <code>{"ok":true}</code>. Un campo desconocido o fuera de rango devuelve 400 y no cambia nada. La configuración persiste en SQLite. Consulta los campos y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<p>Las rutas POST devuelven <code>200</code> con <code>{"ok":true}</code>. Un campo desconocido o fuera de rango devuelve 400 y no cambia nada. La configuración persiste en SQLite. Consulta los campos y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
 <pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/policy
 
 curl -s http://127.0.0.1:3000/api/policy \
@@ -324,6 +492,64 @@ curl -s http://127.0.0.1:3000/api/resources \
   -H 'Content-Type: application/json' \
   -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
 </code></pre>
+<h2 id="drenar-antes-de-reiniciar"><a class="header" href="#drenar-antes-de-reiniciar">Drenar antes de reiniciar</a></h2>
+<p><code>POST /api/drain</code> con <code>{"on":true}</code> detiene la entrega de pasos sin tocar el límite de cupos. Sirve para reiniciar o actualizar el servicio sin cortar a un agente a mitad de un paso.</p>
+<ul>
+<li>Las ejecuciones en curso terminan su paso, guardan el punto seguro y vuelven a la cola. Conservan su lugar: al quitar el drenado retoman antes que las de su misma prioridad que llegaron después. Su evento <code>yield</code> trae <code>detail.reason: "drain"</code>.</li>
+<li>Ninguna ejecución recibe un paso nuevo, tampoco las urgentes ni las que despiertan de una espera. Se pueden seguir enviando, cancelando y pausando ejecuciones, y cambiar su prioridad.</li>
+<li>El drenado se guarda en SQLite. Sigue activo después de reiniciar y solo se quita con <code>{"on":false}</code>.</li>
+</ul>
+<p>La respuesta trae el estado tras el cambio:</p>
+<pre><code class="language-json">{ "ok": true, "draining": true, "occupied": 2, "safeToRestart": false }
+</code></pre>
+<p><code>safeToRestart</code> pasa a <code>true</code> cuando el último paso en curso termina. Consulta <code>draining</code> y <code>safeToRestart</code> en <code>GET /api/state</code> antes de reiniciar:</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/drain -H 'Content-Type: application/json' -d '{"on":true}'
+curl -s http://127.0.0.1:3000/api/state    # esperar "safeToRestart": true
+# reiniciar el servicio
+curl -s http://127.0.0.1:3000/api/drain -H 'Content-Type: application/json' -d '{"on":false}'
+</code></pre>
+<p>Una ejecución en <code>unconfirmed</code> ocupa un cupo, así que <code>safeToRestart</code> sigue en <code>false</code> mientras Pi Durable no confirme su paso.</p>
+<h2 id="proveedores-de-modelos"><a class="header" href="#proveedores-de-modelos">Proveedores de modelos</a></h2>
+<p>Las credenciales de los proveedores se gestionan desde Configuración, en Ciruela. Estas son las rutas que usa esa página. Ninguna devuelve un secreto.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Método y ruta</th><th>Cuerpo o respuesta</th></tr>
+</thead>
+<tbody>
+<tr><td><code>GET /api/credentials</code></td><td><code>{"proveedores":[…],"login":…}</code>: el estado de cada proveedor y la conexión en curso, si hay una.</td></tr>
+<tr><td><code>POST /api/credentials/key</code></td><td><code>{"provider":"openai","key":"…"}</code>. Guarda una API key. Solo para proveedores con <code>conexion: "clave"</code>.</td></tr>
+<tr><td><code>POST /api/credentials/login</code></td><td><code>{"provider":"openai","type":"oauth"}</code> inicia sesión con la cuenta. <code>{"provider":"azure","type":"api_key"}</code> inicia una conexión por preguntas. Responde enseguida. Admite una conexión a la vez.</td></tr>
+<tr><td><code>GET /api/credentials/login/events</code></td><td><a href="#avisos-en-vez-de-consultas">Avisa</a> cada avance de la conexión en curso.</td></tr>
+<tr><td><code>GET /api/credentials/login</code></td><td>Avance de la conexión: <code>proveedor</code>, <code>tipo</code>, <code>estado</code> (<code>en_curso</code>, <code>listo</code> o <code>error</code>), <code>eventos</code>, <code>pregunta</code> y <code>error</code>. <code>null</code> si no hubo ninguna.</td></tr>
+<tr><td><code>POST /api/credentials/answer</code></td><td><code>{"value":"…"}</code>. Responde la <code>pregunta</code> pendiente. En una pregunta de opciones, <code>value</code> es el <code>id</code> de la opción.</td></tr>
+<tr><td><code>POST /api/credentials/cancel</code></td><td><code>{}</code>. Cancela la conexión en curso.</td></tr>
+<tr><td><code>POST /api/credentials/logout</code></td><td><code>{"provider":"openai"}</code>. Borra la credencial guardada.</td></tr>
+<tr><td><code>POST /api/credentials/forget</code></td><td><code>{"provider":"openai"}</code>. Vuelve a ofrecer los modelos que el proveedor había rechazado.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Cada elemento de <code>proveedores</code> tiene estos campos:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Contenido</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code>, <code>nombre</code></td><td>Identificador de pi-ai y nombre para mostrar.</td></tr>
+<tr><td><code>credencial</code></td><td><code>api_key</code>, <code>oauth</code>, <code>env</code> si las credenciales vienen del servidor (por ejemplo, una variable de entorno) o <code>null</code>.</td></tr>
+<tr><td><code>origen</code></td><td>Con <code>env</code>, de dónde salen: el nombre de la variable o del mecanismo.</td></tr>
+<tr><td><code>incompleta</code></td><td>Hay una credencial guardada, pero le faltan datos o archivos en el servidor.</td></tr>
+<tr><td><code>conexion</code></td><td><code>clave</code> si basta una API key. <code>asistente</code> si la conexión pide varios datos por preguntas.</td></tr>
+<tr><td><code>suscripcion</code></td><td><code>permitida</code> si se ofrece iniciar sesión con la cuenta, <code>prohibida</code> si el proveedor no lo admite en herramientas de terceros y <code>no_aplica</code> si no tiene inicio de sesión.</td></tr>
+<tr><td><code>esSuscripcion</code></td><td>La sesión usa una suscripción de pago.</td></tr>
+<tr><td><code>modelos</code></td><td>Lista de <code>{ "id", "nombre" }</code> con los modelos que la cuenta puede usar. Vacía sin credencial.</td></tr>
+<tr><td><code>rechazados</code></td><td>Identificadores de los modelos que el proveedor rechazó con esta credencial. No aparecen en <code>modelos</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Los eventos de una conexión tienen <code>type</code>: <code>auth_url</code> con <code>url</code>, <code>device_code</code> con <code>userCode</code> y <code>verificationUri</code>, e <code>info</code> o <code>progress</code> con <code>message</code>. Una <code>pregunta</code> tiene <code>tipo</code> (<code>text</code>, <code>secret</code>, <code>select</code> o <code>manual_code</code>), <code>mensaje</code> y, según el caso, <code>ejemplo</code> u <code>opciones</code>.</p>
+<p>Cambiar la credencial de un proveedor borra su lista de <code>rechazados</code> y vuelve a consultar el catálogo de la cuenta.</p>
 <h2 id="acceso"><a class="header" href="#acceso">Acceso</a></h2>
 <p>Por defecto el servicio escucha en <code>127.0.0.1</code> y no pide clave. Tres variables de entorno lo cambian:</p>
 <div class="table-wrapper">
@@ -348,7 +574,7 @@ curl -s http://127.0.0.1:3000/api/resources \
 </ul>
 <p>El servicio no termina TLS: el https lo pone el proxy. La clave es una sola para toda la instalación.</p>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
-<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 401 si falta la clave de acceso, 403 para un origen de navegador o un <code>Host</code> rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
+<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 401 si falta la clave de acceso, 403 para un origen de navegador o un <code>Host</code> rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar y para acciones sobre una ejecución que ya terminó, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 
                     </main>
 

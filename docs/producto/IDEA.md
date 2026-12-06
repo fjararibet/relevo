@@ -2,7 +2,7 @@
 
 Hack Infra Futuro 2026 · **Track 05: Infraestructura y Dev Tools**. Entrega: domingo 6 de diciembre a la 1:00 PM.
 
-Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica), incluidas la prioridad única y las políticas editables. Las razones de cada decisión, las cifras y los riesgos están en [`DECISIONES.md`](DECISIONES.md). Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../chapters/index.md).
+Actualizado el 6 de diciembre de 2026 con lo construido y decidido en el hilo «Ciruela - Core Scheduler» (máquina loica), incluidas la prioridad única y las políticas editables. Qué hace hoy el producto: [`PRODUCTO.md`](PRODUCTO.md). Qué falta: [`BACKLOG.md`](BACKLOG.md). El documento anterior de decisiones, con las cifras y la competencia, se recupera del historial de git: `git show 4c9a8ea:docs/producto/DECISIONES.md`. Cómo se usa: [`README.md`](../../README.md) y las guías de [`docs/`](../chapters/index.md).
 
 ---
 
@@ -82,7 +82,7 @@ Los pasos exactos están en el [`README.md`](../../README.md). Para desarrollar 
 | 25 % | Funcionalidad | Demo de punta a punta: relevo, 1.000 esperas sin cupo, recuperación tras reinicio, políticas en vivo y modelos reales. |
 | 15 % | Complejidad técnica | Puntos seguros en el mismo commit que Pi Durable, permisos idempotentes por paso, reconciliación al reiniciar y cupos que siguen la CPU y la memoria de la máquina. |
 
-Las respuestas para el jurado están en [`DECISIONES.md`](DECISIONES.md#respuestas-para-el-jurado).
+Las respuestas para el jurado están [al final](#11-respuestas-para-el-jurado).
 
 ## 8. Qué cambió respecto a la idea original
 
@@ -102,15 +102,7 @@ La idea del video y del primer plan era más amplia. Lo que sale y por qué:
 
 ## 9. Siguiente
 
-En el orden que se recomendó en el hilo:
-
-1. Límites por recurso, por ejemplo `browser: 1` o `gpu: 1`.
-2. Un máximo de adelantamientos por caché para cada ejecución.
-3. Cambiar la prioridad de una ejecución en curso.
-4. Ejecución diferida durable (`notBefore`).
-5. Drenado para desplegar: límite 0 e indicador «seguro para reiniciar».
-6. Cancelación por ID, eventos incrementales (SSE), reconciliación automática sin reabrir y autenticación por token.
-7. Políticas con código propio del usuario. Hoy una política solo combina las cinco decisiones.
+Lo pendiente y la decisión tomada sobre cada punto están en [`BACKLOG.md`](BACKLOG.md). La propuesta de extensión para sesiones de Pi está en [`EXTENSION-PI.md`](EXTENSION-PI.md).
 
 ## 10. Entrega
 
@@ -118,3 +110,12 @@ En el orden que se recomendó en el hilo:
 - [ ] Proyecto publicado online antes del domingo a la 1:00 PM. `docs/site/` se puede servir como sitio estático.
 - [ ] Evidencia pública en una red social.
 - [ ] Demo de punta a punta ensayada en la máquina de la mesa.
+
+## 11. Respuestas para el jurado
+
+1. **«¿Por qué no corren todos a la vez?»** Cada agente activo ocupa memoria, CPU y parte del límite de la API. Uno en espera solo ocupa unos KB en SQLite: con 16 GiB sostuvimos 16.064 pausados y 12.928 activos.
+2. **«¿Esto no lo hace Temporal o LangGraph?»** Ordenan la cola. Ninguno saca a un agente que ya tiene cupo para dárselo a otro.
+3. **«¿Qué pasa si se pausa mandando un correo?»** La cesión ocurre en un punto seguro, nunca durante una herramienta. Si el proceso muere a mitad de una, Pi solo la repite si está marcada como segura. Si no, le avisa al modelo que quedó interrumpida.
+4. **«¿Cuánto cuesta retomar?»** 1,47 ms en p95. En tokens, solo se pierde la caché si la pausa es larga, y por eso ordenamos por vencimiento de caché.
+5. **«¿Cuánto espera lo urgente?»** Lo que le falta al paso en curso. En la simulación, la p95 bajó de 178 s a 6 s.
+6. **«¿Quién lo usa el lunes?»** Quien corre agentes de Pi Durable en sus propias máquinas. Envía cada ejecución con `POST /api/runs` y una prioridad.
