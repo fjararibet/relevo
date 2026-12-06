@@ -54,6 +54,8 @@ El panel consulta el historial una vez por segundo. Los identificadores y númer
 
 ## Documentación
 
+[Guía de inicio](docs/index.md) · [Referencia HTTP](docs/api.md) · [Políticas de scheduling](docs/politicas-de-scheduling.md)
+
 | Documento | Qué responde |
 |---|---|
 | [`docs/scheduler.md`](docs/scheduler.md) | API del scheduler, checkpoints y recuperación |
