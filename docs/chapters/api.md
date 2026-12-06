@@ -36,6 +36,38 @@ La respuesta es `201 Created`, con cuerpo `{"id":"…"}` y cabecera `Location: /
 
 Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cancelled` y `failed`. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.
 
+## Sesiones externas
+
+Una aplicación puede usar el scheduler para coordinar sus propios turnos. Cada sesión comparte la cola, los cupos, la política y la pausa manual con Pi Durable. Las llamadas usan el mismo acceso HTTP del servidor. Si hay una clave configurada, envía `Authorization: Bearer <clave>`.
+
+| Operación | Cuerpo o parámetros | Resultado |
+| --- | --- | --- |
+| `POST /api/sessions` | `client` obligatorio (1–40 letras minúsculas, dígitos, punto, guion o guion bajo). Opcionales: `label` hasta 120 caracteres, `priority` 0–100 (50 por defecto), `deadlineAt` con zona horaria y `turn` booleano. | 201 y cabecera Location. Con `turn: true` pide el primer turno. La misma Idempotency-Key con el mismo registro normalizado recupera la sesión. Con otros datos devuelve 409. |
+| `GET /api/sessions/:id?wait=30000` | Espera opcional de 0–30000 ms. | Devuelve la vista. Si está en cola, espera un cambio o el timeout. Mantiene el latido mientras la conexión espera. |
+| `POST /api/sessions/:id/turn` | `{"turn":1}` | Solicita el turno indicado. Repetirlo recupera el estado. |
+| `POST /api/sessions/:id/heartbeat` | `{"turn":1}` | Renueva una sesión vigente. Un número desactualizado devuelve 409 con la vista. |
+| `POST /api/sessions/:id/release` | `{"turn":1,"next":"idle"}` | Devuelve el permiso. `idle` deja la sesión en espera, `continue` compite por el siguiente turno, `done` termina y `failed` registra un fallo con `error` opcional de hasta 2000 caracteres. Repetir la última devolución confirmada devuelve la vista actual. |
+| `POST /api/sessions/:id/cancel` | `{"turn":1}` para retirar esa solicitud en cola, o `{}` para cerrar una sesión en cola o inactiva. | Una retirada invalida el número de turno y deja la sesión en espera. Si la concesión ganó la carrera, devuelve 409 con la vista: el cliente devuelve el permiso con `release`. Cerrar una sesión ya terminada es idempotente. |
+
+La vista incluye `id`, `client`, `label`, `priority`, `status`, `manualHold`, `turn`, `position`, `leaseExpiresAt` y `heartbeatMs`. La posición empieza en cero y vale null fuera de la cola elegible. El vencimiento se expresa en milisegundos Unix. En una sesión terminada vale null. Un ID desconocido o de otro tipo devuelve 404.
+
+Trabaja solo tras recibir `running` para el turno solicitado. Mientras trabajas, envía un latido cada 10 segundos. Si el servidor devuelve `cancelling`, termina el trabajo y devuelve el cupo. A los 30 segundos sin latido caduca el permiso o la solicitud en cola y se invalida ese turno. Diez minutos de inactividad cierran la sesión. Al reiniciar, el servidor conserva las concesiones activas y da 30 segundos para reconectar. Si se pierde la conexión, el permiso no garantiza exclusión pasada su fecha de vencimiento: el proceso externo debe dejar de trabajar y resincronizarse antes de continuar.
+
+Ejemplo para un turno corto en un servidor local sin autenticación:
+
+```sh
+base=http://127.0.0.1:3000/api/sessions
+session=$(curl -fsS "$base" -H 'Content-Type: application/json' -d '{"client":"script","turn":true}')
+id=$(echo "$session" | jq -r .id)
+while [ "$(echo "$session" | jq -r .status)" = queued ]; do
+  session=$(curl -fsS "$base/$id?wait=30000") || exit 1
+done
+if [ "$(echo "$session" | jq -r '.status == "running" and .turn == 1')" = true ]; then
+  echo "Ejecutando el primer turno"
+  curl -fsS "$base/$id/release" -H 'Content-Type: application/json' -d '{"turn":1,"next":"done"}'
+fi
+```
+
 ## Estado global
 
 `GET /api/state` devuelve un snapshot con estos campos:
@@ -53,7 +85,7 @@ Los estados son `queued`, `running`, `waiting`, `cancelling`, `finished`, `cance
 | `host` | Lecturas de la máquina, aunque no haya objetivos: `cpuPercent`, `availableMemoryMiB`, `totalMemoryMiB`, `memorySource`, el consumo del propio proceso (`processCpuPercent`, `processRssMiB`) y el resto por diferencia (`otherCpuPercent`, `otherMemoryMiB`). |
 
 - `queue` es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de `order` y por llegada. `priority` muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.
-- `runs[].kind` es `"application"` para las ejecuciones de `POST /api/runs` y `"batch"` para los lotes de prueba.
+- `runs[].kind` es `"application"` para las ejecuciones de `POST /api/runs`, `"batch"` para los lotes de prueba y `"external"` para las sesiones de lanzadores. En estas últimas, `model` identifica al cliente y `title` contiene su etiqueta.
 - `runs[].step` es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.
 - `runs[].model` es `proveedor/modelo` en las ejecuciones de aplicación y en los lotes con un modelo real. En los lotes simulados es `null`.
 - `runs[].title` es un texto corto para mostrar: el `title` o `name` de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser `null`.

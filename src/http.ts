@@ -1,5 +1,6 @@
+import type {Scheduler} from './scheduler.ts';
 import type {ResourceConfig} from './resources.ts';
-import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
+import {InvalidSubmission, SubmissionConflict, parseSubmission, parseSessionRequest, parseSessionCommand, type Submission} from './runs.ts';
 import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
@@ -24,6 +25,7 @@ export interface Batch {
 }
 
 export interface Controls {
+  sessions: Pick<Scheduler, 'openSession' | 'sessionCommand' | 'pollSession'>;
   chat(id:string): Promise<unknown>;
   steer(id:string,text:string,key:string): Promise<unknown>;
   submit(input: Submission, key?: string): string;
@@ -99,6 +101,23 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         return res.end(loginPage);
       }
       if (req.method === 'GET') {
+        const session = /^\/api\/sessions\/([a-zA-Z0-9_-]+)$/.exec(route);
+        if (session) {
+          const query = new URLSearchParams(req.url?.split('?')[1]);
+          const raw = query.get('wait') ?? '0';
+          if (!/^\d+$/.test(raw)) throw new RequestError(400, 'Invalid wait');
+          const wait = integer(Number(raw), 'wait', 0, 30000);
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          res.once('close', abort);
+          try {
+            const view = await controls.sessions.pollSession(session[1], wait, controller.signal);
+            if (!res.destroyed) return view ? json(200, view) : json(404, {error:'Unknown external session'});
+            return;
+          } finally {
+            res.off('close', abort);
+          }
+        }
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
@@ -125,12 +144,22 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
         if(chat){const {text,key}=input;if(typeof text!=="string"||!text.trim()||text.length>8000||typeof key!=="string"||!/^[-a-zA-Z0-9]{8,80}$/.test(key))throw new RequestError(400,"Indicación o clave inválida.");
           const id=await controls.steer(chat[1],text.trim(),key);return id==null?json(409,{error:"La ejecución no admite indicaciones en este momento."}):json(202,{id})}
-        if (route === '/api/runs') {
+        if (route === '/api/runs' || route === '/api/sessions') {
           const key = req.headers['idempotency-key'];
           if (key !== undefined && (typeof key !== 'string' || !key.trim())) throw new RequestError(400, 'Invalid Idempotency-Key');
+          if (route === '/api/sessions') {
+            const session = controls.sessions.openSession(parseSessionRequest(input), key);
+            res.setHeader('Location', '/api/sessions/' + session.id);
+            return json(201, session);
+          }
           const id = controls.submit(parseSubmission(input), key);
           res.setHeader('Location', '/api/runs/' + id);
           return json(201, {id});
+        }
+        const session = /^\/api\/sessions\/([a-zA-Z0-9_-]+)\/(turn|heartbeat|release|cancel)$/.exec(route);
+        if (session) {
+          const result = controls.sessions.sessionCommand(session[1], parseSessionCommand(session[2], input));
+          return json(result.status, result.body);
         }
         if (route === '/api/resources') {
           if (input.maxSlots !== undefined) integer(input.maxSlots, 'maxSlots', 0, 64);

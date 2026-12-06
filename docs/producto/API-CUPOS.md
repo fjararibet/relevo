@@ -1,14 +1,22 @@
 # Plan: API de cupos para lanzadores externos
 
-**Estado:** listo para implementar. Rama base: `docs/extension-pi-modo-llamada`.
+**Estado:** implementado. Contrato vigente en la [referencia HTTP](../chapters/api.md#sesiones-externas). Rama base: `docs/extension-pi-modo-llamada`.
 
 ## Objetivo
 
 Cualquier aplicación que lance agentes, como Pi, Claude Code, Codex, T3 o un script, debe poder pedir un cupo a Relevo antes de cada turno y devolverlo al terminar. Esos turnos comparten con las ejecuciones del servidor la cuenta de cupos, la política, los objetivos de CPU y memoria, las pausas manuales y el panel.
 
-Hoy solo ocupan cupo los agentes que el servidor ejecuta en Pi Durable (`POST /api/runs`, `POST /api/batches`). Una app externa solo puede leer y cambiar la configuración.
+Antes de esta implementación solo ocupaban cupo los agentes que el servidor ejecuta en Pi Durable (`POST /api/runs`, `POST /api/batches`). Una app externa solo podía leer y cambiar la configuración.
 
 **Fuera de alcance:** limitar procesos ya iniciados (cgroups, señales), detener un turno a la mitad, el cliente JS, el comando de terminal y el adaptador de Pi. Esos tres últimos son las fases siguientes y consumen esta API.
+
+## Correcciones acordadas en la implementación
+
+- El número de turno identifica una concesión. Caducar o retirar una solicitud lo invalida; solo una devolución aceptada puede reconocerse como repetida. Un latido antiguo recibe 409 antes de poder renovar el permiso vigente.
+- Retirar una solicitud y cerrar una sesión tienen cuerpos distintos. Si el cliente cancela justo cuando se admite su turno, recibe el estado activo y debe devolverlo.
+- El contador de pasos consecutivos se persiste para mantener el quantum tras un reinicio. El cierre por plazo mantiene ocupado el cupo hasta la devolución o la caducidad del permiso, incluso en estado `cancelling`.
+- Las claves de registro son independientes de las de ejecuciones de aplicación. Las esperas largas se liberan al cerrar la conexión y mantienen el latido mientras el cliente sigue esperando.
+- Ante una partición de red, el servidor solo controla la admisión. El lanzador debe respetar la fecha de vencimiento para evitar solapar trabajo con una nueva concesión.
 
 ## Modelo
 
@@ -48,7 +56,7 @@ Respuesta `201` con [la vista de la sesión](#vista-de-la-sesión) y `Location: 
 
 ### `GET /api/sessions/:id?wait=<ms>`: consultar o esperar
 
-Devuelve la vista. Con `wait` (de 0 a 30000), si la sesión está `queued`, la respuesta espera hasta que cambie de estado o se cumpla el tiempo. Es el mecanismo para esperar la concesión sin sondear cada segundo. Se implementa con un `Map<id, Set<resolve>>` que se dispara después de cada `commit` que cambia la fila. Hay que cerrar las esperas pendientes en `stop()` de `server.ts`, antes de `closeAllConnections`. Un `GET` de un id que no es externo devuelve 404.
+Devuelve la vista. Con `wait` (de 0 a 30000), si la sesión está `queued`, la respuesta espera hasta que cambie de estado o se cumpla el tiempo. Es el mecanismo para esperar la concesión sin sondear cada segundo. Se implementa con un `Map<id, Set<resolve>>` que se dispara después de cada `commit` que cambia la fila. Se deben cerrar las esperas pendientes en `stop()` de `server.ts`, antes de `closeAllConnections`. Un `GET` de un id que no es externo devuelve 404.
 
 Cada consulta cuenta como latido.
 
@@ -82,13 +90,13 @@ Respuesta `200` con la vista.
 
 Reglas:
 
-- Solo se acepta con `running` o `cancelling` y `turn === checkpoint + 1`. Repetir la devolución de un turno ya devuelto (`turn === checkpoint`) responde `200` con la vista actual y no hace nada más. Cualquier otro turno devuelve 409.
+- Solo se acepta con `running` o `cancelling` y `turn === checkpoint + 1`. Repetir la última devolución confirmada (`turn === checkpoint === lastRelease`) responde `200` con la vista actual y no hace nada más. Cualquier otro turno devuelve 409.
 - La respuesta dice qué hacer: `running` con `turn: n + 1` significa seguir sin esperar, y `queued` significa esperar con `GET …?wait=`.
 - Con `cancelling`, `settle` cierra la sesión como `cancelled` sin importar `next`.
 
 ### `POST /api/sessions/:id/cancel`: retirar la solicitud o cerrar
 
-Cuerpo `{}`. Con `queued`, vuelve a `waiting`: retira la solicitud, por ejemplo cuando la persona canceló el prompt mientras esperaba. Con `waiting`, cierra la sesión como `cancelled`. Con `running`, devuelve 409, porque hay que devolver el cupo con `release`. Repetir la operación sobre una sesión cerrada devuelve `200`.
+Con `{"turn":n}` retira la solicitud numerada en cola, invalida ese turno y vuelve a `waiting`. Repetir la retirada no cierra la sesión. Con `{}` cierra una sesión en cola o inactiva como `cancelled`. Con `running`, devuelve 409, porque hay que devolver el cupo con `release`. Repetir la operación sobre una sesión cerrada devuelve `200`.
 
 ### Vista de la sesión
 
@@ -112,11 +120,11 @@ Cuerpo `{ "turn": n }` y respuesta con la vista. Con `cancelling` en la respuest
 
 Esta es la parte delicada. Se usan constantes en `scheduler.ts`: `heartbeatMs = 10_000` y `leaseTtlMs = 30_000`.
 
-- Se guarda `lastSeen` (en milisegundos) en la fila con cada llamada de la sesión.
-- **`running` sin latido durante `leaseTtlMs`:** evento `lease_expired` y `settle` con `waiting`, que libera el cupo. No se cancela la sesión: la app puede volver, pedir turno y seguir. Supuesto aceptado: si la app sigue viva pero sin red, su trabajo continúa sin cupo durante un tiempo. Hay que documentarlo.
-- **`queued` sin latido durante `leaseTtlMs`:** vuelve a `waiting` con el evento `request_expired`. Así una terminal cerrada mientras espera no se lleva un cupo cuando le toque.
+- Las lecturas y las operaciones vigentes renuevan `lastSeen` (milisegundos). Una petición de otro turno no renueva el permiso.
+- **`running` sin latido durante `leaseTtlMs`:** evento `lease_expired`, invalidación del turno y transición a `waiting`, que libera el cupo. No se cancela la sesión: la app puede volver, pedir turno y seguir. Supuesto aceptado: si la app sigue viva pero sin red, su trabajo continúa sin cupo durante un tiempo. Hay que documentarlo.
+- **`queued` sin latido durante `leaseTtlMs`:** invalida el número de turno y vuelve a `waiting` con el evento `request_expired`. Así una terminal cerrada mientras espera no se lleva un cupo cuando le toque.
 - **`waiting` sin latido durante 10 minutos:** pasa a `cancelled`. Así no se acumulan sesiones muertas.
-- Una revisión de los tres casos corre en el `setInterval` existente de recursos o en uno propio de 5 s. Debe ejecutar un solo `dispatch()` al final y solo si hubo cambios.
+- El temporizador de plazos despierta al scheduler en el siguiente vencimiento, incluso con el control de recursos desactivado. Debe ejecutar un solo `dispatch()` al final y solo si hubo cambios.
 - **Reinicio del servidor:** el constructor relanza en `recovering` las filas activas. Las de tipo `external` **no deben entrar en `recovering`**, porque bloquearían `dispatch` hasta que vuelvan, y **no deben llamar a `launch`**. Se conservan como `running` con `lastSeen = Date.now()`: la app tiene `leaseTtlMs` para volver a latir. Si no lo hace, vence.
 - `end(run, 'cancelled')` llama a `runtime.cancelParked`. Hay que omitirlo para `external`.
 
@@ -125,14 +133,14 @@ Esta es la parte delicada. Se usan constantes en `scheduler.ts`: `heartbeatMs = 
 1. **`src/runs.ts`.** Agregar `'external'` a los tipos donde corresponda y un `parseSessionRequest(input)` con las validaciones de arriba. Debe lanzar `InvalidSubmission`, que `http.ts` ya convierte en 400.
 2. **`src/stored-run.ts`.** Discriminar por una columna `kind` explícita en lugar de `submission === null`. `work` pasa a tener la variante `{ kind: 'external', client, label }`. `turnRequest` nunca debe recibir una fila `external`: hay que lanzar un error si ocurre.
 3. **`src/scheduler.ts`.**
-   - Esquema de `runs`: nuevas columnas `kind TEXT NOT NULL`, `client TEXT`, `label TEXT` y `lastSeen INTEGER`. Índice `CREATE INDEX leases ON runs(lastSeen) WHERE kind = 'external'`. **Sin migraciones:** al cambiar el esquema hay que regenerar la base, según `AGENTS.md`. Hay que avisarlo en el commit y en el README.
+   - Esquema de `runs`: columnas para el tipo, cliente, etiqueta, último latido, registro original, contador de rotación y últimos turnos devuelto y retirado. Índice `CREATE INDEX leases ON runs(lastSeen) WHERE kind = 'external'`. **Sin migraciones:** al cambiar el esquema hay que regenerar la base, según `AGENTS.md`. Hay que avisarlo en el commit y en el README.
    - `batch` y `submit` escriben `kind`.
    - En `launch` o en `dispatch`, para `external`, no se ejecuta nada: `start` ya dejó `running`. Tampoco se crea un `AbortController`, porque el plazo se comunica con `cancelling`.
-   - Métodos públicos nuevos: `openSession(input, key?)`, `requestTurn(id, turn)`, `releaseTurn(id, turn, next, error?)`, `cancelSession(id)`, `touch(id)` y `session(id)`. `releaseTurn` reutiliza `settle(run, outcome, false, false)` traduciendo `next` a `Outcome`. `settle` ya maneja `ready`, `waiting`, `completed` y `failed`, la pausa manual y la preempción.
-   - Escuchas para el `GET` largo: un `onChange(id)` que se emite después de cada transacción que toca una fila `external`. Basta con emitirlo desde `start`, `enqueue`, `end` y los `UPDATE … status`.
+   - `openSession`, `sessionCommand` y `pollSession` son la interfaz pública. La devolución traduce `next` a un `Outcome` y reutiliza `settle`.
+   - Las esperas por sesión se notifican al terminar la operación síncrona que registra los eventos. El cierre HTTP las retira.
    - `snapshot().runs[].kind` admite `'external'`. `model` es `client` y `title` es `label`.
    - Eventos nuevos en `EventType`: `lease_expired` y `request_expired`.
-4. **`src/http.ts`.** Agregar a `Controls` los métodos anteriores y las cinco rutas. El `GET` largo debe respetar `req.on('close')` para soltar la espera. Las rutas de `pause` y `resume` ya funcionan con el id de una sesión.
+4. **`src/http.ts`.** Agregar a `Controls` los métodos anteriores y las cinco rutas. El `GET` largo debe respetar el cierre de la respuesta HTTP para soltar la espera. Las rutas de `pause` y `resume` ya funcionan con el id de una sesión.
 5. **`src/server.ts`.** Conectar `Controls` y cerrar las esperas largas en `stop()`.
 6. **`public/`.** El monitor y Ciruela muestran `kind: 'external'` con el nombre del cliente. Revisar que el chat oculte el botón: `GET /api/runs/:id/chat` devuelve 404 para estas sesiones, y eso ya se maneja.
 7. **Documentación.**

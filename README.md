@@ -29,11 +29,17 @@ HOST=0.0.0.0 ACCESS_TOKEN="$(openssl rand -hex 24)" npm start
 
 Sin `ACCESS_TOKEN`, cualquiera que alcance el puerto puede lanzar agentes, cambiar la política y gestionar las credenciales de los proveedores. Al escuchar en la red sin clave, el servidor lo avisa al arrancar.
 
+## Cupos para aplicaciones externas
+
+La [API de sesiones externas](docs/chapters/api.md#sesiones-externas) permite pedir un turno, esperar en cola y devolver el permiso. Esta versión cambia el esquema de `queue.sqlite`. Para probarla, conserva el directorio de datos anterior e inicia el servicio con un `DATA_DIR` nuevo. El servidor genera las bases al arrancar. Esta versión no migra ejecuciones previas.
+
+Consulta [cómo integrar un lanzador, qué ocurre entre equipos y las historias de usuario](docs/producto/AGENTES-EXTERNOS.md).
+
 ## Panel Relevo en Pi
 
 Desde la raíz del proyecto, abre Pi con `pi -e ./extensions/relevo.js` y escribe `/relevo` en su menú de comandos. Para cargarlo en todas las sesiones nuevas, instala el directorio con `pi install ./extensions`. Inicia el servidor con `npm start`. El panel usa `http://127.0.0.1:3000`; configura `RELEVO_URL` para otra dirección y `RELEVO_TOKEN` si el servicio requiere una clave.
 
-Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Los límites se aplican a las ejecuciones gestionadas por el servidor. La coordinación automática de turnos de Pi está descrita en el [plan de la extensión](docs/producto/EXTENSION-PI.md).
+Usa ←→ para ajustar el objetivo de CPU total del equipo entre 1 % y 100 %. Un paso a la derecha de 100 % selecciona «Sin objetivo». Enter guarda el valor y Esc descarta la edición. Con ↑↓ puedes configurar por separado la memoria disponible mínima en MiB y los cupos mínimos y máximos. Cada TUI de Pi con la extensión cargada pide un cupo antes de cada turno. Si está en cola, muestra «Relevo · esperando cupo». Esc cancela la espera. La respuesta y las herramientas siguen en el chat; al terminar el turno, el cupo queda libre. Consulta la [guía para probarlo con dos terminales](docs/producto/EXTENSION-PI.md#probar-con-dos-terminales).
 
 ## Agentes con modelos reales
 
