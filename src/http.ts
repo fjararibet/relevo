@@ -1,6 +1,6 @@
 import type {ResourceTargets} from './resources.ts';
 import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
-import type {SchedulingPolicy} from './scheduler.ts';
+import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -8,7 +8,8 @@ import type {Credenciales} from './modelos.ts';
 
 export interface Batch {
   quantity: number;
-  priority: 'urgent' | 'background';
+  /** 0 es la más urgente y 100 la menos. */
+  priority: number;
   steps: number;
   stepMs: number;
   deadlineMs?: number;
@@ -23,7 +24,9 @@ export interface Controls {
   submit(input: Submission, key?: string): string;
   getRun(id: string): unknown;
   state(): unknown;
-  setPolicy(policy: SchedulingPolicy): void;
+  policy(): {policy: SchedulingPolicy; recipes: readonly Recipe[]};
+  /** Valida la política completa; lanza `RangeError` si no es válida. */
+  setPolicy(policy: unknown): void;
   setResourceTargets(config: ResourceTargets & {maxSlots?: number}): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
@@ -57,6 +60,9 @@ async function jsonObject(req: IncomingMessage, maxBytes: number): Promise<Recor
   throw new RequestError(400, 'Se esperaba un objeto JSON.');
 }
 
+/** Etiquetas para las personas. El scheduler solo conoce el número. */
+const priorityLabels: Record<string, number> = {urgent: 0, background: 100};
+
 function integer(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
     throw new RequestError(400, name + ' debe ser un entero entre ' + min + ' y ' + max + '.');
@@ -74,6 +80,7 @@ export function createHttp(controls: Controls) {
       const route = req.url?.split('?')[0] ?? '';
       if (req.method === 'GET') {
         if (route === '/api/state') return json(200, controls.state());
+        if (route === '/api/policy') return json(200, controls.policy());
         const run = /^\/api\/runs\/([^/]+)$/.exec(route);
         if (run) {
           const record = controls.getRun(run[1]);
@@ -103,24 +110,16 @@ export function createHttp(controls: Controls) {
         }
         if (route === '/api/resources') {
           if (input.maxSlots !== undefined) integer(input.maxSlots, 'maxSlots', 0, 64);
+          if (input.minSlots !== undefined) integer(input.minSlots, 'minSlots', 0, 64);
           controls.setResourceTargets(input);
           return json(200, {ok:true});
         }
         if (route === '/api/limit') {
-          controls.setLimit(integer(input.limit, 'limit', 1, 64));
+          controls.setLimit(integer(input.limit, 'limit', 0, 64));
           return json(200, {ok:true});
         }
         if (route === '/api/policy') {
-          const {mode, order} = input;
-          if (mode !== 'strict' && mode !== 'weighted') throw new RequestError(400, 'Modo inválido.');
-          if (order !== 'fifo' && order !== 'deadline' && order !== 'cache') throw new RequestError(400, 'Orden inválido.');
-          controls.setPolicy({
-            mode, order,
-            quantum: integer(input.quantum, 'quantum', 0, 100),
-            reserved: integer(input.reserved, 'reserved', 0, 64),
-            urgentWeight: integer(input.urgentWeight, 'urgentWeight', 1, 1000),
-            backgroundWeight: integer(input.backgroundWeight, 'backgroundWeight', 1, 1000),
-          });
+          controls.setPolicy(input);
           return json(200, {ok:true});
         }
         if (route === '/api/wake') {
@@ -140,8 +139,9 @@ export function createHttp(controls: Controls) {
           return json(200, {ok:true});
         }
         if (route === '/api/batches') {
-          const {priority} = input;
-          if (priority !== 'urgent' && priority !== 'background') throw new RequestError(400, 'Prioridad desconocida.');
+          const priority = typeof input.priority === 'string' && Object.hasOwn(priorityLabels, input.priority)
+            ? priorityLabels[input.priority]
+            : integer(input.priority, 'priority', 0, 100);
           const steps = integer(input.steps, 'steps', 1, 100);
           if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
           let agent: Pick<Batch, 'model' | 'prompt'> = {};

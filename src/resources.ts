@@ -4,7 +4,11 @@ import { cpus, freemem, totalmem } from 'node:os'
 export interface ResourceTargets {
   targetCpuPercent?: number
   minAvailableMemoryMiB?: number
+  /** Cupos que nunca se recortan, aunque la máquina esté bajo presión. Por defecto, 0. */
+  minSlots?: number
 }
+
+export type Resource = 'cpu' | 'memory'
 
 function cpuTimes() {
   let idle = 0
@@ -26,19 +30,30 @@ function availableMiB() {
   return freemem() / 2 ** 20
 }
 
+/**
+ * Cupos que la máquina admite según sus objetivos de CPU y memoria. Son objetivos de admisión: un recorte nunca
+ * detiene un paso en curso, solo impide conceder permisos nuevos.
+ *
+ * - Baja rápido: al pasarse de un objetivo, recorta en proporción al exceso (al menos un cupo).
+ * - Espera el efecto: no vuelve a recortar hasta que las ejecuciones activas bajan al límite ya fijado.
+ * - Sube lento: devuelve un cupo por muestra, solo con trabajo en cola y con holgura en ambos recursos.
+ */
 export class HostCapacity {
   readonly targets: Readonly<ResourceTargets>
   cpuPercent: number | null = null
   availableMemoryMiB: number | null = null
-  memoryPaused = false
+  /** Recurso que provocó el recorte vigente, o `null` si los cupos no están recortados. */
+  limitedBy: Resource | null = null
   private previous: ReturnType<typeof cpuTimes> | undefined
-  private cpuSlots: number
+  private slots: number
 
   constructor(targets: ResourceTargets, occupied: number) {
     this.targets = Object.freeze({ ...targets })
-    this.cpuSlots = Math.max(1, occupied)
+    this.slots = Math.max(1, occupied)
     if (targets.targetCpuPercent !== undefined) this.previous = cpuTimes()
-    this.sampleMemory()
+    // La memoria se conoce al instante: si ya falta, el recorte no espera a la primera muestra.
+    const pressure = this.measure()
+    if (pressure) this.cut(pressure, occupied)
   }
 
   get enabled() {
@@ -46,34 +61,66 @@ export class HostCapacity {
   }
 
   effectiveLimit(maxSlots: number) {
-    if (this.memoryPaused) return 0
-    return this.previous ? Math.min(maxSlots, this.cpuSlots) : maxSlots
+    if (!this.enabled) return maxSlots
+    return Math.min(maxSlots, Math.max(this.targets.minSlots ?? 0, this.slots))
   }
 
-  private sampleMemory() {
-    const floor = this.targets.minAvailableMemoryMiB
-    if (floor === undefined) return
-    this.availableMemoryMiB = Math.floor(availableMiB())
-    const resumeAt = Math.min(totalmem() / 2 ** 20, floor + Math.ceil(floor * 0.1))
-    this.memoryPaused = this.availableMemoryMiB < floor ||
-      (this.memoryPaused && this.availableMemoryMiB < resumeAt)
-  }
-
-  sample(maxSlots: number, queued: boolean) {
-    this.sampleMemory()
-    const target = this.targets.targetCpuPercent
-    if (target === undefined || !this.previous) return
-    const current = cpuTimes()
-    const elapsed = current.total - this.previous.total
-    const busy = elapsed - (current.idle - this.previous.idle)
-    this.previous = current
-    this.cpuSlots = Math.min(maxSlots, this.cpuSlots)
-    if (elapsed <= 0 || busy < 0 || busy > elapsed) return
-    const usage = busy * 100 / elapsed
-    this.cpuPercent = this.cpuPercent === null ? usage : (this.cpuPercent + usage) / 2
-    if (this.cpuPercent > target) this.cpuSlots = Math.max(0, this.cpuSlots - 1)
-    else if (queued && !this.memoryPaused && (this.cpuSlots === 0 || this.cpuPercent <= target * 0.95)) {
-      this.cpuSlots = Math.min(maxSlots, this.cpuSlots + 1)
+  sample(maxSlots: number, occupied: number, queued: boolean) {
+    const pressure = this.measure()
+    this.slots = Math.min(this.slots, maxSlots)
+    if (pressure) {
+      // Un recorte no detiene los pasos en curso: su efecto llega cuando terminan.
+      if (occupied <= this.slots) this.cut(pressure, occupied)
+      else this.limitedBy = pressure.resource
+    } else if (queued && this.slots < maxSlots && this.hasHeadroom()) {
+      this.slots++
     }
+    if (this.slots >= maxSlots) this.limitedBy = null
+  }
+
+  private cut(pressure: { resource: Resource, ratio: number }, occupied: number) {
+    this.slots = Math.max(0, Math.min(this.slots - 1, Math.floor(occupied * pressure.ratio)))
+    this.limitedBy = pressure.resource
+  }
+
+  /** Lee ambos recursos y devuelve el más excedido, con la fracción de carga que cabe en su objetivo. */
+  private measure(): { resource: Resource, ratio: number } | null {
+    let pressure: { resource: Resource, ratio: number } | null = null
+    const floor = this.targets.minAvailableMemoryMiB
+    if (floor !== undefined) {
+      this.availableMemoryMiB = Math.floor(availableMiB())
+      if (this.availableMemoryMiB < floor) pressure = { resource: 'memory', ratio: this.availableMemoryMiB / floor }
+    }
+    const target = this.targets.targetCpuPercent
+    if (target !== undefined && this.previous) {
+      const current = cpuTimes()
+      const elapsed = current.total - this.previous.total
+      const busy = elapsed - (current.idle - this.previous.idle)
+      this.previous = current
+      if (elapsed > 0 && busy >= 0 && busy <= elapsed) {
+        const usage = busy * 100 / elapsed
+        this.cpuPercent = this.cpuPercent === null ? usage : (this.cpuPercent + usage) / 2
+      }
+      if (this.cpuPercent !== null && this.cpuPercent > target) {
+        const ratio = target / this.cpuPercent
+        if (!pressure || ratio < pressure.ratio) pressure = { resource: 'cpu', ratio }
+      }
+    }
+    return pressure
+  }
+
+  /** Holgura para devolver un cupo. Desde cero basta con volver al objetivo de CPU; la memoria exige un 10 % extra. */
+  private hasHeadroom() {
+    const target = this.targets.targetCpuPercent
+    if (target !== undefined) {
+      if (this.cpuPercent === null) return false
+      if (this.cpuPercent > (this.slots === 0 ? target : target * 0.95)) return false
+    }
+    const floor = this.targets.minAvailableMemoryMiB
+    if (floor !== undefined) {
+      const resumeAt = Math.min(totalmem() / 2 ** 20, floor + Math.ceil(floor * 0.1))
+      if (this.availableMemoryMiB === null || this.availableMemoryMiB < resumeAt) return false
+    }
+    return true
   }
 }

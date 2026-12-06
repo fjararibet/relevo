@@ -874,7 +874,7 @@ export class PiDurableAdapter {
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
 export type StepContext = {
 	id: string;
-	priority: string;
+	priority: number;
 	step: number;
 	steps: number;
 	deadline: number | null;
