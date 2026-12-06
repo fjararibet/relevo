@@ -113,6 +113,7 @@ import {
 	defineTool,
 	type AfterToolsDecision,
 	type Conversation,
+	InboxDoc,
 	GenerationTask,
 	Harness,
 	hook,
@@ -130,6 +131,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { num, obj, str } from "@earendil-works/pi-schema";
+import { conclusion, evidence, exampleFor } from "./sample-work.ts";
 import { esLimiteDeUso } from "./limites.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -342,6 +344,16 @@ export function simProvider(timeScale = 1): Provider {
 			const input = context.messages.findLast(message => message.role === "user");
 			return fauxAssistantMessage(input ? messageText(input) : "");
 		}
+		// Casos de ejemplo: consulta sus registros, anota la conclusión y responde.
+		const first = context.messages.find(m => m.role === "user");
+		const example = first && exampleFor(messageText(first));
+		if (example) {
+			await sleep(1100 * timeScale, options?.signal);
+			const n = context.messages.filter(m => m.role === "toolResult").length;
+			if (n < example.lookups.length) return fauxAssistantMessage(fauxToolCall("consultar_registro", { referencia: example.lookups[n] }, { id: `registro_${n + 1}` }), { stopReason: "toolUse" });
+			if (n === example.lookups.length) return fauxAssistantMessage(fauxToolCall("anotar", { texto: conclusion(example.id) }, { id: `nota_${n + 1}` }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(conclusion(example.id));
+		}
 		const spec = specFromContext(context.messages);
 		const step = 2 * context.messages.filter((m) => m.role === "assistant").length + 1;
 		const action = simAction(spec, step);
@@ -534,7 +546,9 @@ export class PiDurableAdapter {
 		const existing = await this.state(execId);
 		if (existing !== undefined) return existing;
 		const toolNames = spec.agent?.tools;
-		const tools = toolNames ? this.#agentTools.filter(tool => toolNames.includes(tool.name)) : this.#agentTools;
+		// `consultar_registro` lee los casos de ejemplo: solo la reciben los agentes simulados.
+		const available = this.#agentTools.filter(tool => spec.agent?.provider === SIM_PROVIDER || tool.name !== "consultar_registro");
+		const tools = toolNames ? available.filter(tool => toolNames.includes(tool.name)) : available;
 		let created: ExecState | undefined;
 		await this.harness.createConversation(
 			{
@@ -739,6 +753,52 @@ export class PiDurableAdapter {
 		} while (cursor !== undefined);
 	}
 
+	async chat(execId: string) {
+        const state = await this.state(execId);
+        if (!state) return null;
+        const conv = await this.harness.conversation(state.conversationId, this.#ctx);
+        if (!conv) return null;
+        const items: Record<string, unknown>[] = [];
+        let cursor: Parameters<Conversation["entries"]>[2];
+        do {
+            const page = await conv.entries({order:"ascending"}, 250, cursor, this.#ctx);
+            for (const entry of page.items) for (const m of entry.model ?? []) {
+                if (m.role === "system") continue;
+                if (m.role === "toolResult") {
+                    items.push({kind:"result", id:m.toolCallId, name:m.toolName, error:m.isError, details:m.details, duration:m.durationMs,
+                        text:m.content.map(b=>b.type==="text"?b.text:"[Imagen]").join("\n")});
+                } else if (typeof m.content === "string") items.push({kind:m.role,text:m.content});
+                else for (const b of m.content) {
+                    if (b.type==="text") items.push({kind:m.role,text:b.text});
+                    else if (b.type==="toolCall") items.push({kind:"call",id:b.id,name:b.name,args:b.arguments});
+                    else if (b.type==="image") items.push({kind:m.role,text:"[Imagen]"});
+                }
+            }
+            cursor = page.next;
+        } while(cursor !== undefined);
+        const inbox = await this.harness.snapshot(InboxDoc,state.conversationId,this.#ctx);
+        return {items,pending:inbox?.items.flatMap(i=>i.mode==="steer"&&typeof i.content==="string"?[i.content]:[])??[],
+            phase:state.phase, model:state.spec.agent?.modelId??"sim/sim-1",
+            // Motivo del fallo y espera pedida por el proveedor: sin ellos, una ejecución con modelo real falla o se detiene sin explicación.
+            detail:state.phase==="failed"?state.detail:null, limit:state.limit?{until:state.limit.until,detail:state.limit.detail}:null,
+            writable:!!state.submissionId&&!state.limit&&!TERMINAL_PHASES.has(state.phase)&&state.phase!=="aborting"};
+    }
+
+    async steer(execId:string,text:string,requestId:string) {
+        const id=await this.#conversationId(execId);
+        if (!id) return null;
+        const conv=await this.harness.conversation(id,this.#ctx);
+        if (!conv) return null;
+        try {
+            return await conv.commit(async tx=>{
+                const d=await tx.doc(ExecDoc,id);
+                const sub=d.submissionId ? await tx.submission(d.submissionId) : undefined;
+                if (!sub || sub.status!=="placed" || d.limit || TERMINAL_PHASES.has(d.phase)||d.phase==="aborting") return null;
+                return conv.admit(tx,{type:"input",content:text,whenBusy:"steer",whenIdle:"reject",requestId:"chat:"+requestId});
+            },this.#ctx);
+        } catch(err){if(err instanceof Error && err.name==="ConversationIdle") return null;throw err}
+    }
+
 	/** Mensajes guardados (sin los de sistema), para depurar y para comprobar que el simulador es reproducible. */
 	async transcript(execId: string): Promise<{ role: string; text: string }[]> {
 		const conversationId = await this.#conversationId(execId);
@@ -904,8 +964,8 @@ export class PiDurableAdapter {
 
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
 type OptionalSettings = "stepMs" | "waitAfterStep" | "waitMs" | "agent";
-export type StepContext = Omit<SchedulerStep, OptionalSettings | "priority" | "steps"> &
-	Partial<Pick<SchedulerStep, OptionalSettings>> & { priority: string; steps: number | null };
+export type StepContext = Omit<SchedulerStep, OptionalSettings | "steps"> &
+	Partial<Pick<SchedulerStep, OptionalSettings>> & { steps: number | null };
 
 /** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
 export type WakeHandler = (id: string, step: number) => boolean;
@@ -970,7 +1030,7 @@ export class PiDurableRuntime {
 			throw error;
 		}
 		const context = { id: grant.id, step: grant.step, steps: null, agent,
-			priority: String(grant.priority), deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
+			priority: grant.priority, deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
 		const result = recovering ? await this.recoverStep(context) : await this.runStep(context);
 		if (result === "retry" || result === "limited") return result;
 		if (result === "failed") return { state: "failed", error: (await this.adapter.state(grant.id))?.detail ?? "Pi Durable execution failed" };
@@ -1211,6 +1271,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		return external ? `efecto externo del paso ${args.step}` : `paso ${args.step}: ${args.ms} ms`;
 	};
 	/** Herramienta de los agentes reales: guarda un avance en la conversación. Sin efectos externos. */
+	const consultar = gatedTool("consultar_registro","Consulta un registro ficticio del conjunto de ejemplo.",obj({ referencia:str() }),true,async ({referencia})=>JSON.stringify(evidence(referencia)??{error:"Sin registro"}));
 	const anotar = gatedTool("anotar", "Registra un avance intermedio del trabajo.", obj({ texto: str() }), true, async ({ texto }: { texto: string }) => `Anotado: ${texto}`);
 
 	/**
@@ -1254,6 +1315,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 		name: "scheduler",
 		tasks: [Gate, Limit],
 		tools: [
+			consultar,
 			gatedTool("sim_work", "Trabajo simulado de un paso, sin efectos externos.", simParams, true, simRun(false)),
 			gatedTool("sim_external", "Efecto externo simulado que no es seguro repetir.", simParams, false, simRun(true)),
 			anotar,
@@ -1265,7 +1327,7 @@ function schedulerExtension(emit: (event: DurableEvent) => void) {
 			}),
 		],
 	});
-	return { extension, agentTools: [anotar] as readonly ToolRegistration[], limitTask: Limit };
+	return { extension, agentTools: [anotar,consultar] as readonly ToolRegistration[], limitTask: Limit };
 }
 
 type LimitTaskDef = ReturnType<typeof schedulerExtension>["limitTask"];

@@ -1,24 +1,11 @@
 import type { PiDurableRuntime } from './durable.ts'
-import { HostCapacity, type ResourceTargets } from './resources.ts'
+import { HostCapacity, type Resource, type ResourceTargets } from './resources.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parseSubmission, SubmissionConflict, type RunRecord, type Submission, type Outcome } from './runs.ts'
+import { bandRanges, defaultPolicy, parsePolicy, upgradePolicy, type SchedulingPolicy } from './policy.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
-export type Priority = 'urgent' | 'background'
-
-export interface SchedulingPolicy {
-  mode: 'strict' | 'weighted'
-  quantum: number
-  urgentWeight: number
-  backgroundWeight: number
-  reserved: number
-  order: 'fifo' | 'deadline' | 'cache'
-}
-
-export const defaultPolicy: Readonly<SchedulingPolicy> = Object.freeze({
-  mode: 'strict', quantum: 0, urgentWeight: 4, backgroundWeight: 1, reserved: 0, order: 'fifo',
-})
 /** Agente real (requisito 8): modelo de pi-ai e instrucción inicial. Sin él, corre el simulado. */
 export type Agent = {
   provider: string
@@ -30,7 +17,8 @@ export type Agent = {
 
 export interface BatchOptions {
   quantity: number
-  priority: Priority
+  /** 0 es la más urgente y 100 la menos. */
+  priority: number
   steps: number
   deadlineMs?: number
   waitAfterStep?: number
@@ -41,7 +29,7 @@ export interface BatchOptions {
 
 export interface StepContext {
   id: string
-  priority: Priority
+  priority: number
   step: number
   steps: number
   deadline: number | null
@@ -58,35 +46,68 @@ export interface StepContext {
  */
 export type StepResult = 'completed' | 'waiting' | 'failed' | 'finished' | 'limited'
 export interface Snapshot {
+  policy: SchedulingPolicy
   limit: number
   occupied: number
   available: number
-  queue: { urgent: string[], background: string[], application?: string[] }
+  /** Ejecuciones listas, en el orden en que la política las elegiría. */
+  queue: { id: string, priority: number }[]
+  resources: ResourceTargets & {
+    maxSlots: number
+    effectiveLimit: number
+    cpuPercent: number | null
+    availableMemoryMiB: number | null
+    limitedBy: Resource | null
+  }
   events: { seq: number, id: string, type: string, step: number, time: number }[]
-  runs: { id: string, status: string, priority: Priority | number, step: number, model?: string | null }[]
+  runs: { id: string, status: string, priority: number, step: number, kind: 'batch' | 'application',
+    model: string | null, title: string | null, manualHold: number }[]
 }
 
 interface Run {
-  submission: string | null
-  cacheExpiresAt: number | null
-  rank: number | null
-  turnSteps: number
   id: string
-  priority: Priority | 'application'
+  priority: number
   status: string
   checkpoint: number
   steps: number
+  /** Lugar en la cola. Se conserva mientras la ejecución corre, para devolverla a su lugar original. */
+  queueSeq: number | null
+  queuedAt: number | null
+  preemptions: number
   deadline: number | null
   waitAfterStep: number | null
   stepMs: number
   waitMs: number | null
   agent: string | null
+  /** Solicitud de una ejecución de aplicación; `null` en los lotes de prueba. */
+  submission: string | null
+  cacheExpiresAt: number | null
+  /** Pausa manual: 1 mientras la ejecución no debe recibir cupos. */
+  manualHold: number
+  /** Pasos seguidos desde la última admisión. Solo en memoria. */
+  turnSteps: number
 }
+
+/** Por qué la ejecución con cupo lo pierde ante otra: la desplazan o le toca rotar. */
+type Displaced = 'preempt' | 'rotate'
+interface Choice {
+  run: Run
+  displaced?: Displaced
+  /** Nueva posición del ciclo ponderado, si esta concesión consume un turno. */
+  cursor?: number
+}
+
+type SqlValue = number | string | null
 
 function integer(name: string, value: number, min: number, max = Number.MAX_SAFE_INTEGER) {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     throw new RangeError(`${name} must be an integer between ${min} and ${max}`)
   }
+}
+
+function compare(a: number[], b: number[]) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+  return 0
 }
 
 const maxTimer = 2 ** 31 - 1
@@ -122,34 +143,29 @@ export class Scheduler {
           singleton INTEGER PRIMARY KEY CHECK (singleton = 1), config TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS runs (
-          id TEXT PRIMARY KEY, priority TEXT NOT NULL, status TEXT NOT NULL,
-          checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER,
-          deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL
+          id TEXT PRIMARY KEY, priority INTEGER NOT NULL, status TEXT NOT NULL,
+          checkpoint INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL, queueSeq INTEGER, queuedAt INTEGER,
+          preemptions INTEGER NOT NULL DEFAULT 0, deadline INTEGER, waitAfterStep INTEGER, stepMs INTEGER NOT NULL,
+          waitMs INTEGER, wakeAt INTEGER, agent TEXT, submission TEXT, requestKey TEXT, result TEXT,
+          cacheExpiresAt INTEGER, manualHold INTEGER NOT NULL DEFAULT 0
         );
-        CREATE INDEX IF NOT EXISTS ready ON runs(priority DESC, queueSeq) WHERE status = 'queued';
-        CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
-        CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, step INTEGER NOT NULL, time INTEGER NOT NULL
         );
       `)
-      this.sql('INSERT OR IGNORE INTO scheduling_policy VALUES (1, ?, 0)').run(JSON.stringify(defaultPolicy))
-      this.policy = JSON.parse(String(this.sql('SELECT config FROM scheduling_policy').get()!.config))
-      const columns = this.sql('PRAGMA table_info(runs)').all().map(row => row.name)
-      if (!columns.includes('waitMs')) this.db.exec('ALTER TABLE runs ADD COLUMN waitMs INTEGER')
-      if (!columns.includes('wakeAt')) this.db.exec('ALTER TABLE runs ADD COLUMN wakeAt INTEGER')
-      if (!columns.includes('agent')) this.db.exec('ALTER TABLE runs ADD COLUMN agent TEXT')
-      this.db.exec("CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL")
-      for (const [name, type] of [['submission', 'TEXT'], ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT'], ['cacheExpiresAt', 'INTEGER']]) {
-        if (!columns.includes(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`)
-      }
-      this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL")
-      this.db.exec("DROP INDEX IF EXISTS byRank")
-      this.db.exec("CREATE INDEX IF NOT EXISTS byAscendingRank ON runs(priority, rank ASC, queueSeq) WHERE status = 'queued'")
+      this.migrateRuns()
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS queued ON runs(priority, queueSeq) WHERE status = 'queued';
+        CREATE INDEX IF NOT EXISTS byStatus ON runs(status);
+        CREATE INDEX IF NOT EXISTS byDeadline ON runs(deadline) WHERE ${expirable};
+        CREATE INDEX IF NOT EXISTS timedWait ON runs(wakeAt) WHERE status = 'waiting' AND wakeAt IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS runKey ON runs(requestKey) WHERE requestKey IS NOT NULL;
+      `)
+      this.loadPolicy()
       this.sql("INSERT OR IGNORE INTO settings VALUES (1, ?, 'pi-durable')").run(initialLimit)
       const { adapter } = this.sql('SELECT adapter FROM settings').get()!
       if (adapter === 'external') {
-        const unfinished = this.sql(`SELECT id FROM runs WHERE rank IS NOT NULL AND
+        const unfinished = this.sql(`SELECT id FROM runs WHERE submission IS NOT NULL AND
           (status IN ('running','waiting','cancelling') OR (status = 'queued' AND checkpoint > 0)) LIMIT 1`).get()
         if (unfinished) throw new Error('Finish existing application runs with the previous version before upgrading')
         this.sql("UPDATE settings SET adapter = 'pi-durable'").run()
@@ -168,12 +184,55 @@ export class Scheduler {
     }
   }
 
+  /**
+   * Lleva las bases anteriores al esquema actual. Antes la prioridad era una clase de texto (`urgent`, `background` o
+   * `application`) y el número de las ejecuciones de aplicación vivía en `rank`. Ahora toda ejecución tiene un número.
+   */
+  private migrateRuns() {
+    const columns = () => this.db.prepare('PRAGMA table_info(runs)').all()
+    if (columns().some(column => column.name === 'priority' && column.type === 'TEXT')) {
+      this.transaction(() => {
+        const names = columns().map(column => column.name)
+        for (const [name, type] of [['waitMs', 'INTEGER'], ['wakeAt', 'INTEGER'], ['agent', 'TEXT'], ['submission', 'TEXT'],
+          ['rank', 'INTEGER'], ['requestKey', 'TEXT'], ['result', 'TEXT'], ['cacheExpiresAt', 'INTEGER']]) {
+          if (!names.includes(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`)
+        }
+        this.db.exec(`
+          DROP INDEX IF EXISTS ready;
+          DROP INDEX IF EXISTS byRank;
+          DROP INDEX IF EXISTS byAscendingRank;
+          UPDATE runs SET rank = CASE priority WHEN 'urgent' THEN 0 WHEN 'background' THEN 100 ELSE 50 END WHERE rank IS NULL;
+          ALTER TABLE runs DROP COLUMN priority;
+          ALTER TABLE runs RENAME COLUMN rank TO priority;
+        `)
+      })
+    }
+    const names = columns().map(column => column.name)
+    if (!names.includes('queuedAt')) this.db.exec('ALTER TABLE runs ADD COLUMN queuedAt INTEGER')
+    if (!names.includes('preemptions')) this.db.exec('ALTER TABLE runs ADD COLUMN preemptions INTEGER NOT NULL DEFAULT 0')
+    if (!names.includes('manualHold')) this.db.exec('ALTER TABLE runs ADD COLUMN manualHold INTEGER NOT NULL DEFAULT 0')
+  }
+
+  private loadPolicy() {
+    const stored = this.sql('SELECT config FROM scheduling_policy').get()
+    if (!stored) {
+      this.sql('INSERT INTO scheduling_policy VALUES (1, ?, 0)').run(JSON.stringify(this.policy))
+      return
+    }
+    let saved: unknown
+    try { saved = JSON.parse(String(stored.config)) } catch { /* `upgradePolicy` restablece la política por defecto. */ }
+    this.policy = upgradePolicy(saved)
+    if (!isDeepStrictEqual(saved, this.policy)) {
+      this.sql('UPDATE scheduling_policy SET config = ?, cursor = 0').run(JSON.stringify(this.policy))
+    }
+  }
+
   batch(options: BatchOptions): string[] {
     const { quantity, priority, steps, deadlineMs, waitAfterStep, waitMs, stepMs = 1000, agent } = options
     integer('quantity', quantity, 1)
     integer('steps', steps, 1)
     integer('stepMs', stepMs, 0, maxTimer)
-    if (priority !== 'urgent' && priority !== 'background') throw new RangeError('Invalid priority')
+    integer('priority', priority, 0, 100)
     if (waitAfterStep !== undefined) integer('waitAfterStep', waitAfterStep, 1, steps)
     if (waitMs !== undefined) {
       integer('waitMs', waitMs, 1, maxTimer)
@@ -187,8 +246,8 @@ export class Scheduler {
       for (let i = 0; i < quantity; i++) {
         const id = randomUUID()
         const seq = this.event(id, 'queued', 0)
-        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
-          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
+        this.sql(`INSERT INTO runs(id, priority, status, queueSeq, queuedAt, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
+          VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, now, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
         ids.push(id)
       }
     })
@@ -209,9 +268,9 @@ export class Scheduler {
       const id = randomUUID()
       this.runtime.validateAgent(body)
       const seq = this.event(id, 'queued', 0)
-      this.sql(`INSERT INTO runs(id, status, priority, rank, submission, queueSeq, steps, stepMs, deadline, requestKey)
-        VALUES (?, 'queued', 'application', ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
-          seq, body.deadlineAt ? Date.parse(body.deadlineAt) : null, key ?? null)
+      this.sql(`INSERT INTO runs(id, status, priority, submission, queueSeq, queuedAt, steps, stepMs, deadline, requestKey)
+        VALUES (?, 'queued', ?, ?, ?, ?, 0, 0, ?, ?)`).run(id, body.priority, JSON.stringify(body),
+          seq, Date.now(), body.deadlineAt ? Date.parse(body.deadlineAt) : null, key ?? null)
       return id
     })
     this.dispatch()
@@ -219,9 +278,9 @@ export class Scheduler {
   }
 
   getRun(id: string): RunRecord | undefined {
-    const row = this.sql('SELECT status, rank AS priority, result FROM runs WHERE id = ? AND rank IS NOT NULL').get(id)
+    const row = this.sql('SELECT status, priority, result FROM runs WHERE id = ? AND submission IS NOT NULL').get(id)
     if (!row) return undefined
-    return { id, status: row.status, priority: row.priority, ...(row.result ? JSON.parse(String(row.result)) : {}) }
+    return { id, status: row.status, priority: row.priority, ...(row.result ? JSON.parse(String(row.result)) : {}) } as RunRecord
   }
 
   setLimit(n: number): void {
@@ -231,20 +290,22 @@ export class Scheduler {
   }
 
   setResourceTargets(config: ResourceTargets & { maxSlots?: number }): void {
-    const { maxSlots, targetCpuPercent, minAvailableMemoryMiB } = config
-    if (Object.keys(config).some(k => !['maxSlots', 'targetCpuPercent', 'minAvailableMemoryMiB'].includes(k))) {
+    const { maxSlots, targetCpuPercent, minAvailableMemoryMiB, minSlots } = config
+    if (Object.keys(config).some(k => !['maxSlots', 'targetCpuPercent', 'minAvailableMemoryMiB', 'minSlots'].includes(k))) {
       throw new RangeError('Unknown resource target')
     }
     if (maxSlots !== undefined) integer('maxSlots', maxSlots, 0)
     if (targetCpuPercent !== undefined) integer('targetCpuPercent', targetCpuPercent, 1, 100)
     if (minAvailableMemoryMiB !== undefined) integer('minAvailableMemoryMiB', minAvailableMemoryMiB, 1)
-    const targets = { targetCpuPercent, minAvailableMemoryMiB }
+    if (minSlots !== undefined) integer('minSlots', minSlots, 0)
+    const targets = { targetCpuPercent, minAvailableMemoryMiB, minSlots }
     this.transaction(() => {
       this.sql('INSERT OR REPLACE INTO resource_targets VALUES (1, ?)').run(JSON.stringify(targets))
       if (maxSlots !== undefined) this.sql('UPDATE settings SET capacity = ?').run(maxSlots)
     })
-    if (targetCpuPercent !== this.host.targets.targetCpuPercent ||
-        minAvailableMemoryMiB !== this.host.targets.minAvailableMemoryMiB) this.monitorResources(targets)
+    const current = this.host.targets
+    if (targetCpuPercent !== current.targetCpuPercent || minAvailableMemoryMiB !== current.minAvailableMemoryMiB ||
+        minSlots !== current.minSlots) this.monitorResources(targets)
     this.dispatch()
   }
 
@@ -253,32 +314,26 @@ export class Scheduler {
     this.host = new HostCapacity(targets, this.capacity().occupied)
     if (!this.host.enabled) return
     this.resourceTimer = setInterval(() => {
-      const { limit } = this.capacity()
+      const { limit, occupied } = this.capacity()
       const before = this.host.effectiveLimit(limit)
-      const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' LIMIT 1").get()
-      this.host.sample(limit, queued)
+      const queued = !!this.sql("SELECT 1 FROM runs WHERE status = 'queued' AND manualHold = 0 LIMIT 1").get()
+      this.host.sample(limit, occupied, queued)
       if (this.host.effectiveLimit(limit) > before) this.dispatch()
     }, 2000)
   }
 
-  setPolicy(policy: SchedulingPolicy): void {
-    if (policy.mode !== 'strict' && policy.mode !== 'weighted') throw new RangeError('Modo inválido')
-    if (policy.order !== 'fifo' && policy.order !== 'deadline' && policy.order !== 'cache') throw new RangeError('Orden inválido')
-    integer('quantum', policy.quantum, 0)
-    integer('reserved', policy.reserved, 0)
-    integer('urgentWeight', policy.urgentWeight, 1, 1000)
-    integer('backgroundWeight', policy.backgroundWeight, 1, 1000)
-    const reset = policy.mode !== this.policy.mode || policy.urgentWeight !== this.policy.urgentWeight ||
-      policy.backgroundWeight !== this.policy.backgroundWeight
+  /** Reemplaza la política. Rige desde la siguiente concesión; los pasos en curso conservan su cupo. */
+  setPolicy(policy: unknown): void {
+    const next = parsePolicy(policy)
+    const restart = next.priority !== this.policy.priority || !isDeepStrictEqual(next.bands, this.policy.bands)
     this.sql('UPDATE scheduling_policy SET config = ?, cursor = CASE WHEN ? THEN 0 ELSE cursor END')
-      .run(JSON.stringify(policy), Number(reset))
-    this.policy = { ...policy }
+      .run(JSON.stringify(next), Number(restart))
+    this.policy = next
     this.dispatch()
   }
 
-  private queueOrder() {
-    if (this.policy.order === 'cache') return 'CASE WHEN cacheExpiresAt > ? THEN cacheExpiresAt END ASC NULLS LAST, queueSeq'
-    return this.policy.order === 'deadline' ? 'deadline IS NULL, deadline, queueSeq' : 'queueSeq'
+  getPolicy(): SchedulingPolicy {
+    return structuredClone(this.policy)
   }
 
   wake(id: string, expectedStep?: number): boolean {
@@ -296,27 +351,48 @@ export class Scheduler {
     return woke
   }
 
+  /**
+   * Pausa o reanuda una ejecución a mano. Una ejecución pausada termina su paso en curso, cede el cupo en el punto
+   * seguro y no vuelve a competir hasta que se reanude. Al reanudarse entra al final de la cola, como al despertar.
+   */
+  hold(id: string, pause: boolean): boolean {
+    const changed = this.transaction(() => {
+      const run = this.sql('SELECT status, checkpoint, manualHold FROM runs WHERE id = ?').get(id)
+      if (!run || !['running', 'queued', 'waiting'].includes(String(run.status))) return false
+      if (Boolean(run.manualHold) === pause) return true
+      const seq = this.event(id, pause ? 'pause_requested' : 'manual_resume', Number(run.checkpoint))
+      this.sql('UPDATE runs SET manualHold = ? WHERE id = ?').run(Number(pause), id)
+      if (!pause && run.status === 'queued') {
+        this.sql('UPDATE runs SET queueSeq = ?, queuedAt = ? WHERE id = ?').run(seq, Date.now(), id)
+      }
+      return true
+    })
+    if (changed) this.dispatch()
+    return changed
+  }
+
   status(id: string) {
     return this.sql("SELECT status FROM runs WHERE id = ?").get(id)?.status
   }
 
-  snapshot() {
+  snapshot(): Snapshot {
     const { limit, occupied } = this.capacity()
-    const cacheClock = this.policy.order === 'cache' ? [Date.now()] : []
-    const queue: Snapshot['queue'] = { urgent: [], background: [] }
-    for (const row of this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND rank IS NULL ORDER BY priority DESC, ${this.queueOrder()}`).iterate(...cacheClock)) {
-      queue[row.priority as Priority].push(row.id as string)
-    }
-    const application = this.sql(`SELECT id FROM runs WHERE status = 'queued' AND priority = 'application'
-      ORDER BY rank ASC, ${this.queueOrder()}`).all(...cacheClock)
-    if (application.length) queue.application = application.map(row => String(row.id))
+    const effectiveLimit = this.host.effectiveLimit(limit)
+    const order = this.queueOrder(Date.now())
     return {
-      policy: { ...this.policy }, limit, occupied, available: Math.max(0, this.host.effectiveLimit(limit) - occupied), queue,
-      resources: { ...this.host.targets, maxSlots: limit, effectiveLimit: this.host.effectiveLimit(limit),
-        cpuPercent: this.host.cpuPercent, availableMemoryMiB: this.host.availableMemoryMiB, memoryPaused: this.host.memoryPaused },
+      policy: this.getPolicy(), limit, occupied, available: Math.max(0, effectiveLimit - occupied),
+      queue: this.sql(`SELECT id, priority FROM runs WHERE status = 'queued' AND manualHold = 0 ORDER BY ${order.sql}`)
+        .all(...order.params) as unknown as Snapshot['queue'],
+      resources: { ...this.host.targets, maxSlots: limit, effectiveLimit, cpuPercent: this.host.cpuPercent,
+        availableMemoryMiB: this.host.availableMemoryMiB,
+        limitedBy: effectiveLimit < limit ? this.host.limitedBy : null },
       events: this.sql('SELECT seq, id, type, step, time FROM events ORDER BY seq').all() as unknown as Snapshot['events'],
-      runs: this.sql(`SELECT id, status, coalesce(rank, priority) AS priority, checkpoint + (${active}) AS step,
-        agent ->> '$.provider' || '/' || (agent ->> '$.modelId') AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
+      runs: this.sql(`SELECT id, status, priority, manualHold, checkpoint + (${active}) AS step,
+        CASE WHEN submission IS NULL THEN 'batch' ELSE 'application' END AS kind,
+        substr(coalesce(submission ->> '$.input.title', submission ->> '$.input.name',
+          CASE WHEN json_type(submission, '$.input') = 'text' THEN submission ->> '$.input' END, agent ->> '$.prompt'), 1, 120) AS title,
+        coalesce(agent ->> '$.provider' || '/' || (agent ->> '$.modelId'),
+          submission ->> '$.agent.model.provider' || '/' || (submission ->> '$.agent.model.modelId')) AS model FROM runs ORDER BY rowid`).all() as unknown as Snapshot['runs'],
     }
   }
 
@@ -366,70 +442,179 @@ export class Scheduler {
     return run.deadline !== null && run.deadline <= Date.now()
   }
 
-  private enqueue(run: Run, type: string) {
+  /** Devuelve la ejecución a la cola: al final, o a su lugar anterior si `keepPlace`. */
+  private enqueue(run: Run, type: string, keepPlace = false) {
     const seq = this.event(run.id, type, run.checkpoint)
-    this.sql("UPDATE runs SET status = 'queued', queueSeq = ? WHERE id = ?").run(seq, run.id)
+    this.sql(`UPDATE runs SET status = 'queued', queuedAt = ?,
+      queueSeq = CASE WHEN ? THEN coalesce(queueSeq, ?) ELSE ? END WHERE id = ?`)
+      .run(Date.now(), Number(keepPlace), seq, seq, run.id)
   }
 
   private markAwake(run: Run) {
     this.enqueue(run, 'wake')
-    if (run.priority !== 'application' && run.checkpoint === run.steps) this.end(run, 'finished')
+    if (run.submission === null && run.checkpoint === run.steps) this.end(run, 'finished')
+  }
+
+  /** Cede el cupo en un punto seguro. Una rotación siempre va al final; el resto sigue `policy.resume`. */
+  private release(run: Run, displaced?: Displaced) {
+    if (displaced === 'preempt') this.sql('UPDATE runs SET preemptions = preemptions + 1 WHERE id = ?').run(run.id)
+    this.enqueue(run, 'yield', displaced !== 'rotate' && this.policy.resume === 'original')
   }
 
   private end(run: Run, status: 'cancelled' | 'finished' | 'failed') {
-    this.sql('UPDATE runs SET status = ?, queueSeq = NULL WHERE id = ?').run(status, run.id)
+    this.sql('UPDATE runs SET status = ?, manualHold = 0, queueSeq = NULL WHERE id = ?').run(status, run.id)
     this.event(run.id, status, run.checkpoint)
     if (status === 'cancelled') queueMicrotask(() => {
       if (!this.closed) void this.runtime.cancelParked(run.id).catch(error => console.error('Cancelación durable', run.id, error))
     })
   }
 
-  // Evaluate the next grant with the current step's slot provisionally released.
-  private choose(current?: Run): { run: Run, weighted: boolean } | undefined {
-    const { limit, occupied } = this.capacity()
-    const effectiveLimit = this.host.effectiveLimit(limit)
-    if (occupied - Number(!!current) >= effectiveLimit) return
-    const now = Date.now()
-    const cacheClock = this.policy.order === 'cache' ? [now] : []
-    const candidate = (priority: Priority | 'application'): Run | undefined => {
-      const head = this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority = ?
-        AND (deadline IS NULL OR deadline > ?) ORDER BY rank ASC, ${this.queueOrder()} LIMIT 1`).get(priority, now, ...cacheClock) as unknown as Run | undefined
-      if (!current || current.priority !== priority) return head
-      if (!head) return current
-      if (current.rank !== head.rank) return current.rank! < head.rank! ? current : head
-      if (this.policy.order === 'cache') {
-        const expiry = (r: Run) => r.cacheExpiresAt !== null && r.cacheExpiresAt > now ? r.cacheExpiresAt : Infinity
-        if (expiry(current) !== expiry(head)) return expiry(current) < expiry(head) ? current : head
-      }
-      if (this.policy.order === 'deadline' && current.deadline !== head.deadline) {
-        return (current.deadline ?? Infinity) < (head.deadline ?? Infinity) ? current : head
-      }
-      return this.policy.quantum && current.turnSteps >= this.policy.quantum ? head : current
+  // ─── Política ──────────────────────────────────────────────────────────────
+
+  /**
+   * Clave con la que una ejecución en cola puede desplazar a la que tiene el cupo, de mayor a menor peso: prioridad y
+   * criterios de `policy.order`. Quedan fuera el orden de llegada y el envejecimiento, que ordenan la cola pero nunca
+   * desplazan a nadie.
+   */
+  private rankKey(run: Run, now: number): number[] {
+    const key = this.policy.priority === 'ignore' ? [] : [run.priority]
+    for (const criterion of this.policy.order) {
+      if (criterion === 'arrival') break
+      if (criterion === 'deadline') key.push(run.deadline ?? Infinity)
+      else if (criterion === 'cache') key.push(run.cacheExpiresAt !== null && run.cacheExpiresAt > now ? run.cacheExpiresAt : Infinity)
+      else key.push(run.checkpoint)
     }
-    const app = candidate('application')
-    const urgent = candidate('urgent')
-    const backgroundActive = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority = 'background'`).get()!.n)
-    const backgroundAllowed = backgroundActive - Number(current?.priority === 'background') < effectiveLimit - this.policy.reserved
-    const background = backgroundAllowed ? candidate('background') : undefined
-    let run = urgent ?? background
-    let weighted = false
-    if (urgent && background && this.policy.mode === 'weighted') {
-      const cursor = Number(this.sql('SELECT cursor FROM scheduling_policy').get()!.cursor)
-      run = cursor < this.policy.urgentWeight ? urgent : background
-      weighted = true
-    }
-    if (app && (!run || app.rank! < (run.priority === 'urgent' ? 0 : 100))) return { run: app, weighted: false }
-    return run && { run, weighted }
+    return key
   }
 
-  private start(run: Run, fromQueue: boolean, weighted: boolean) {
-    if (weighted) this.sql('UPDATE scheduling_policy SET cursor = (cursor + 1) % ?')
-      .run(this.policy.urgentWeight + this.policy.backgroundWeight)
+  /**
+   * `ORDER BY` de la cola: el mismo orden que `rankKey`, con la llegada como último desempate. Con `aged`, cada
+   * ejecución compite con su prioridad mejorada en un punto entero por cada `policy.agingSeconds` de espera. Los
+   * puntos son enteros para que dos ejecuciones igual de envejecidas sigan desempatando por `order` y por llegada.
+   */
+  private queueOrder(now: number, aged = true): { sql: string, params: SqlValue[] } {
+    const terms: string[] = []
+    const params: SqlValue[] = []
+    if (this.policy.priority !== 'ignore') {
+      if (aged && this.policy.agingSeconds) {
+        terms.push('max(0, priority - max(0, CAST((? - coalesce(queuedAt, ?)) / ? AS INTEGER)))')
+        params.push(now, now, this.policy.agingSeconds * 1000)
+      } else terms.push('priority')
+    }
+    for (const criterion of this.policy.order) {
+      if (criterion === 'arrival') break
+      if (criterion === 'deadline') terms.push('deadline IS NULL, deadline')
+      else if (criterion === 'cache') {
+        terms.push('CASE WHEN cacheExpiresAt > ? THEN cacheExpiresAt END ASC NULLS LAST')
+        params.push(now)
+      } else terms.push('checkpoint')
+    }
+    terms.push('queueSeq')
+    return { sql: terms.join(', '), params }
+  }
+
+  /** Primera ejecución en cola dentro de un rango de prioridades, según la política. */
+  private head(lo: number, hi: number, now: number, aged = true): Run | undefined {
+    if (lo > hi) return undefined
+    const order = this.queueOrder(now, aged)
+    return this.sql(`SELECT * FROM runs WHERE status = 'queued' AND manualHold = 0 AND priority BETWEEN ? AND ?
+      AND (deadline IS NULL OR deadline > ?)
+      ORDER BY ${order.sql} LIMIT 1`).get(lo, hi, now, ...order.params) as unknown as Run | undefined
+  }
+
+  /**
+   * Prioridad máxima que puede recibir un cupo ahora. Cada reserva deja `slots` cupos a las prioridades de
+   * `maxPriority` o menores: el resto de las ejecuciones activas no puede ocupar más que los cupos restantes.
+   */
+  private reservedCeiling(effectiveLimit: number, current?: Run) {
+    let ceiling = 100
+    for (const { slots, maxPriority } of this.policy.reservations) {
+      if (maxPriority >= ceiling) continue
+      const busy = Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND priority > ? AND id != ?`)
+        .get(maxPriority, current?.id ?? '')!.n)
+      if (busy >= effectiveLimit - slots) ceiling = maxPriority
+    }
+    return ceiling
+  }
+
+  /** Ejecuciones activas que conservan su cupo antes que `run` cuando hay que recortar cupos. */
+  private moreUrgentActive(run: Run) {
+    // Con la prioridad ignorada, o ante un empate, decide el identificador para que el resultado sea estable.
+    const priority = this.policy.priority === 'ignore' ? 0 : run.priority
+    const column = this.policy.priority === 'ignore' ? '0' : 'priority'
+    return Number(this.sql(`SELECT count(*) AS n FROM runs WHERE ${active} AND id != ?
+      AND (${column} < ? OR (${column} = ? AND id < ?))`).get(run.id, priority, priority, run.id)!.n)
+  }
+
+  /** `true` si otra ejecución ya no puede desplazar a `run`: no hay preempción o agotó su tope. */
+  private holds(run: Run) {
+    return !this.policy.preempt || (this.policy.maxPreemptions > 0 && run.preemptions >= this.policy.maxPreemptions)
+  }
+
+  /** Decide entre la ejecución que llega a un punto seguro y su rival más fuerte en la cola del mismo tramo. */
+  private contest(self: Run, rival: Run | undefined, now: number): Choice {
+    if (!rival || !this.policy.preempt) return { run: self }
+    const order = compare(this.rankKey(rival, now), this.rankKey(self, now))
+    if (order < 0 && !this.holds(self)) return { run: rival, displaced: 'preempt' }
+    if (order === 0 && this.policy.quantum && self.turnSteps >= this.policy.quantum) return { run: rival, displaced: 'rotate' }
+    return { run: self }
+  }
+
+  /**
+   * Elige quién recibe el siguiente cupo. Con `current`, evalúa el punto seguro de esa ejecución como si su cupo
+   * estuviera libre: el resultado es ella misma si continúa, u otra (o nada) si debe ceder.
+   */
+  private choose(current?: Run): Choice | undefined {
+    const { limit, occupied } = this.capacity()
+    const effectiveLimit = this.host.effectiveLimit(limit)
+    const ceiling = this.reservedCeiling(effectiveLimit, current)
+    const self = current && current.priority <= ceiling ? current : undefined
+    if (occupied - Number(!!current) >= effectiveLimit) {
+      // Sobran ejecuciones activas: no entra nadie de la cola y conservan su cupo las más urgentes.
+      return self && this.moreUrgentActive(self) < effectiveLimit ? { run: self } : undefined
+    }
+    const now = Date.now()
+    const bands = this.policy.priority === 'weighted' ? bandRanges(this.policy.bands) : [{ lo: 0, hi: 100, turns: 1 }]
+    const own = self ? bands.findIndex(band => self.priority <= band.hi) : -1
+    const picks = bands.map((band, i): Choice | undefined => {
+      const hi = Math.min(band.hi, ceiling)
+      // Quien ya corre solo cede ante su rival por prioridad real: el envejecimiento no desplaza a nadie.
+      if (self && i === own) return this.contest(self, this.head(band.lo, hi, now, false), now)
+      const head = this.head(band.lo, hi, now)
+      return head && { run: head }
+    })
+    const live = picks.flatMap((pick, i) => pick ? [i] : [])
+    if (!live.length) return undefined
+    // Con un solo tramo elegible, recibe el cupo y el ciclo conserva su posición.
+    if (live.length === 1) return picks[live[0]]
+    if (self && this.holds(self)) return picks[own]
+
+    // Reparto ponderado: el cursor recorre los turnos de cada tramo y salta los tramos sin candidatas.
+    const total = bands.reduce((sum, band) => sum + band.turns, 0)
+    let position = Number(this.sql('SELECT cursor FROM scheduling_policy').get()!.cursor) % total
+    let index = 0
+    let start = 0
+    while (position >= start + bands[index].turns) start += bands[index++].turns
+    while (!picks[index]) {
+      start += bands[index].turns
+      index++
+      if (index === bands.length) index = start = 0
+      position = start
+    }
+    const pick = picks[index]!
+    const cursor = (position + 1) % total
+    return self && index !== own ? { run: pick.run, displaced: 'preempt', cursor } : { ...pick, cursor }
+  }
+
+  private start(run: Run, fromQueue: boolean, cursor?: number) {
+    if (cursor !== undefined) this.sql('UPDATE scheduling_policy SET cursor = ?').run(cursor)
     run.turnSteps = fromQueue ? 1 : run.turnSteps + 1
-    this.sql("UPDATE runs SET status = 'running', queueSeq = NULL WHERE id = ?").run(run.id)
+    this.sql("UPDATE runs SET status = 'running' WHERE id = ?").run(run.id)
     if (fromQueue && run.checkpoint > 0) this.event(run.id, 'resume', run.checkpoint + 1)
     this.event(run.id, 'step_start', run.checkpoint + 1)
   }
+
+  // ─── Ciclo de vida ─────────────────────────────────────────────────────────
 
   private dispatch() {
     if (this.closed) return
@@ -445,7 +630,7 @@ export class Scheduler {
         for (;;) {
           const next = this.choose()
           if (!next) break
-          this.start(next.run, true, next.weighted)
+          this.start(next.run, true, next.cursor)
           started.push(next.run)
         }
         return started
@@ -493,8 +678,8 @@ export class Scheduler {
       try {
         if (!recovery && (this.expired(run) || controller.signal.aborted)) {
           outcome = { state: 'failed', error: 'Cancelled before execution' }
-        } else if (run.priority === 'application') {
-          const grant = { ...JSON.parse(run.submission!), id: run.id, step, signal: controller.signal }
+        } else if (run.submission !== null) {
+          const grant = { ...JSON.parse(run.submission), id: run.id, step, signal: controller.signal }
           outcome = await this.runtime.advance(grant, recovery)
         } else {
           const context = { id: run.id, priority: run.priority, step, steps: run.steps, stepMs: run.stepMs,
@@ -533,7 +718,7 @@ export class Scheduler {
         return false
       }
       if (outcome === 'retry') {
-        this.enqueue(run, 'retry')
+        this.enqueue(run, 'retry', true)
         return false
       }
       if (outcome === 'limited') {
@@ -543,7 +728,7 @@ export class Scheduler {
         return false
       }
       if (outcome.state === 'completed' || outcome.state === 'failed') {
-        if (run.priority === 'application') {
+        if (run.submission !== null) {
           const data = outcome.state === 'completed' ? { output: outcome.output } : { error: outcome.error }
           this.sql('UPDATE runs SET result = ? WHERE id = ?').run(JSON.stringify(data), run.id)
         }
@@ -554,12 +739,15 @@ export class Scheduler {
         this.sql("UPDATE runs SET status = 'waiting', wakeAt = NULL WHERE id = ?").run(run.id)
         this.event(run.id, 'wait', run.checkpoint)
       } else {
-        const next = recovery ? undefined : this.choose(run)
-        if (next?.run !== run) this.enqueue(run, 'yield')
-        else {
-          this.start(run, false, next.weighted)
+        // Una pausa manual cede el cupo en el punto seguro sin consultar la política ni contar como desplazamiento.
+        const held = !!this.sql('SELECT manualHold FROM runs WHERE id = ?').get(run.id)?.manualHold
+        const next = recovery || held ? undefined : this.choose(run)
+        if (next?.run === run) {
+          this.start(run, false, next.cursor)
           return true
         }
+        if (held) this.enqueue(run, 'paused_at_checkpoint')
+        else this.release(run, next?.displaced)
       }
       return false
     })

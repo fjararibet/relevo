@@ -1,14 +1,16 @@
 import type {ResourceTargets} from './resources.ts';
 import {InvalidSubmission, SubmissionConflict, parseSubmission, type Submission} from './runs.ts';
-import type {SchedulingPolicy} from './scheduler.ts';
+import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import type {Credenciales} from './modelos.ts';
+import {authorized, knownHost, knownOrigin, loginPage, sessionCookie, type Access} from './access.ts';
 
 export interface Batch {
   quantity: number;
-  priority: 'urgent' | 'background';
+  /** 0 es la más urgente y 100 la menos. */
+  priority: number;
   steps: number;
   stepMs: number;
   deadlineMs?: number;
@@ -17,16 +19,23 @@ export interface Batch {
   /** `proveedor/modelo`; sin él, el agente simulado. */
   model?: string;
   prompt?: string;
+  /** Identificador de un caso de ejemplo local, que corre con el modelo simulado. Excluye a `model`. */
+  sample?: string;
 }
 
 export interface Controls {
+  chat(id:string): Promise<unknown>;
+  steer(id:string,text:string,key:string): Promise<unknown>;
   submit(input: Submission, key?: string): string;
   getRun(id: string): unknown;
   state(): unknown;
-  setPolicy(policy: SchedulingPolicy): void;
+  policy(): {policy: SchedulingPolicy; recipes: readonly Recipe[]};
+  /** Valida la política completa; lanza `RangeError` si no es válida. */
+  setPolicy(policy: unknown): void;
   setResourceTargets(config: ResourceTargets & {maxSlots?: number}): void;
   setLimit(limit: number): void;
   batch(input: Batch): string[] | Promise<string[]>;
+  hold(id:string,pause:boolean):boolean;
   wake(id: string): Promise<boolean>;
   credentials?: Pick<Credenciales, 'estado' | 'estadoLogin' | 'guardarClave' | 'cerrarSesion' | 'iniciarLogin' | 'responderLogin' | 'cancelarLogin'>;
 }
@@ -57,6 +66,9 @@ async function jsonObject(req: IncomingMessage, maxBytes: number): Promise<Recor
   throw new RequestError(400, 'Se esperaba un objeto JSON.');
 }
 
+/** Etiquetas para las personas. El scheduler solo conoce el número. */
+const priorityLabels: Record<string, number> = {urgent: 0, background: 100};
+
 function integer(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
     throw new RequestError(400, name + ' debe ser un entero entre ' + min + ' y ' + max + '.');
@@ -64,7 +76,8 @@ function integer(value: unknown, name: string, min: number, max: number): number
   return value;
 }
 
-export function createHttp(controls: Controls) {
+/** Sin `access`, el servidor acepta solo solicitudes locales y no pide clave. */
+export function createHttp(controls: Controls, access: Access = {host: '127.0.0.1', origins: new Set()}) {
   return createServer(async (req, res) => {
     function json(status: number, data: unknown) {
       res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
@@ -72,8 +85,24 @@ export function createHttp(controls: Controls) {
     }
     try {
       const route = req.url?.split('?')[0] ?? '';
+      if (!knownHost(access, req)) throw new RequestError(403, 'Host desconocido.');
+      if (req.method === 'POST' && !knownOrigin(access, req)) throw new RequestError(403, 'Origen desconocido.');
+      if (access.token && req.method === 'POST' && route === '/api/login') {
+        const cookie = sessionCookie(access, req, (await jsonObject(req, 4096)).token);
+        if (!cookie) throw new RequestError(401, 'Clave incorrecta.');
+        res.setHeader('Set-Cookie', cookie);
+        return json(200, {ok:true});
+      }
+      if (!authorized(access, req)) {
+        if (req.method !== 'GET' || route.startsWith('/api/')) throw new RequestError(401, 'Falta la clave de acceso.');
+        res.writeHead(401, {'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
+        return res.end(loginPage);
+      }
       if (req.method === 'GET') {
+        const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
+        if (chat) {const data=await controls.chat(chat[1]);return data?json(200,data):json(404,{error:"Sin conversación Pi Durable para esta ejecución."})}
         if (route === '/api/state') return json(200, controls.state());
+        if (route === '/api/policy') return json(200, controls.policy());
         const run = /^\/api\/runs\/([^/]+)$/.exec(route);
         if (run) {
           const record = controls.getRun(run[1]);
@@ -92,9 +121,10 @@ export function createHttp(controls: Controls) {
         }
       }
       if (req.method === 'POST') {
-        const origin = req.headers.origin;
-        if (origin && origin !== 'http://' + req.headers.host) throw new RequestError(403, 'Origen desconocido.');
         const input = await jsonObject(req, route === '/api/runs' ? 1024 * 1024 : 65536);
+        const chat=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/chat$/.exec(route);
+        if(chat){const {text,key}=input;if(typeof text!=="string"||!text.trim()||text.length>8000||typeof key!=="string"||!/^[-a-zA-Z0-9]{8,80}$/.test(key))throw new RequestError(400,"Indicación o clave inválida.");
+          const id=await controls.steer(chat[1],text.trim(),key);return id==null?json(409,{error:"La ejecución no admite indicaciones en este momento."}):json(202,{id})}
         if (route === '/api/runs') {
           const key = req.headers['idempotency-key'];
           if (key !== undefined && (typeof key !== 'string' || !key.trim())) throw new RequestError(400, 'Invalid Idempotency-Key');
@@ -104,26 +134,21 @@ export function createHttp(controls: Controls) {
         }
         if (route === '/api/resources') {
           if (input.maxSlots !== undefined) integer(input.maxSlots, 'maxSlots', 0, 64);
+          if (input.minSlots !== undefined) integer(input.minSlots, 'minSlots', 0, 64);
           controls.setResourceTargets(input);
           return json(200, {ok:true});
         }
         if (route === '/api/limit') {
-          controls.setLimit(integer(input.limit, 'limit', 1, 64));
+          if (Object.keys(input).some(key => key !== 'limit')) throw new RequestError(400, 'Solo se admite el campo limit.');
+          controls.setLimit(integer(input.limit, 'limit', 0, 64));
           return json(200, {ok:true});
         }
         if (route === '/api/policy') {
-          const {mode, order} = input;
-          if (mode !== 'strict' && mode !== 'weighted') throw new RequestError(400, 'Modo inválido.');
-          if (order !== 'fifo' && order !== 'deadline' && order !== 'cache') throw new RequestError(400, 'Orden inválido.');
-          controls.setPolicy({
-            mode, order,
-            quantum: integer(input.quantum, 'quantum', 0, 100),
-            reserved: integer(input.reserved, 'reserved', 0, 64),
-            urgentWeight: integer(input.urgentWeight, 'urgentWeight', 1, 1000),
-            backgroundWeight: integer(input.backgroundWeight, 'backgroundWeight', 1, 1000),
-          });
+          controls.setPolicy(input);
           return json(200, {ok:true});
         }
+        const action=/^\/api\/runs\/([a-zA-Z0-9_-]+)\/(pause|resume)$/.exec(route);
+        if(action){return controls.hold(action[1],action[2]==="pause")?json(200,{ok:true}):json(409,{error:"La ejecución ya no se puede pausar o reanudar."})}
         if (route === '/api/wake') {
           if (typeof input.id !== 'string') throw new RequestError(400, 'Falta el identificador.');
           if (!await controls.wake(input.id)) throw new RequestError(409, 'La ejecución no está esperando.');
@@ -141,12 +166,16 @@ export function createHttp(controls: Controls) {
           return json(200, {ok:true});
         }
         if (route === '/api/batches') {
-          const {priority} = input;
-          if (priority !== 'urgent' && priority !== 'background') throw new RequestError(400, 'Prioridad desconocida.');
+          const priority = typeof input.priority === 'string' && Object.hasOwn(priorityLabels, input.priority)
+            ? priorityLabels[input.priority]
+            : integer(input.priority, 'priority', 0, 100);
           const steps = integer(input.steps, 'steps', 1, 100);
           if (input.waitMs != null && input.waitAfterStep == null) throw new RequestError(400, 'Indica el paso de espera.');
-          let agent: Pick<Batch, 'model' | 'prompt'> = {};
-          if (input.model != null) {
+          let agent: Pick<Batch, 'model' | 'prompt' | 'sample'> = {};
+          if (input.sample != null) {
+            if (typeof input.sample !== 'string' || input.model != null) throw new RequestError(400, 'Indica un caso de ejemplo o un modelo, no ambos.');
+            agent = {sample: input.sample};
+          } else if (input.model != null) {
             if (typeof input.model !== 'string') throw new RequestError(400, 'Modelo inválido.');
             if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 20000) {
               throw new RequestError(400, 'Escribe la instrucción del agente (hasta 20.000 caracteres).');

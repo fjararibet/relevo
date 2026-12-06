@@ -27,7 +27,15 @@ Tu aplicación envía la definición del agente en cada solicitud. El scheduler 
 
 ## Ajustar el scheduler
 
-El límite de cupos controla cuántas ejecuciones pueden estar activas a la vez. La prioridad de una ejecución de aplicación decide el orden: 0 es la más urgente. La [guía de políticas](politicas-de-scheduling.md) cubre la rotación, el vencimiento del caché y los objetivos de CPU y memoria.
+El límite de cupos controla cuántas ejecuciones pueden estar activas a la vez. Cada ejecución tiene una prioridad de 0 a 100, donde 0 es la más urgente. El scheduler no conoce otra clase de urgencia.
+
+La política de scheduling decide cómo se reparten los cupos. Es global por instalación y se edita desde el panel o por HTTP. Combina cinco decisiones: el reparto entre prioridades, el desempate dentro de una prioridad, la preempción, el lugar al que vuelve quien cede y las reservas. Por defecto, lo más urgente desplaza en el siguiente punto seguro y la ejecución desplazada vuelve a su lugar original.
+
+```sh
+curl -s http://127.0.0.1:3000/api/policy
+```
+
+La respuesta incluye la política vigente y las recetas: combinaciones con nombre, como «FIFO puro» o «Round-robin». La [guía de políticas](politicas-de-scheduling.md) describe cada opción y los objetivos de CPU y memoria de la máquina.
 
 ## Operar el servicio
 
@@ -36,6 +44,6 @@ El límite de cupos controla cuántas ejecuciones pueden estar activas a la vez.
 | `PORT` | Puerto HTTP. Por defecto, 3000. |
 | `DATA_DIR` | Directorio de persistencia. Por defecto, `./data`. Usa una instancia por directorio. |
 
-El proceso escucha en `0.0.0.0`. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.
+El proceso escucha en `127.0.0.1`: solo responde en la misma máquina. La API permite modificar la configuración del scheduler. Para abrirla a la red o publicarla detrás de un dominio, ver [Acceso](api.md#acceso). La documentación estática puede alojarse por separado.
 
 Conserva `queue.sqlite` y `pi.sqlite` en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.

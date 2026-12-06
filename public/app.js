@@ -7,9 +7,12 @@ const lastRender = new Map();
 const timeFormat = new Intl.DateTimeFormat("es", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
 });
-const priorities = { urgent: "Urgente", background: "De fondo" };
+const numberFormat = new Intl.NumberFormat("es");
+const queueShown = 200;
+const targetNames = ["targetCpuPercent", "minAvailableMemoryMiB", "minSlots"];
 const labels = new Map(Object.entries({
   yield: "Cedió el cupo", resume: "Reanudada", wait: "En espera", wake: "Despertada",
+  pause_requested: "Pausa solicitada", paused_at_checkpoint: "Pausada en punto seguro", manual_resume: "Pausa retirada",
   cancel_requested: "Cancelación solicitada", cancelling: "Cancelando", retry: "Reintento",
   runtime_error: "Error del runtime", recovery_error: "Error de recuperación",
   queued: "En cola", ready: "Lista", running: "En curso", started: "Iniciada",
@@ -22,9 +25,13 @@ const labels = new Map(Object.entries({
 }));
 
 let state;
+let runPriority = new Map(); // prioridad por id de ejecución, para el historial
 let limitEdited = false;
 let policyEdited = false;
-const policyForm = byId("policy-form");
+let resourcesEdited = false;
+// El editor de la política vive en `politica.js`, compartido con Ciruela.
+const policyEditor = PolicyEditor.create(byId("policy-form"), { onEdit: () => { policyEdited = true; } });
+const resourcesForm = byId("resources-form");
 let pollTimer;
 let polling = false;
 let refreshPending = false;
@@ -40,21 +47,31 @@ function renderChanged(key, data) {
   return true;
 }
 
-function renderQueue(priority, ids) {
-  if (!renderChanged(priority, ids)) return;
-  byId(priority + "-count").textContent = ids.length;
-  const content = byId(priority + "-queue");
-  if (!ids.length) {
+function renderQueue(queue) {
+  if (!renderChanged("queue", queue)) return;
+  byId("queue-count").textContent = queue.length;
+  const content = byId("queue");
+  if (!queue.length) {
     content.textContent = "Sin ejecuciones en cola.";
     return;
   }
-  const list = document.createElement("ol");
-  for (const id of ids) {
-    const item = document.createElement("li");
-    item.textContent = id;
-    list.append(item);
-  }
-  content.replaceChildren(list);
+  const list = element("ol", {}, queue.slice(0, queueShown).map((run) => element("li", {}, [
+    element("span", { className: "chip" }, [element("span", { className: "sr-only", textContent: "Prioridad " }), run.priority]),
+    run.id,
+  ])));
+  const rest = queue.length - queueShown;
+  content.replaceChildren(list, ...(rest > 0 ? [element("p", { textContent: "y " + rest + " más" })] : []));
+}
+
+function renderResources(resources) {
+  if (!renderChanged("resources", resources)) return;
+  const { maxSlots, effectiveLimit, cpuPercent, availableMemoryMiB, limitedBy } = resources;
+  byId("effective").textContent = effectiveLimit + " / " + maxSlots;
+  byId("cpu-usage").textContent = cpuPercent === null ? "" : "CPU " + Math.round(cpuPercent) + " %";
+  byId("memory-available").textContent = availableMemoryMiB === null
+    ? "" : "Memoria disponible " + numberFormat.format(availableMemoryMiB) + " MiB";
+  byId("limit-reason").textContent = effectiveLimit >= maxSlots
+    ? "" : limitedBy === "cpu" ? "Reducido por CPU" : limitedBy === "memory" ? "Reducido por memoria" : "Ajustando";
 }
 
 function renderPage(view) {
@@ -63,13 +80,12 @@ function renderPage(view) {
   const total = Math.max(1, Math.ceil(items.length / pageSize));
   const page = Math.max(0, Math.min(pages[view], total - 1));
   pages[view] = page;
-  const rows = items.slice(page * pageSize, (page + 1) * pageSize);
+  const rows = items.slice(page * pageSize, (page + 1) * pageSize).map((item) => view === "events"
+    ? [item.seq, timeFormat.format(item.time), item.id, runPriority.get(item.id) ?? "—", label(item.type), item.step]
+    : [item.id, label(item.status), item.priority, item.model ?? (item.kind === "application" ? "Aplicación" : "Simulado"), item.step]);
   if (!renderChanged(view, [page, total, rows])) return;
   const body = document.createDocumentFragment();
-  for (const item of rows) {
-    const cells = view === "events"
-      ? [item.seq, timeFormat.format(item.time), item.id, label(item.type), item.step]
-      : [item.id, label(item.status), priorities[item.priority] ?? item.priority, item.model ?? "Simulado", item.step];
+  for (const cells of rows) {
     const row = document.createElement("tr");
     for (const value of cells) row.insertCell().textContent = value;
     body.append(row);
@@ -88,13 +104,16 @@ function renderPage(view) {
 function renderState(snapshot) {
   snapshot.events.sort((a, b) => b.seq - a.seq);
   state = snapshot;
+  runPriority = new Map(state.runs.map((run) => [run.id, run.priority]));
   byId("occupied").textContent = state.occupied;
   byId("available").textContent = state.available;
+  renderResources(state.resources);
   if (!limitEdited) byId("limit").value = state.limit;
-  if (!policyEdited) {
-    for (const [name, value] of Object.entries(state.policy)) policyForm.elements[name].value = value;
+  if (!resourcesEdited) {
+    for (const name of targetNames) resourcesForm.elements[name].value = state.resources[name] ?? (name === "minSlots" ? 0 : "");
   }
-  for (const priority of Object.keys(priorities)) renderQueue(priority, state.queue[priority]);
+  if (!policyEdited && renderChanged("policy", state.policy)) policyEditor.fill(state.policy);
+  renderQueue(state.queue);
   renderPage("events");
   renderPage("runs");
 }
@@ -128,6 +147,7 @@ async function refresh() {
   }
   polling = true;
   try {
+    if (!policyEditor.recipes) policyEditor.loadRecipes((await request("policy")).recipes);
     renderState(await request("state"));
     connection(true);
   } catch {
@@ -176,8 +196,34 @@ bindForm("limit-form", "limit", (fields) => ({ limit: Number(fields.get("limit")
   return "Límite actualizado.";
 });
 
+resourcesForm.addEventListener("input", () => { resourcesEdited = true; });
+// Omitir un objetivo lo desactiva: el formulario envía siempre los tres valores vigentes y nunca `maxSlots`.
+bindForm("resources-form", "resources", (fields) => {
+  const data = {};
+  for (const name of targetNames) {
+    if (fields.get(name) !== "") data[name] = Number(fields.get(name));
+  }
+  return data;
+}, () => {
+  resourcesEdited = false;
+  return "Objetivos actualizados.";
+});
+
+const priorityInput = byId("priority");
+const priorityShortcuts = byId("batch-form").querySelectorAll("[data-priority]");
+function syncPriorityShortcuts() {
+  for (const button of priorityShortcuts) button.setAttribute("aria-pressed", String(priorityInput.value === button.dataset.priority));
+}
+priorityInput.addEventListener("input", syncPriorityShortcuts);
+for (const button of priorityShortcuts) {
+  button.addEventListener("click", () => {
+    priorityInput.value = button.dataset.priority;
+    syncPriorityShortcuts();
+  });
+}
+
 bindForm("batch-form", "batches", (fields) => {
-  const data = { priority: fields.get("priority") };
+  const data = { priority: Number(fields.get("priority")) };
   if (fields.get("model")) {
     if (!fields.get("prompt").trim()) {
       byId("prompt").focus();
@@ -486,13 +532,13 @@ byId("prompt").addEventListener("keydown", (event) => {
 
 refresh();
 
-policyForm.addEventListener("input", () => { policyEdited = true; });
-bindForm("policy-form", "policy", fields => ({
-  mode: fields.get("mode"), order: fields.get("order"), quantum: Number(fields.get("quantum")),
-  reserved: Number(fields.get("reserved")), urgentWeight: Number(fields.get("urgentWeight")),
-  backgroundWeight: Number(fields.get("backgroundWeight")),
-}), () => {
+// ---------------------------------------------------------------------------------------------------------------
+// Política de scheduling: el editor está en `politica.js`; aquí solo se envía y se compara
+// ---------------------------------------------------------------------------------------------------------------
+
+bindForm("policy-form", "policy", policyEditor.read, () => {
   policyEdited = false;
+  lastRender.delete("policy"); // el próximo sondeo vuelve a cargar la política vigente
   return "Política actualizada.";
 });
 
@@ -530,8 +576,6 @@ byId("scenario").addEventListener("click", async event => {
     const initial = await request("state");
     if (initial.runs.some(r => !["finished", "cancelled", "failed"].includes(r.status)))
       throw new Error("Espera a que terminen las ejecuciones existentes.");
-    if (initial.limit <= initial.policy.reserved)
-      throw new Error("Deja al menos un cupo para el fondo.");
     const key = JSON.stringify([initial.limit, initial.policy]);
     const previous = new Set(initial.runs.map(r => r.id));
     status.textContent = "Ejecutando escenario…";
@@ -550,10 +594,8 @@ byId("scenario").addEventListener("click", async event => {
       if (runs.some(r => ["cancelled", "failed"].includes(r.status))) throw new Error("Una ejecución no completó el escenario.");
       if (runs.every(r => r.status === "finished")) {
         const item = document.createElement("li");
-        const p = current.policy;
-        const mode = p.mode === "strict" ? "Estricta" : "Pesos " + p.urgentWeight + ":" + p.backgroundWeight;
-        item.textContent = [mode, current.limit + " cupos", p.reserved + " reservados", "rotación " + p.quantum,
-          ({ fifo: "FIFO", deadline: "vencimiento", cache: "caché" })[p.order], scenarioMetrics(current.events, background, urgent)].join(" · ");
+        item.textContent = [policyEditor.matchRecipe(current.policy)?.name ?? "Personalizada", current.limit + " cupos",
+          scenarioMetrics(current.events, background, urgent)].join(" · ");
         byId("scenario-results").prepend(item);
         status.textContent = "Escenario completado.";
         return;

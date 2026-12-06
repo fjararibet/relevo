@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-fcc8f064.js";
+            window.path_to_searchindex_js = "searchindex-45ec672c.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -181,34 +181,278 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="políticas-de-scheduling"><a class="header" href="#políticas-de-scheduling">Políticas de scheduling</a></h1>
-<p>Las políticas se aplican al autorizar el primer paso de una ejecución y al llegar a cada punto seguro. Entre las ejecuciones listas, la de menor prioridad numérica recibe el siguiente cupo. Los pasos en curso mantienen su cupo hasta terminar o entrar en espera durable.</p>
-<h2 id="rotación-por-pasos"><a class="header" href="#rotación-por-pasos">Rotación por pasos</a></h2>
-<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando hay otra lista de la misma prioridad y con el mismo orden de preferencia. Al alcanzar el límite, la ejecución pasa al final de su cola. Si es la única candidata, continúa. Con un cupo, tres agentes listos y quantum 1, el orden es A1, B1, C1, A2, B2, C2. Con quantum 2, A puede empezar sus dos primeros pasos seguidos. El valor 0 desactiva la rotación. Una readmisión empieza un turno nuevo.</p>
-<h2 id="orden-por-vencimiento"><a class="header" href="#orden-por-vencimiento">Orden por vencimiento</a></h2>
-<p><code>order: "deadline"</code> selecciona entre ejecuciones de igual prioridad el plazo absoluto más próximo. Los trabajos sin plazo van al final. Ante el mismo vencimiento, se usa el orden de cola y se aplica la rotación configurada. Un trabajo que llega con vencimiento anterior puede desplazar al actual en el siguiente punto seguro. La cancelación al vencer sigue vigente, incluso durante la espera en cola. <code>fifo</code> mantiene el orden de llegada para elegir entre trabajos encolados.</p>
-<h2 id="configuración-y-combinación"><a class="header" href="#configuración-y-combinación">Configuración y combinación</a></h2>
-<p>El núcleo expone <code>scheduler.setPolicy(policy)</code>. La API acepta la configuración completa mediante <code>POST /api/policy</code> y la devuelve en <code>GET /api/state</code>, campo <code>policy</code>. Las bases existentes adoptan los valores siguientes al abrirse. Los cambios se conservan tras reiniciar.</p>
+<p>La política decide cómo se reparten los cupos entre las ejecuciones listas. Es global por instalación y se puede cambiar en cualquier momento, desde el panel o por HTTP. Rige por igual a las ejecuciones de aplicación (<code>POST /api/runs</code>) y a los lotes de prueba.</p>
+<p>El scheduler solo conoce la prioridad numérica de cada ejecución: un entero de 0 a 100, donde el menor número es el más urgente. «Urgente» (0) y «de fondo» (100) son etiquetas para personas.</p>
+<p>La política se aplica al conceder el primer paso de una ejecución y cada vez que una ejecución llega a un punto seguro. Un paso en curso conserva su cupo hasta terminar o entrar en espera durable.</p>
+<h2 id="las-cinco-decisiones"><a class="header" href="#las-cinco-decisiones">Las cinco decisiones</a></h2>
+<p>Una política combina cinco decisiones independientes. No admite código propio.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Decisión</th><th>Campos</th><th>Qué resuelve</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="#1-entre-prioridades">1. Entre prioridades</a></td><td><code>priority</code>, <code>bands</code>, <code>agingSeconds</code></td><td>Quién gana el cupo cuando compiten prioridades distintas.</td></tr>
+<tr><td><a href="#2-dentro-de-la-misma-prioridad">2. Dentro de la misma prioridad</a></td><td><code>order</code></td><td>Criterios de desempate, en orden.</td></tr>
+<tr><td><a href="#3-preempción">3. Preempción</a></td><td><code>preempt</code>, <code>quantum</code>, <code>maxPreemptions</code></td><td>Cuándo cede la ejecución que ya tiene un cupo.</td></tr>
+<tr><td><a href="#4-al-ceder">4. Al ceder</a></td><td><code>resume</code></td><td>A qué lugar de la cola vuelve.</td></tr>
+<tr><td><a href="#5-reservas">5. Reservas</a></td><td><code>reservations</code></td><td>Cupos que solo pueden usar las prioridades más urgentes.</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="configuración"><a class="header" href="#configuración">Configuración</a></h2>
+<p><code>GET /api/policy</code> devuelve la política vigente y las recetas. <code>POST /api/policy</code> la reemplaza. El núcleo expone <code>scheduler.getPolicy()</code> y <code>scheduler.setPolicy(policy)</code>. <code>GET /api/state</code> también la incluye en el campo <code>policy</code>. El panel permite elegir una receta y editar cada decisión.</p>
+<p>Esta es la política por defecto:</p>
 <pre><code class="language-json">{
-  "mode": "strict",
+  "priority": "strict",
+  "bands": [],
+  "agingSeconds": 0,
+  "order": ["arrival"],
+  "preempt": true,
   "quantum": 0,
-  "urgentWeight": 4,
-  "backgroundWeight": 1,
-  "reserved": 0,
-  "order": "fifo"
+  "maxPreemptions": 0,
+  "resume": "original",
+  "reservations": []
 }
 </code></pre>
-<p>Para las ejecuciones enviadas a <code>/api/runs</code>, la prioridad numérica decide primero. <code>order</code> resuelve empates y <code>quantum</code> regula la rotación entre ejecuciones igualmente elegibles. Por HTTP, <code>quantum</code> admite de 0 a 100. El contrato de política completa también exige <code>mode</code> (<code>strict</code> o <code>weighted</code>), <code>reserved</code> (0 a 64) y ambos pesos (1 a 1.000). Puedes conservar sus valores por defecto para la cola de aplicación.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Valores</th><th>Por defecto</th></tr>
+</thead>
+<tbody>
+<tr><td><code>priority</code></td><td><code>"strict"</code>, <code>"ignore"</code> o <code>"weighted"</code>.</td><td><code>"strict"</code></td></tr>
+<tr><td><code>bands</code></td><td>Hasta 10 tramos <code>{ "upTo", "turns" }</code>. <code>upTo</code> de 0 a 100, en orden creciente y con el último en 100. <code>turns</code> de 1 a 1.000. <code>weighted</code> exige al menos dos tramos.</td><td><code>[]</code></td></tr>
+<tr><td><code>agingSeconds</code></td><td>De 0 a 86.400. Cero desactiva el envejecimiento.</td><td><code>0</code></td></tr>
+<tr><td><code>order</code></td><td>Lista sin repetir de <code>"arrival"</code>, <code>"deadline"</code>, <code>"cache"</code> y <code>"leastSteps"</code>.</td><td><code>["arrival"]</code></td></tr>
+<tr><td><code>preempt</code></td><td><code>true</code> o <code>false</code>.</td><td><code>true</code></td></tr>
+<tr><td><code>quantum</code></td><td>De 0 a 100 pasos. Cero desactiva la rotación.</td><td><code>0</code></td></tr>
+<tr><td><code>maxPreemptions</code></td><td>De 0 a 1.000. Cero es sin tope.</td><td><code>0</code></td></tr>
+<tr><td><code>resume</code></td><td><code>"original"</code> o <code>"tail"</code>.</td><td><code>"original"</code></td></tr>
+<tr><td><code>reservations</code></td><td>Hasta 10 reservas <code>{ "slots", "maxPriority" }</code>. <code>slots</code> de 1 a 64 y <code>maxPriority</code> de 0 a 99, sin repetir el corte.</td><td><code>[]</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Un campo omitido toma su valor por defecto, no el vigente. Por eso <code>{}</code> restablece la política por defecto. Un campo desconocido o un valor fuera de rango devuelve 400 y la política no cambia.</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/policy \
+  -H 'Content-Type: application/json' \
+  -d '{"resume":"tail","maxPreemptions":3,"reservations":[{"slots":1,"maxPriority":49}]}'
+</code></pre>
+<p>La política nueva rige desde la siguiente concesión. Los pasos en curso conservan su cupo. La política se guarda en SQLite y sobrevive al reinicio. Una base con el formato anterior se convierte al abrirse: urgente pasa a 0, de fondo a 100 y el corte entre ambas queda en 49. La conversión reinicia el ciclo del reparto ponderado, y una ejecución que tenía un cupo al cerrarse la base anterior vuelve al final de su prioridad.</p>
+<h2 id="recetas"><a class="header" href="#recetas">Recetas</a></h2>
+<p>Una receta es una combinación con nombre. <code>GET /api/policy</code> devuelve cada una con <code>id</code>, <code>name</code>, <code>description</code> y su <code>policy</code> completa. Para aplicarla, envía esa <code>policy</code> a <code>POST /api/policy</code>. Después puedes cambiar cualquier campo.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>id</code></th><th>Nombre</th><th>Diferencia con la política por defecto</th></tr>
+</thead>
+<tbody>
+<tr><td><code>resume-first</code></td><td>Preempción, retoma primero</td><td>Ninguna. Es la política por defecto.</td></tr>
+<tr><td><code>resume-last</code></td><td>Preempción, cola al final</td><td><code>resume: "tail"</code>.</td></tr>
+<tr><td><code>no-preemption</code></td><td>Prioridad sin preempción</td><td><code>preempt: false</code>.</td></tr>
+<tr><td><code>fifo</code></td><td>FIFO puro</td><td><code>priority: "ignore"</code> y <code>preempt: false</code>.</td></tr>
+<tr><td><code>weighted</code></td><td>Reparto ponderado</td><td><code>priority: "weighted"</code>, con 4 turnos para el tramo 0–49 y 1 para el tramo 50–100.</td></tr>
+<tr><td><code>round-robin</code></td><td>Round-robin</td><td><code>priority: "ignore"</code> y <code>quantum: 1</code>.</td></tr>
+<tr><td><code>deadline</code></td><td>Por vencimiento</td><td><code>order: ["deadline", "arrival"]</code>.</td></tr>
+<tr><td><code>cache</code></td><td>Por caché</td><td><code>order: ["cache", "arrival"]</code>.</td></tr>
+<tr><td><code>short-first</code></td><td>Tareas cortas primero</td><td><code>order: ["leastSteps", "arrival"]</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Las cuatro primeras equivalen a políticas que compara el simulador <code>validacion/sim.py</code>.</p>
+<h2 id="1-entre-prioridades"><a class="header" href="#1-entre-prioridades">1. Entre prioridades</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>priority</code></th><th>Quién recibe el cupo</th></tr>
+</thead>
+<tbody>
+<tr><td><code>strict</code></td><td>La ejecución lista con el número más bajo.</td></tr>
+<tr><td><code>ignore</code></td><td>La prioridad no ordena la cola ni desplaza a nadie. Solo cuentan los criterios de <code>order</code>.</td></tr>
+<tr><td><code>weighted</code></td><td>Cada tramo de prioridades recibe una cantidad de turnos por ciclo.</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="reparto-ponderado"><a class="header" href="#reparto-ponderado">Reparto ponderado</a></h3>
+<p><code>bands</code> divide la escala en tramos contiguos. Cada tramo empieza donde termina el anterior y llega hasta <code>upTo</code> inclusive. El primero empieza en 0 y el último llega a 100. <code>turns</code> es la cantidad de pasos que recibe el tramo en cada ciclo. Con <code>[{ "upTo": 49, "turns": 4 }, { "upTo": 100, "turns": 1 }]</code>, las prioridades 0–49 reciben cuatro pasos por cada paso de las prioridades 50–100.</p>
+<ul>
+<li><strong>Un turno es un paso.</strong> Los turnos miden concesiones. La fracción de tiempo depende de la duración de cada paso.</li>
+<li><strong>Un cursor recorre el ciclo.</strong> Primero los turnos del primer tramo, después los del segundo, y así hasta volver a empezar. Recibe el cupo el tramo al que corresponde el turno actual.</li>
+<li><strong>Cada tramo propone una candidata.</strong> Es la primera ejecución en cola dentro del tramo, elegida como en <code>strict</code>: menor número y después <code>order</code>. En un punto seguro, el tramo de la ejecución que tiene el cupo propone a quien gane la <a href="#3-preempción">preempción</a> entre ella y la primera en cola de ese tramo.</li>
+<li><strong>Un tramo sin candidata se salta.</strong> El cursor pasa al inicio del siguiente tramo que tenga una.</li>
+<li><strong>Con un solo tramo candidato no se gasta turno.</strong> Ese tramo recibe el cupo y el ciclo conserva su posición.</li>
+<li><strong>Con dos o más, cada concesión gasta un turno.</strong> También la que deja continuar a la ejecución que ya tenía el cupo. Con varios cupos, las concesiones se cuentan en su orden global.</li>
+<li><strong>Ceder el turno a otro tramo es un desplazamiento.</strong> Si el turno corresponde a otro tramo, la ejecución cede en su punto seguro y suma un desplazamiento.</li>
+<li><strong>Sin preempción, el reparto solo rige los cupos libres.</strong> Con <code>preempt: false</code>, o cuando la ejecución agotó <code>maxPreemptions</code>, conserva su cupo y no gasta turnos.</li>
+</ul>
+<p>SQLite guarda el cursor junto con la concesión. Cambiar <code>priority</code> o <code>bands</code> inicia un ciclo nuevo. Cambiar cualquier otro campo conserva la posición.</p>
+<p>Ejemplo con un cupo, la receta <code>weighted</code> recién aplicada y todas las ejecuciones en cola antes de la primera concesión: seis ejecuciones de prioridad 0 con un paso (U1 a U6) y una de prioridad 100 con tres pasos (F): el orden de los pasos es U1, U2, U3, U4, F, U5, U6, F, F.</p>
+<h3 id="envejecimiento"><a class="header" href="#envejecimiento">Envejecimiento</a></h3>
+<p>Con <code>agingSeconds</code> mayor que cero, una ejecución en cola compite como si su prioridad mejorara un punto por cada <code>agingSeconds</code> segundos completos de espera, hasta llegar a 0. Dos ejecuciones con los mismos puntos siguen desempatando por <code>order</code> y por llegada.</p>
+<ul>
+<li>El tiempo se cuenta desde la última entrada en la cola: al llegar, al despertar o al ceder. Al recibir un cupo, la ejecución vuelve a competir con su número propio.</li>
+<li>Solo cambia el orden de la cola. El número guardado, el tramo del reparto ponderado y el corte de las reservas usan siempre la prioridad propia.</li>
+<li>Con <code>priority: "ignore"</code> no tiene efecto.</li>
+<li>Nunca desplaza a una ejecución que ya tiene un cupo: la preempción compara las prioridades propias. La ejecución envejecida pasa antes cuando un cupo queda libre.</li>
+</ul>
+<p>Bajo <code>strict</code>, el envejecimiento permite que una prioridad baja reciba un cupo libre aunque sigan llegando ejecuciones más urgentes.</p>
+<h2 id="2-dentro-de-la-misma-prioridad"><a class="header" href="#2-dentro-de-la-misma-prioridad">2. Dentro de la misma prioridad</a></h2>
+<p><code>order</code> es una lista de criterios. Se comparan en orden: el siguiente solo decide si el anterior empata.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Criterio</th><th>Pasa primero</th></tr>
+</thead>
+<tbody>
+<tr><td><code>arrival</code></td><td>La que entró antes en la cola.</td></tr>
+<tr><td><code>deadline</code></td><td>La de plazo más próximo. Las ejecuciones sin plazo van al final.</td></tr>
+<tr><td><code>cache</code></td><td>La que pierde antes su caché de prompts. Sin estimación, o con una ya vencida, va al final. Ver <a href="#reanudar-antes-de-perder-el-caché">Reanudar antes de perder el caché</a>.</td></tr>
+<tr><td><code>leastSteps</code></td><td>La que lleva menos pasos hechos (<em>least attained service</em>).</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>El orden de llegada es siempre el último desempate, esté o no en la lista. Los criterios escritos después de <code>arrival</code> no se evalúan. <code>[]</code> equivale a <code>["arrival"]</code>.</li>
+<li>Los criterios anteriores a <code>arrival</code> también deciden la preempción. Una ejecución en cola con mejor valor desplaza a la que tiene el cupo en su siguiente punto seguro. El orden de llegada nunca desplaza: solo ordena la cola.</li>
+<li>Con <code>leastSteps</code>, la ejecución con cupo suma un paso al terminarlo. Si otra de igual prioridad lleva menos, la desplaza. Si empatan, continúa la que tiene el cupo.</li>
+<li>Con <code>priority: "ignore"</code>, estos criterios ordenan toda la cola.</li>
+<li>La cancelación al vencer un plazo no depende de <code>order</code>. Sigue vigente también durante la espera en cola.</li>
+</ul>
+<h2 id="3-preempción"><a class="header" href="#3-preempción">3. Preempción</a></h2>
+<p>Con <code>preempt: true</code>, cada vez que una ejecución llega a un punto seguro se compara con la primera de la cola. En reparto ponderado, con la primera de su tramo.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Resultado de la comparación</th><th>Qué ocurre</th></tr>
+</thead>
+<tbody>
+<tr><td>La de la cola es mejor: menor prioridad propia, sin contar el envejecimiento, o mejor valor en un criterio de <code>order</code></td><td>La ejecución cede. Cuenta como desplazamiento.</td></tr>
+<tr><td>Empatan en todo salvo el orden de llegada</td><td>La ejecución continúa, salvo que le toque <a href="#rotación">rotar</a>.</td></tr>
+<tr><td>La de la cola es peor</td><td>La ejecución continúa.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Con varios cupos, cada ejecución se evalúa en su propio punto seguro. Cede la primera que pierde la comparación, aunque otra menos urgente siga en curso.</p>
+<p>Con <code>preempt: false</code>, una ejecución conserva su cupo hasta terminar o entrar en espera. Tampoco rota: <code>quantum</code> queda sin efecto. La prioridad y <code>order</code> siguen ordenando la cola.</p>
+<p>Una <a href="api.html#consultar-y-despertar">pausa manual</a> tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.</p>
+<p>Dos cesiones no dependen de <code>preempt</code>. Una ejecución cede en su punto seguro si <a href="#cuando-sobran-ejecuciones-activas">sobran ejecuciones activas</a> y no está entre las más urgentes, o si una <a href="#5-reservas">reserva</a> ya no le permite ocupar su cupo.</p>
+<h3 id="rotación"><a class="header" href="#rotación">Rotación</a></h3>
+<p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando la primera de la cola es igual de elegible: misma prioridad y mismos valores en los criterios de <code>order</code>. Con <code>priority: "ignore"</code>, todas las prioridades cuentan como iguales.</p>
+<ul>
+<li>Al alcanzar el límite, la ejecución pasa al final de la cola, sea cual sea <code>resume</code>.</li>
+<li>Rotar no cuenta como desplazamiento. Una ejecución que agotó <code>maxPreemptions</code> sigue rotando.</li>
+<li>Si no hay otra igual de elegible, la ejecución continúa.</li>
+<li>Una readmisión desde la cola empieza la cuenta de nuevo.</li>
+</ul>
+<p>Con un cupo, tres ejecuciones listas de igual prioridad y <code>quantum: 1</code>, el orden es A1, B1, C1, A2, B2, C2. Con <code>quantum: 2</code> y dos ejecuciones de tres pasos, el orden es A1, A2, B1, B2, A3, B3.</p>
+<h3 id="tope-de-desplazamientos"><a class="header" href="#tope-de-desplazamientos">Tope de desplazamientos</a></h3>
+<p><code>maxPreemptions</code> es la cantidad de veces que una ejecución puede ser desplazada. Al alcanzarla conserva su cupo hasta terminar o entrar en espera, aunque llegue algo más urgente. El contador es propio de cada ejecución, se guarda en SQLite y no se reinicia.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cuenta como desplazamiento</th><th>No cuenta</th></tr>
+</thead>
+<tbody>
+<tr><td>Ceder ante una ejecución en cola de menor prioridad.</td><td>Rotar por <code>quantum</code>.</td></tr>
+<tr><td>Ceder ante una ejecución en cola con mejor valor en un criterio de <code>order</code>.</td><td>Ceder por un recorte de cupos o por una reserva.</td></tr>
+<tr><td>Ceder el turno a otro tramo en reparto ponderado.</td><td>Entrar en espera o repetir un paso tras un reinicio.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Ejemplo con un cupo y <code>maxPreemptions: 1</code>: una ejecución de prioridad 100 con tres pasos cede ante la primera de prioridad 0 que llega. Cuando llega una segunda, conserva el cupo hasta terminar y la segunda espera.</p>
+<h2 id="4-al-ceder"><a class="header" href="#4-al-ceder">4. Al ceder</a></h2>
+<p><code>resume</code> decide a qué lugar vuelve la ejecución desplazada. El lugar es el orden de llegada: la prioridad y los criterios de <code>order</code> siguen pesando antes.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>resume</code></th><th>Lugar al que vuelve</th></tr>
+</thead>
+<tbody>
+<tr><td><code>original</code></td><td>El que tenía antes de recibir el cupo. Queda delante de las ejecuciones de su misma prioridad que llegaron después.</td></tr>
+<tr><td><code>tail</code></td><td>El final de la cola. Queda detrás de las ejecuciones de su misma prioridad que ya esperaban.</td></tr>
+</tbody>
+</table>
+</div>
+<p>No todas las vueltas a la cola siguen <code>resume</code>:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Motivo</th><th>Lugar al que vuelve</th></tr>
+</thead>
+<tbody>
+<tr><td>Desplazada por otra ejecución</td><td>Según <code>resume</code>.</td></tr>
+<tr><td>Cede por un recorte de cupos o por una reserva</td><td>Según <code>resume</code>.</td></tr>
+<tr><td>Cede tras reconciliar un paso interrumpido por un reinicio</td><td>Según <code>resume</code>.</td></tr>
+<tr><td>Rota por <code>quantum</code></td><td>Siempre al final.</td></tr>
+<tr><td>Despierta de una espera</td><td>Siempre al final.</td></tr>
+<tr><td>Se reanuda tras una pausa manual</td><td>Siempre al final.</td></tr>
+<tr><td>Repite un paso interrumpido por un reinicio</td><td>Siempre su lugar original.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Ejemplo con un cupo: A y B tienen prioridad 100 y A corre el primero de sus dos pasos. Llega U con prioridad 0. Con <code>original</code>, el orden es A1, U1, A2, B1. Con <code>tail</code>, es A1, U1, B1, A2.</p>
+<h2 id="5-reservas"><a class="header" href="#5-reservas">5. Reservas</a></h2>
+<p>Cada reserva <code>{ "slots", "maxPriority" }</code> aparta <code>slots</code> cupos para las ejecuciones de prioridad <code>maxPriority</code> o menor. La regla exacta: una ejecución de prioridad mayor que <code>maxPriority</code> no recibe un cupo si las activas por encima de ese corte ya ocupan el límite efectivo menos <code>slots</code>.</p>
+<ul>
+<li>Con 8 cupos y <code>{ "slots": 1, "maxPriority": 49 }</code> corren a la vez hasta 7 ejecuciones de prioridad 50 a 100. Las de 0 a 49 pueden ocupar cualquiera de los 8.</li>
+<li>Un cupo reservado queda libre si en la cola solo hay prioridades por encima del corte. <code>available</code> lo cuenta como disponible.</li>
+<li>Varias reservas se evalúan por separado y no se suman. Con 4 cupos, <code>{ "slots": 2, "maxPriority": 49 }</code> y <code>{ "slots": 1, "maxPriority": 9 }</code>, corren hasta 2 ejecuciones de prioridad 50 a 100 y hasta 3 de prioridad 10 a 100. Siempre queda un cupo para las de 0 a 9.</li>
+<li>El cálculo usa el límite efectivo. Si los <a href="#objetivos-de-cpu-y-memoria-de-la-máquina">objetivos de la máquina</a> recortan cupos, se achica primero la parte compartida.</li>
+<li>Si una reserva aparta tantos cupos como el límite efectivo, o más, las prioridades por encima de su corte esperan en cola hasta que haya capacidad compartida.</li>
+<li>Las reservas también se revisan en cada punto seguro. Al agregar una reserva o bajar el límite, una ejecución por encima del corte que ya no cabe cede al terminar su paso. No cuenta como desplazamiento.</li>
+<li>Las reservas usan siempre la prioridad propia. No las alteran el envejecimiento ni <code>priority: "ignore"</code>.</li>
+</ul>
 <h2 id="reanudar-antes-de-perder-el-caché"><a class="header" href="#reanudar-antes-de-perder-el-caché">Reanudar antes de perder el caché</a></h2>
-<p>Con <code>order: "cache"</code>, entre ejecuciones de aplicación listas con igual prioridad numérica, se elige primero aquella cuyo prefijo reutilizable vence antes. Cuando la última respuesta del modelo registra tokens de lectura o escritura en caché y el catálogo de Pi conoce su duración, el servicio estima el vencimiento desde el inicio de esa llamada. Guarda la estimación con el punto seguro. Reanudar una herramienta o reiniciar el proceso conserva el instante original.</p>
-<p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el orden de cola y la rotación configurada. Una espera durable solo compite al despertar. Esta política puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
+<p>Con el criterio <code>cache</code> en <code>order</code>, entre ejecuciones de aplicación listas de igual prioridad pasa primero aquella cuyo prefijo reutilizable vence antes. Cuando la última respuesta del modelo registra tokens de lectura o escritura en caché y el catálogo de Pi conoce su duración, el servicio estima el vencimiento desde el inicio de esa llamada. Guarda la estimación con el punto seguro. Reanudar una herramienta o reiniciar el proceso conserva el instante original.</p>
+<p>Los vencimientos pasados y las estimaciones ausentes tienen el mismo trato. Los empates siguen el siguiente criterio de <code>order</code> y la rotación configurada. Una espera durable solo compite al despertar. Este criterio puede retrasar trabajos fríos de igual prioridad bajo carga sostenida. El scheduler no envía pings de keep-alive.</p>
 <h2 id="objetivos-de-cpu-y-memoria-de-la-máquina"><a class="header" href="#objetivos-de-cpu-y-memoria-de-la-máquina">Objetivos de CPU y memoria de la máquina</a></h2>
 <p><code>POST /api/resources</code> y <code>scheduler.setResourceTargets(config)</code> reemplazan los objetivos globales. Ejemplo:</p>
-<pre><code class="language-json">{ "maxSlots": 8, "targetCpuPercent": 70, "minAvailableMemoryMiB": 2048 }
+<pre><code class="language-json">{ "maxSlots": 8, "targetCpuPercent": 70, "minAvailableMemoryMiB": 2048, "minSlots": 1 }
 </code></pre>
-<p><code>maxSlots</code> actualiza el mismo techo que <code>setLimit</code>; omitirlo conserva el techo actual. Los objetivos son opcionales e independientes. Omitir uno lo desactiva. Enviar <code>{}</code> desactiva ambos. SQLite conserva la configuración al reiniciar. Por defecto rige solo el techo de cupos.</p>
-<p>Con control de CPU, se empieza con un cupo o con los ya ocupados. Cada dos segundos se calcula el uso agregado de todos los núcleos a partir de sus contadores de tiempo. Se suaviza cada lectura con la anterior. Por encima del objetivo se reduce un cupo por muestra, hasta cero. Con trabajo en cola y uso por debajo del 95 % del objetivo se recupera un cupo por muestra, hasta el techo. Desde cero se puede volver a uno en cuanto el uso cae al objetivo.</p>
-<p>Si la memoria disponible baja del mínimo, se suspenden los permisos nuevos en la siguiente muestra, incluidos los de continuación. Los pasos en curso conservan su cupo hasta un punto seguro. Para reanudar se exige un margen adicional del 10 % del mínimo. Se usa MemAvailable de Linux cuando está disponible y la estimación de memoria libre del sistema en otras plataformas. Son objetivos de admisión: un paso activo puede consumir más memoria entre muestras.</p>
-<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos, el techo configurado, el límite efectivo, la CPU suavizada, la memoria disponible en MiB y el indicador <code>memoryPaused</code>. Una medición desactivada o aún pendiente aparece como <code>null</code>. La política de scheduling decide qué ejecuciones reciben los cupos efectivos.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Valores</th><th>Efecto</th></tr>
+</thead>
+<tbody>
+<tr><td><code>maxSlots</code></td><td>De 0 a 64.</td><td>Techo de cupos, el mismo de <code>POST /api/limit</code>. Omitirlo conserva el actual.</td></tr>
+<tr><td><code>targetCpuPercent</code></td><td>De 1 a 100.</td><td>Uso de CPU de toda la máquina que no se quiere superar. Omitirlo desactiva el objetivo.</td></tr>
+<tr><td><code>minAvailableMemoryMiB</code></td><td>Entero positivo.</td><td>Memoria disponible mínima. Omitirlo desactiva el objetivo.</td></tr>
+<tr><td><code>minSlots</code></td><td>De 0 a 64. Por defecto, 0.</td><td>Cupos que nunca se recortan. Solo rige con algún objetivo activo y nunca supera el techo.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Enviar <code>{}</code> desactiva ambos objetivos. SQLite conserva la configuración al reiniciar. Por defecto rige solo el techo de cupos.</p>
+<p>CPU y memoria comparten un solo control. Mantiene un límite efectivo entre <code>minSlots</code> y el techo con estas reglas:</p>
+<ol>
+<li><strong>Empieza abajo.</strong> Al activar o cambiar los objetivos, y al reabrir la base, el límite efectivo parte en el mayor de tres valores: un cupo, los cupos ya ocupados y <code>minSlots</code>. Si la memoria ya está bajo el mínimo, recorta de inmediato.</li>
+<li><strong>Mide cada dos segundos.</strong> La CPU es el uso agregado de todos los núcleos, promediado con el valor anterior. La memoria es <code>MemAvailable</code> en Linux y la estimación de memoria libre del sistema en otras plataformas.</li>
+<li><strong>Recorta en proporción al exceso.</strong> Al superar un objetivo, el límite baja a la parte de las ejecuciones activas que cabe en él: <code>activas × objetivo ÷ uso</code> para la CPU y <code>activas × disponible ÷ mínimo</code> para la memoria, redondeado hacia abajo. Siempre baja al menos un cupo. Si se exceden ambos, manda el más excedido. Con 8 ejecuciones activas, CPU al 100 % y objetivo de 70, el límite baja a 5. Con una sola activa, cualquier exceso lo lleva a cero o a <code>minSlots</code>.</li>
+<li><strong>Espera el efecto.</strong> Un recorte no detiene los pasos en curso. Mientras haya más ejecuciones activas que el límite ya fijado, no vuelve a recortar.</li>
+<li><strong>Sube de a un cupo.</strong> Sin exceso, con trabajo en cola y con holgura en ambos recursos, devuelve un cupo por muestra hasta el techo. Hay holgura con la CPU por debajo del 95 % del objetivo y con memoria disponible un 10 % por encima del mínimo. Desde cero basta con que la CPU vuelva al objetivo.</li>
+<li><strong>Respeta <code>minSlots</code>.</strong> El límite efectivo nunca baja de ese valor y la recuperación parte desde él. Con el valor por defecto, 0, la presión puede pausar todas las admisiones.</li>
+</ol>
+<p>Son objetivos de admisión: un paso activo puede consumir más CPU o memoria entre dos muestras.</p>
+<h3 id="cuando-sobran-ejecuciones-activas"><a class="header" href="#cuando-sobran-ejecuciones-activas">Cuando sobran ejecuciones activas</a></h3>
+<p>Tras un recorte, o al bajar el techo, puede haber más ejecuciones activas que cupos. Mientras sobren, no entra nadie de la cola. En cada punto seguro conservan su cupo las más urgentes: la ejecución continúa si está entre las de menor número que caben en el límite efectivo. Las demás ceden y vuelven a la cola según <code>resume</code>. Los empates se resuelven por identificador, de forma estable. Con <code>priority: "ignore"</code>, el identificador decide todo el orden.</p>
+<p>Esta regla no depende de <code>preempt</code> y no cuenta como desplazamiento.</p>
+<h3 id="estado"><a class="header" href="#estado">Estado</a></h3>
+<p><code>GET /api/state</code> incluye <code>resources</code> con los objetivos configurados y estos campos:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Contenido</th></tr>
+</thead>
+<tbody>
+<tr><td><code>maxSlots</code></td><td>Techo configurado.</td></tr>
+<tr><td><code>effectiveLimit</code></td><td>Límite vigente tras aplicar los objetivos.</td></tr>
+<tr><td><code>cpuPercent</code></td><td>CPU suavizada. <code>null</code> sin objetivo de CPU o antes de la primera muestra.</td></tr>
+<tr><td><code>availableMemoryMiB</code></td><td>Memoria disponible. <code>null</code> sin objetivo de memoria.</td></tr>
+<tr><td><code>limitedBy</code></td><td><code>"cpu"</code> o <code>"memory"</code>: el recurso que provocó el recorte vigente. <code>null</code> si no hay recorte. Se mantiene hasta que el límite vuelve al techo.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Mientras el límite sube desde su valor inicial, <code>effectiveLimit</code> puede ser menor que <code>maxSlots</code> con <code>limitedBy</code> en <code>null</code>. La política de scheduling decide qué ejecuciones reciben los cupos efectivos.</p>
 
                     </main>
 
