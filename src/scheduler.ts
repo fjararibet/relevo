@@ -19,6 +19,7 @@ export interface BatchOptions {
   waitMs?: number
   stepMs?: number
   agent?: AgentSpec
+  nameForRun?: (serial: number) => string
 }
 
 type QueueEvent = 'wake' | 'yield' | 'retry' | 'paused_at_checkpoint'
@@ -286,8 +287,8 @@ export class Scheduler {
       for (let i = 0; i < quantity; i++) {
         const id = randomUUID()
         const seq = this.event(id, 'queued', 0)
-        this.sql(`INSERT INTO runs(kind, id, priority, status, queueSeq, queuedAt, steps, deadline, waitAfterStep, stepMs, waitMs, agent)
-          VALUES ('batch', ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, now, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null)
+        this.sql(`INSERT INTO runs(kind, id, priority, status, queueSeq, queuedAt, steps, deadline, waitAfterStep, stepMs, waitMs, agent, label)
+          VALUES ('batch', ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, priority, seq, now, steps, deadline, waitAfterStep ?? null, stepMs, waitMs ?? null, agent ? JSON.stringify(agent) : null, options.nameForRun?.(Number(seq)) ?? null)
         ids.push(id)
       }
     })

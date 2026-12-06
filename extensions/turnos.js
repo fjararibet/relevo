@@ -121,8 +121,7 @@ export function coordinarTurnos(pi, api, onStatus) {
     }, view.heartbeatMs);
   }
 
-  // La demo ejecuta la carga en su proveedor local y mide el equipo sin admisión ni latidos.
-  const worker = ctx => ctx.mode === "print" && onStatus && process.env.RELEVO_DEMO_INDEX === undefined &&
+  const worker = ctx => ctx.mode === "print" && onStatus &&
     ctx.sessionManager.getSessionId() === process.env.RELEVO_LIVE_ID;
   let workerFailure;
   async function admit(ctx) {
