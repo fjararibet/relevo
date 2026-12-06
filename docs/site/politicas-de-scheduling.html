@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
+            window.path_to_searchindex_js = "searchindex-7c42e03e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -334,6 +334,7 @@
 </div>
 <p>Con varios cupos, cada ejecución se evalúa en su propio punto seguro. Cede la primera que pierde la comparación, aunque otra menos urgente siga en curso.</p>
 <p>Con <code>preempt: false</code>, una ejecución conserva su cupo hasta terminar o entrar en espera. Tampoco rota: <code>quantum</code> queda sin efecto. La prioridad y <code>order</code> siguen ordenando la cola.</p>
+<p>Una <a href="api.html#consultar-y-despertar">pausa manual</a> tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.</p>
 <p>Dos cesiones no dependen de <code>preempt</code>. Una ejecución cede en su punto seguro si <a href="#cuando-sobran-ejecuciones-activas">sobran ejecuciones activas</a> y no está entre las más urgentes, o si una <a href="#5-reservas">reserva</a> ya no le permite ocupar su cupo.</p>
 <h3 id="rotación"><a class="header" href="#rotación">Rotación</a></h3>
 <p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando la primera de la cola es igual de elegible: misma prioridad y mismos valores en los criterios de <code>order</code>. Con <code>priority: "ignore"</code>, todas las prioridades cuentan como iguales.</p>
@@ -384,6 +385,7 @@
 <tr><td>Cede tras reconciliar un paso interrumpido por un reinicio</td><td>Según <code>resume</code>.</td></tr>
 <tr><td>Rota por <code>quantum</code></td><td>Siempre al final.</td></tr>
 <tr><td>Despierta de una espera</td><td>Siempre al final.</td></tr>
+<tr><td>Se reanuda tras una pausa manual</td><td>Siempre al final.</td></tr>
 <tr><td>Repite un paso interrumpido por un reinicio</td><td>Siempre su lugar original.</td></tr>
 </tbody>
 </table>

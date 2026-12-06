@@ -37,6 +37,7 @@ Al iniciar el servicio con `npm start`, el scheduler abre `queue.sqlite` y Pi Du
 ## Espera, política, capacidad y recuperación
 
 - `wake(id, expectedStep?)` vuelve a encolar una ejecución en espera, al final de la cola. Pi Durable indica el turno esperado para que una señal duplicada o tardía solo despierte la espera original.
+- `hold(id, pause)` pausa o reanuda una ejecución a mano. Pausada, termina su paso en curso, cede el cupo y no vuelve a competir hasta que se reanude. Devuelve `false` si la ejecución ya terminó.
 - `setPolicy(policy)` valida y reemplaza la política. Acepta el mismo objeto que `POST /api/policy` y lanza `RangeError` si no es válido. Rige desde la siguiente concesión. `getPolicy()` devuelve una copia de la política vigente.
 - [src/policy.ts](https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts) exporta el tipo `SchedulingPolicy`, las recetas (`recipes`), la política por defecto (`defaultPolicy`) y el validador `parsePolicy`.
 - `setLimit(n)` guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.

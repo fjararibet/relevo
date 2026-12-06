@@ -44,6 +44,6 @@ La respuesta incluye la política vigente y las recetas: combinaciones con nombr
 | `PORT` | Puerto HTTP. Por defecto, 3000. |
 | `DATA_DIR` | Directorio de persistencia. Por defecto, `./data`. Usa una instancia por directorio. |
 
-El proceso escucha en `0.0.0.0`. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.
+El proceso escucha en `127.0.0.1`: solo responde en la misma máquina. La API permite modificar la configuración del scheduler. Para abrirla a la red o publicarla detrás de un dominio, ver [Acceso](api.md#acceso). La documentación estática puede alojarse por separado.
 
 Conserva `queue.sqlite` y `pi.sqlite` en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.

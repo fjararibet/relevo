@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
+            window.path_to_searchindex_js = "searchindex-7c42e03e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -213,6 +213,10 @@
 <tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
 <tr><td><code>GET /api/state</code></td><td><a href="#estado-global">Estado global</a> del scheduler.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
+<tr><td><code>POST /api/runs/:id/pause</code></td><td>Pausa manual, con cuerpo <code>{}</code>. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó.</td></tr>
+<tr><td><code>POST /api/runs/:id/resume</code></td><td>Retira la pausa manual, con cuerpo <code>{}</code>. La ejecución vuelve al final de la cola.</td></tr>
+<tr><td><code>GET /api/runs/:id/chat</code></td><td>Conversación de Pi Durable: <code>items</code> con mensajes, llamadas a herramientas y resultados, <code>pending</code> con las indicaciones en cola, <code>phase</code>, <code>model</code> y <code>writable</code>. Devuelve 404 si la ejecución aún no tiene conversación.</td></tr>
+<tr><td><code>POST /api/runs/:id/chat</code></td><td>Envía una indicación al agente: <code>{"text":"…","key":"…"}</code>. <code>key</code> identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve <code>202</code>, o 409 si la ejecución no admite indicaciones.</td></tr>
 </tbody>
 </table>
 </div>
@@ -232,7 +236,8 @@
 <tr><td><code>queue</code></td><td>Lista de <code>{ "id", "priority" }</code> con las ejecuciones en cola, ordenadas según la política.</td></tr>
 <tr><td><code>resources</code></td><td>Objetivos de la máquina, <code>maxSlots</code>, <code>effectiveLimit</code>, <code>cpuPercent</code>, <code>availableMemoryMiB</code> y <code>limitedBy</code>. Ver <a href="politicas-de-scheduling.html#estado">objetivos de CPU y memoria</a>.</td></tr>
 <tr><td><code>events</code></td><td>Historial completo, ordenado por <code>seq</code>. Cada evento tiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> en milisegundos Unix.</td></tr>
-<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code> y <code>model</code>.</td></tr>
+<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code>, <code>model</code>, <code>title</code> y <code>manualHold</code>.</td></tr>
+<tr><td><code>host</code></td><td>Lecturas de la máquina, aunque no haya objetivos: <code>cpuPercent</code>, <code>availableMemoryMiB</code>, <code>totalMemoryMiB</code>, <code>memorySource</code>, el consumo del propio proceso (<code>processCpuPercent</code>, <code>processRssMiB</code>) y el resto por diferencia (<code>otherCpuPercent</code>, <code>otherMemoryMiB</code>).</td></tr>
 </tbody>
 </table>
 </div>
@@ -241,6 +246,8 @@
 <li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code> y <code>"batch"</code> para los lotes de prueba.</li>
 <li><code>runs[].step</code> es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.</li>
 <li><code>runs[].model</code> es <code>proveedor/modelo</code> en los lotes con un modelo real y <code>null</code> en el resto.</li>
+<li><code>runs[].title</code> es un texto corto para mostrar: el <code>title</code> o <code>name</code> de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser <code>null</code>.</li>
+<li><code>runs[].manualHold</code> es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en <code>queue</code>.</li>
 </ul>
 <p>Ejemplo con un cupo, un lote de prioridad 100 en curso y una ejecución de aplicación en cola. Se omiten <code>policy</code> y <code>events</code>:</p>
 <pre><code class="language-json">{
@@ -286,8 +293,31 @@ curl -s http://127.0.0.1:3000/api/resources \
   -H 'Content-Type: application/json' \
   -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
 </code></pre>
+<h2 id="acceso"><a class="header" href="#acceso">Acceso</a></h2>
+<p>Por defecto el servicio escucha en <code>127.0.0.1</code> y no pide clave. Tres variables de entorno lo cambian:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Variable</th><th>Efecto</th></tr>
+</thead>
+<tbody>
+<tr><td><code>HOST</code></td><td>Interfaz en la que escucha. <code>0.0.0.0</code> lo abre a toda la red.</td></tr>
+<tr><td><code>ACCESS_TOKEN</code></td><td>Clave compartida, de 16 caracteres o más. Toda solicitud debe traerla.</td></tr>
+<tr><td><code>PUBLIC_ORIGIN</code></td><td>Orígenes públicos del panel cuando hay un proxy o un dominio delante, separados por comas. Por ejemplo, <code>https://agentes.ejemplo.cl</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Con <code>ACCESS_TOKEN</code>, una aplicación envía <code>Authorization: Bearer &lt;clave&gt;</code>. El navegador recibe una página que pide la clave y la envía a <code>POST /api/login</code> con <code>{"token":"…"}</code>. La respuesta deja una cookie de sesión de 30 días. Sin clave válida, la API devuelve 401.</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/state -H "Authorization: Bearer $ACCESS_TOKEN"
+</code></pre>
+<p>Dos comprobaciones rigen siempre:</p>
+<ul>
+<li>Una solicitud <code>POST</code> con cabecera <code>Origin</code> debe venir del propio servicio, por http o https, o de un origen de <code>PUBLIC_ORIGIN</code>. Si no, devuelve 403.</li>
+<li>Al escuchar en <code>127.0.0.1</code>, la cabecera <code>Host</code> debe nombrar esta máquina o un origen de <code>PUBLIC_ORIGIN</code>. Si no, devuelve 403. Así una página externa no puede alcanzar un servicio local.</li>
+</ul>
+<p>El servicio no termina TLS: el https lo pone el proxy. La clave es una sola para toda la instalación.</p>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
-<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
+<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 401 si falta la clave de acceso, 403 para un origen de navegador o un <code>Host</code> rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 
                     </main>
 

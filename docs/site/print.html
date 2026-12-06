@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
+            window.path_to_searchindex_js = "searchindex-7c42e03e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -211,7 +211,7 @@ npm start
 </tbody>
 </table>
 </div>
-<p>El proceso escucha en <code>0.0.0.0</code>. La API permite modificar la configuración del scheduler y carece de autenticación de usuarios. Limita el acceso al servicio a tu red de confianza. La documentación estática puede alojarse por separado.</p>
+<p>El proceso escucha en <code>127.0.0.1</code>: solo responde en la misma máquina. La API permite modificar la configuración del scheduler. Para abrirla a la red o publicarla detrás de un dominio, ver <a href="#acceso">Acceso</a>. La documentación estática puede alojarse por separado.</p>
 <p>Conserva <code>queue.sqlite</code> y <code>pi.sqlite</code> en el mismo directorio de datos para retomar el trabajo tras un reinicio. El scheduler reconcilia las autorizaciones interrumpidas antes de conceder nuevos permisos.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="referencia-http"><a class="header" href="#referencia-http">Referencia HTTP</a></h1>
@@ -247,6 +247,10 @@ npm start
 <tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
 <tr><td><code>GET /api/state</code></td><td><a href="#estado-global">Estado global</a> del scheduler.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
+<tr><td><code>POST /api/runs/:id/pause</code></td><td>Pausa manual, con cuerpo <code>{}</code>. La ejecución termina su paso en curso, cede el cupo en el punto seguro y no vuelve a competir. Devuelve 409 si ya terminó.</td></tr>
+<tr><td><code>POST /api/runs/:id/resume</code></td><td>Retira la pausa manual, con cuerpo <code>{}</code>. La ejecución vuelve al final de la cola.</td></tr>
+<tr><td><code>GET /api/runs/:id/chat</code></td><td>Conversación de Pi Durable: <code>items</code> con mensajes, llamadas a herramientas y resultados, <code>pending</code> con las indicaciones en cola, <code>phase</code>, <code>model</code> y <code>writable</code>. Devuelve 404 si la ejecución aún no tiene conversación.</td></tr>
+<tr><td><code>POST /api/runs/:id/chat</code></td><td>Envía una indicación al agente: <code>{"text":"…","key":"…"}</code>. <code>key</code> identifica el envío, de 8 a 80 letras, dígitos o guiones, para poder repetirlo sin duplicar. Devuelve <code>202</code>, o 409 si la ejecución no admite indicaciones.</td></tr>
 </tbody>
 </table>
 </div>
@@ -266,7 +270,8 @@ npm start
 <tr><td><code>queue</code></td><td>Lista de <code>{ "id", "priority" }</code> con las ejecuciones en cola, ordenadas según la política.</td></tr>
 <tr><td><code>resources</code></td><td>Objetivos de la máquina, <code>maxSlots</code>, <code>effectiveLimit</code>, <code>cpuPercent</code>, <code>availableMemoryMiB</code> y <code>limitedBy</code>. Ver <a href="#estado">objetivos de CPU y memoria</a>.</td></tr>
 <tr><td><code>events</code></td><td>Historial completo, ordenado por <code>seq</code>. Cada evento tiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> en milisegundos Unix.</td></tr>
-<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code> y <code>model</code>.</td></tr>
+<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code>, <code>model</code>, <code>title</code> y <code>manualHold</code>.</td></tr>
+<tr><td><code>host</code></td><td>Lecturas de la máquina, aunque no haya objetivos: <code>cpuPercent</code>, <code>availableMemoryMiB</code>, <code>totalMemoryMiB</code>, <code>memorySource</code>, el consumo del propio proceso (<code>processCpuPercent</code>, <code>processRssMiB</code>) y el resto por diferencia (<code>otherCpuPercent</code>, <code>otherMemoryMiB</code>).</td></tr>
 </tbody>
 </table>
 </div>
@@ -275,6 +280,8 @@ npm start
 <li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code> y <code>"batch"</code> para los lotes de prueba.</li>
 <li><code>runs[].step</code> es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.</li>
 <li><code>runs[].model</code> es <code>proveedor/modelo</code> en los lotes con un modelo real y <code>null</code> en el resto.</li>
+<li><code>runs[].title</code> es un texto corto para mostrar: el <code>title</code> o <code>name</code> de la entrada, la entrada si es texto, o la instrucción del agente. Puede ser <code>null</code>.</li>
+<li><code>runs[].manualHold</code> es 1 mientras rige una pausa manual. Una ejecución pausada no aparece en <code>queue</code>.</li>
 </ul>
 <p>Ejemplo con un cupo, un lote de prioridad 100 en curso y una ejecución de aplicación en cola. Se omiten <code>policy</code> y <code>events</code>:</p>
 <pre><code class="language-json">{
@@ -320,8 +327,31 @@ curl -s http://127.0.0.1:3000/api/resources \
   -H 'Content-Type: application/json' \
   -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
 </code></pre>
+<h2 id="acceso"><a class="header" href="#acceso">Acceso</a></h2>
+<p>Por defecto el servicio escucha en <code>127.0.0.1</code> y no pide clave. Tres variables de entorno lo cambian:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Variable</th><th>Efecto</th></tr>
+</thead>
+<tbody>
+<tr><td><code>HOST</code></td><td>Interfaz en la que escucha. <code>0.0.0.0</code> lo abre a toda la red.</td></tr>
+<tr><td><code>ACCESS_TOKEN</code></td><td>Clave compartida, de 16 caracteres o más. Toda solicitud debe traerla.</td></tr>
+<tr><td><code>PUBLIC_ORIGIN</code></td><td>Orígenes públicos del panel cuando hay un proxy o un dominio delante, separados por comas. Por ejemplo, <code>https://agentes.ejemplo.cl</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Con <code>ACCESS_TOKEN</code>, una aplicación envía <code>Authorization: Bearer &lt;clave&gt;</code>. El navegador recibe una página que pide la clave y la envía a <code>POST /api/login</code> con <code>{"token":"…"}</code>. La respuesta deja una cookie de sesión de 30 días. Sin clave válida, la API devuelve 401.</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/state -H "Authorization: Bearer $ACCESS_TOKEN"
+</code></pre>
+<p>Dos comprobaciones rigen siempre:</p>
+<ul>
+<li>Una solicitud <code>POST</code> con cabecera <code>Origin</code> debe venir del propio servicio, por http o https, o de un origen de <code>PUBLIC_ORIGIN</code>. Si no, devuelve 403.</li>
+<li>Al escuchar en <code>127.0.0.1</code>, la cabecera <code>Host</code> debe nombrar esta máquina o un origen de <code>PUBLIC_ORIGIN</code>. Si no, devuelve 403. Así una página externa no puede alcanzar un servicio local.</li>
+</ul>
+<p>El servicio no termina TLS: el https lo pone el proxy. La clave es una sola para toda la instalación.</p>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
-<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
+<p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 401 si falta la clave de acceso, 403 para un origen de navegador o un <code>Host</code> rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scheduler-sqlite"><a class="header" href="#scheduler-sqlite">Scheduler SQLite</a></h1>
 <p>El módulo <a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/scheduler.ts">src/scheduler.ts</a> exporta <code>Scheduler</code>. Cada archivo SQLite debe tener un solo scheduler abierto a la vez. Node.js 24.12 o posterior ejecuta el módulo directamente.</p>
@@ -355,6 +385,7 @@ curl -s http://127.0.0.1:3000/api/resources \
 <h2 id="espera-política-capacidad-y-recuperación"><a class="header" href="#espera-política-capacidad-y-recuperación">Espera, política, capacidad y recuperación</a></h2>
 <ul>
 <li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera, al final de la cola. Pi Durable indica el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+<li><code>hold(id, pause)</code> pausa o reanuda una ejecución a mano. Pausada, termina su paso en curso, cede el cupo y no vuelve a competir hasta que se reanude. Devuelve <code>false</code> si la ejecución ya terminó.</li>
 <li><code>setPolicy(policy)</code> valida y reemplaza la política. Acepta el mismo objeto que <code>POST /api/policy</code> y lanza <code>RangeError</code> si no es válido. Rige desde la siguiente concesión. <code>getPolicy()</code> devuelve una copia de la política vigente.</li>
 <li><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts">src/policy.ts</a> exporta el tipo <code>SchedulingPolicy</code>, las recetas (<code>recipes</code>), la política por defecto (<code>defaultPolicy</code>) y el validador <code>parsePolicy</code>.</li>
 <li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.</li>
@@ -519,6 +550,7 @@ curl -s http://127.0.0.1:3000/api/resources \
 </div>
 <p>Con varios cupos, cada ejecución se evalúa en su propio punto seguro. Cede la primera que pierde la comparación, aunque otra menos urgente siga en curso.</p>
 <p>Con <code>preempt: false</code>, una ejecución conserva su cupo hasta terminar o entrar en espera. Tampoco rota: <code>quantum</code> queda sin efecto. La prioridad y <code>order</code> siguen ordenando la cola.</p>
+<p>Una <a href="#consultar-y-despertar">pausa manual</a> tampoco pasa por la política: la ejecución cede en su punto seguro, no cuenta como desplazamiento y queda fuera de la cola hasta que se reanude.</p>
 <p>Dos cesiones no dependen de <code>preempt</code>. Una ejecución cede en su punto seguro si <a href="#cuando-sobran-ejecuciones-activas">sobran ejecuciones activas</a> y no está entre las más urgentes, o si una <a href="#5-reservas">reserva</a> ya no le permite ocupar su cupo.</p>
 <h3 id="rotación"><a class="header" href="#rotación">Rotación</a></h3>
 <p><code>quantum</code> limita cuántos pasos seguidos recibe una ejecución cuando la primera de la cola es igual de elegible: misma prioridad y mismos valores en los criterios de <code>order</code>. Con <code>priority: "ignore"</code>, todas las prioridades cuentan como iguales.</p>
@@ -569,6 +601,7 @@ curl -s http://127.0.0.1:3000/api/resources \
 <tr><td>Cede tras reconciliar un paso interrumpido por un reinicio</td><td>Según <code>resume</code>.</td></tr>
 <tr><td>Rota por <code>quantum</code></td><td>Siempre al final.</td></tr>
 <tr><td>Despierta de una espera</td><td>Siempre al final.</td></tr>
+<tr><td>Se reanuda tras una pausa manual</td><td>Siempre al final.</td></tr>
 <tr><td>Repite un paso interrumpido por un reinicio</td><td>Siempre su lugar original.</td></tr>
 </tbody>
 </table>

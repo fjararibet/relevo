@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
+            window.path_to_searchindex_js = "searchindex-7c42e03e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -212,6 +212,7 @@
 <h2 id="espera-política-capacidad-y-recuperación"><a class="header" href="#espera-política-capacidad-y-recuperación">Espera, política, capacidad y recuperación</a></h2>
 <ul>
 <li><code>wake(id, expectedStep?)</code> vuelve a encolar una ejecución en espera, al final de la cola. Pi Durable indica el turno esperado para que una señal duplicada o tardía solo despierte la espera original.</li>
+<li><code>hold(id, pause)</code> pausa o reanuda una ejecución a mano. Pausada, termina su paso en curso, cede el cupo y no vuelve a competir hasta que se reanude. Devuelve <code>false</code> si la ejecución ya terminó.</li>
 <li><code>setPolicy(policy)</code> valida y reemplaza la política. Acepta el mismo objeto que <code>POST /api/policy</code> y lanza <code>RangeError</code> si no es válido. Rige desde la siguiente concesión. <code>getPolicy()</code> devuelve una copia de la política vigente.</li>
 <li><a href="https://github.com/fjararibet/redesigned-waffle/blob/main/src/policy.ts">src/policy.ts</a> exporta el tipo <code>SchedulingPolicy</code>, las recetas (<code>recipes</code>), la política por defecto (<code>defaultPolicy</code>) y el validador <code>parsePolicy</code>.</li>
 <li><code>setLimit(n)</code> guarda el techo de cupos. Cero pausa las admisiones. Los turnos activos conservan su cupo hasta el siguiente punto seguro. Si sobran, conservan su cupo las ejecuciones más urgentes.</li>
