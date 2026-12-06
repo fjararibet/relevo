@@ -1,4 +1,7 @@
+import { access } from "node:fs/promises";
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
+import { iniciarSesionViva } from "./en-vivo.js";
+import { verThreads } from "./threads.js";
 import { coordinarTurnos } from "./turnos.js";
 
 async function api(path, data, { signal, timeout = 5000 } = {}) {
@@ -31,7 +34,7 @@ function panel(ctx, state) {
       const marker = Math.round((cpu - 1) / (off - 1) * (size - 1));
       const slider = "─".repeat(marker) + "●" + "─".repeat(size - marker - 1);
       const options = ["CPU objetivo   " + (cpu === off ? "Sin objetivo" : cpu + " %") + "  " + slider,
-        ...fields.map(([key, label]) => label + "   " + (r[key] ?? "Sin configurar")), "Política de planificación"];
+        ...fields.map(([key, label]) => label + "   " + (r[key] ?? "Sin configurar")), "Política de planificación", "Ver threads"];
       return [theme.fg("accent", "Relevo"), "Máximo " + r.maxSlots +
         "   ·   " + state.occupied + " ocupados   ·   " + r.effectiveLimit + " efectivos   ·   " + state.queue.length + " en cola",
         "", ...options.map((label, i) => i === row ? theme.fg("accent", "› " + label) : "  " + label),
@@ -44,7 +47,7 @@ function panel(ctx, state) {
         return;
       }
       if (matchesKey(key, Key.up)) row = Math.max(0, row - 1);
-      if (matchesKey(key, Key.down)) row = Math.min(fields.length + 1, row + 1);
+      if (matchesKey(key, Key.down)) row = Math.min(fields.length + 2, row + 1);
       if (row === 0) {
         if (matchesKey(key, Key.left)) cpu = Math.max(1, cpu - 1);
         if (matchesKey(key, Key.right)) cpu = Math.min(off, cpu + 1);
@@ -60,6 +63,11 @@ async function configure(ctx) {
     const state = await api("state");
     const choice = await panel(ctx, state);
     if (!choice) return;
+    if (choice.row === fields.length + 2) {
+      const history = await verThreads(ctx, api);
+      if (history) return history;
+      continue;
+    }
     if (choice.row === fields.length + 1) {
       const { policy, recipes } = await api("policy");
       const custom = "Editar política completa";
@@ -100,12 +108,23 @@ async function configure(ctx) {
 }
 
 export default function relevo(pi) {
-  coordinarTurnos(pi, api);
+  const estadoVivo = iniciarSesionViva(pi);
+  coordinarTurnos(pi, api, estadoVivo);
   pi.registerCommand("relevo", {
     description: "Abrir el panel de Relevo: recursos y planificación",
-    async handler(_args, ctx) {
+    async handler(args, ctx) {
       if (!ctx.hasUI) return ctx.ui.notify("Abre /relevo en una sesión interactiva.", "warning");
-      try { await configure(ctx); }
+      try {
+        const history = args.trim().toLowerCase() === "threads" ? await verThreads(ctx, api) : await configure(ctx);
+        if (!history) return;
+        const paths = history.map(s => s.path);
+        const path = paths.length === 1 ? paths[0] : await ctx.ui.select("Abrir sesión de Pi", paths);
+        if (!path || path === ctx.sessionManager.getSessionFile()) return;
+        try { await access(path); }
+        catch { return ctx.ui.notify("El historial ya no está disponible en este equipo.", "warning"); }
+        const result = await ctx.switchSession(path);
+        if (result.cancelled) ctx.ui.notify("Cambio de sesión cancelado.", "info");
+      }
       catch (error) { ctx.ui.notify("Relevo: " + error.message, "error"); }
     },
   });

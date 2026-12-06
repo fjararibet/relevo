@@ -37,3 +37,18 @@ La extensión utiliza la [API de sesiones externas](../chapters/api.md#sesiones-
 2. Envía un mensaje en una de las TUI. El estado muestra «Relevo · esperando cupo» y el mensaje espera en el chat.
 3. Desde la otra TUI sube el máximo a uno. La primera muestra «Relevo · cupo activo» y recibe la respuesta en el chat. Al terminar, el servidor recupera el cupo.
 4. Repite la espera y pulsa Esc antes de devolver la capacidad. Comprueba que la solicitud sale de la cola. Al terminar, restablece los ajustes originales.
+
+## Sesiones interactivas en vivo
+
+Con Pi y tmux instalados, ejecuta desde el directorio de trabajo:
+
+```sh
+ruta=/ruta/al/repositorio/extensions/pi-live.py
+printf '%s\n' 'Investiga una línea de trabajo y resume su avance.' | "$ruta" spawn "$(uuidgen)"
+```
+
+El lanzador devuelve un ID `pi-live-…`. Cada hijo ejecuta Pi interactivo con el perfil y las herramientas del usuario. En `/relevo threads`, selecciona la fila y pulsa Ctrl+O para entrar a su terminal. También puedes ejecutar `"$ruta" attach ID` desde otra terminal. Escribe o interrumpe el turno con Esc como en cualquier TUI de Pi. Para separarte, pulsa Ctrl+B, suelta las teclas y pulsa d. Al salir con `/quit`, Pi guarda la conversación y el monitor puede abrir su historial.
+
+Por defecto Pi responde y espera instrucciones sin ocupar un cupo. Si quieres rondas automáticas, añade `--continuo` a `spawn`. Cada ronda usa el modelo, guarda el avance y vuelve a pedir cupo. `"$ruta" pause ID` desactiva la siguiente ronda y deja abierta la TUI. `"$ruta" status ID` muestra su estado local y la última respuesta disponible. Cada TUI abierta mantiene un proceso en memoria, incluso mientras espera.
+
+Dentro de la TUI viva, `/rondas pausar` desactiva la repetición y `/rondas continuar` la reactiva en la misma conversación.
