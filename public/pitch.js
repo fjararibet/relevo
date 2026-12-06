@@ -1,9 +1,10 @@
 "use strict";
-// Deck del pitch: escenas, teclas, reloj y notas. No habla con el scheduler; la demo real se muestra en el panel.
+// Deck del pitch: escenas, teclas, reloj y notas. No habla con el scheduler.
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
   const lienzo = $("#lienzo");
   const escenas = [...document.querySelectorAll(".escena")];
+  const videoDemo = $("#demo video");
   const numero = value => new Intl.NumberFormat("es-CL").format(value);
 
   function ajustar() {
@@ -35,6 +36,7 @@
   function ir(indice, pasos = 0) {
     const destino = Math.min(Math.max(indice, 0), escenas.length - 1);
     const cambia = destino !== actual;
+    if (cambia && escenas[actual].id === "demo") videoDemo.pause();
     actual = destino;
     revelados = pasos === "todos" ? pasosDe(actual).length : pasos;
     mostrar();
@@ -44,6 +46,10 @@
 
   /** Al entrar a una escena: las cifras cuentan hasta su valor y parten las animaciones que no terminan. */
   function alEntrar(escena) {
+    if (escena.id === "demo") {
+      videoDemo.currentTime = 0;
+      videoDemo.play().catch(() => {}); // Los controles permiten iniciarlo si el navegador bloquea la reproducción.
+    }
     for (const cifra of escena.querySelectorAll("[data-cuenta]")) contar(cifra, 0, Number(cifra.dataset.cuenta), 1100);
     for (const otra of escenas) otra.classList.remove("gira");
     if (escena.hasAttribute("data-bucle")) girar(escena);
@@ -111,6 +117,7 @@
     if (evento.target.closest?.("input, dialog")) return;
     if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
     const tecla = evento.key.toLowerCase();
+    if (evento.target === videoDemo && [" ", "enter"].includes(tecla)) return;
     if (["arrowright", "pagedown"].includes(tecla)) { evento.preventDefault(); adelante(); }
     else if (["arrowleft", "pageup"].includes(tecla)) { evento.preventDefault(); atras(); }
     else if (tecla === " " || tecla === "enter") { evento.preventDefault(); if (!evento.repeat) accion(); }
@@ -127,7 +134,7 @@
 
   // Sin teclado: tocar la derecha avanza y la izquierda retrocede.
   lienzo.addEventListener("click", evento => {
-    if (evento.target.closest("dialog, button, a, input")) return;
+    if (evento.target.closest("dialog, button, a, input, video")) return;
     if (evento.clientX > innerWidth * 0.3) adelante();
     else atras();
   });

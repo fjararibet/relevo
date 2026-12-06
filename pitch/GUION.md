@@ -21,7 +21,7 @@ Y la idea en una frase:
 
 ## Reparto del tiempo
 
-Las diapositivas toman cerca de un minuto y medio; el otro minuto y medio es la demo real, en el panel.
+La grabación dura 54 segundos. El bloque de la demo deja unos 16 segundos para presentarla y pasar al cierre.
 
 | Parte | Tiempo | Escena |
 |---|---|---|
@@ -30,7 +30,7 @@ Las diapositivas toman cerca de un minuto y medio; el otro minuto y medio es la 
 | El relevo, animado | 0:40–1:00 | 4 |
 | La parte difícil | 1:00–1:15 | 5 |
 | Las políticas | 1:15–1:35 | 6 |
-| La demo real | 1:35–2:45 | 7 (enlace al panel) |
+| La demo real | 1:35–2:45 | 7 (video) |
 | El cierre y el equipo | 2:45–3:00 | 8 |
 
 En la mesa habla una persona y otra maneja el teclado.
@@ -40,7 +40,7 @@ En la mesa habla una persona y otra maneja el teclado.
 | Qué | Cómo |
 |---|---|
 | Deck | `npm start` y abrir `http://localhost:3000/pitch.html`. También funciona abierto como archivo o desde un sitio estático: el deck ya no habla con el scheduler. |
-| Demo real | Escena 7: clic en `demo ↗`, que abre el panel en otra pestaña. El scheduler tiene que estar corriendo. |
+| Demo real | El video empieza al entrar a la escena 7. Los controles permiten pausarlo o repetirlo. |
 | Equipo | Tecla **A**: los nombres aparecen en el cierre. |
 | Avanzar | **→** muestra lo siguiente y después pasa de escena. **←** retrocede. También sirve tocar la pantalla. En el final, **→** ya no avanza. |
 | Ir a una escena | Teclas **1** a **9**. La **1** es la portada y la **9** el final, las dos solo con el nombre. La **0** (qué sigue) es un anexo para las preguntas. |
@@ -91,7 +91,7 @@ Antes de cada juez: **T** para el reloj, tecla **1** (la portada), y el panel ya
 
 ### 7 · La demo real (1:35–2:45)
 
-Clic en el enlace y mostrar el panel. Al volver a la pestaña del deck, **→** pasa al cierre.
+Deja correr el video y comenta lo que se ve. Al terminar, **→** pasa al cierre.
 
 ### 8 · El cierre y el equipo (2:45–3:00)
 

@@ -10,8 +10,7 @@
   <script src="pitch.js" defer></script>
 </head>
 <body>
-<!-- Lienzo fijo de 1920×1080 que se escala a la pantalla. El deck no toca el scheduler: la demo real se muestra aparte,
-     en el panel. Las escenas con data-anexo quedan para las preguntas: se llega a ellas con su número. -->
+<!-- Lienzo fijo de 1920×1080 que se escala a la pantalla. La demo está grabada. Las escenas con data-anexo quedan para las preguntas: se llega a ellas con su número. -->
 <main class="lienzo" id="lienzo" aria-label="Pitch de Relevo">
 
   <!-- Portada -->
@@ -156,13 +155,11 @@
     </aside>
   </section>
 
-  <!-- 6 · La demo real, en el panel del scheduler -->
-  <section class="escena" id="demo">
-    <p class="rotulo">demo</p>
-    <h1><a href="http://localhost:3000/" target="_blank" rel="noopener">demo&nbsp;↗</a></h1>
+  <!-- 6 · Grabación de la demo -->
+  <section class="escena" id="demo" aria-label="Demo de Relevo">
+    <video src="pitch-demo.mp4" controls muted playsinline preload="metadata" aria-label="Grabación de la demo de Relevo"></video>
     <aside class="notas">
-      <p><b>La demo.</b> Clic en el enlace: abre el panel del scheduler en otra pestaña. Tiene que estar corriendo (<code>npm start</code>).</p>
-      <p>Al volver a esta pestaña, <i>(→)</i> pasa al cierre.</p>
+      <p>La grabación dura 54 segundos. Usa los controles para pausarla o repetirla y la flecha derecha para pasar al cierre.</p>
     </aside>
   </section>
 
