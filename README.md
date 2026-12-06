@@ -74,7 +74,7 @@ El servidor mantiene dos bases en el mismo directorio. `queue.sqlite` registra e
 
 Cada paso impar es una llamada al modelo local y cada paso par es una ronda de una herramienta simulada. El runtime comprueba que Pi haya guardado el punto seguro antes de devolver el cupo. Al arrancar, el scheduler reconcilia cada autorización pendiente contra Pi antes de admitir otro paso. Un permiso identificado por ejecución y paso evita duplicaciones. El simulador incluye una herramienta repetible y otra que Pi marca como interrumpida si el proceso cae durante su ejecución.
 
-El panel consulta el historial una vez por segundo. Los identificadores y números de paso permiten comprobar el orden aunque varias acciones ocurran entre dos actualizaciones.
+El panel consulta el historial una vez por segundo. Los identificadores y números de paso permiten comprobar el orden aunque varias acciones ocurran entre dos actualizaciones. La consulta trae solo lo más reciente: los eventos y las ejecuciones terminadas anteriores se cargan con «Cargar anteriores». Las ejecuciones terminadas se borran, con sus eventos, a los 30 días. `RETENTION_DAYS` cambia el plazo y `0` desactiva el borrado.
 
 ## Documentación
 
