@@ -21,7 +21,10 @@ export function coordinarTurnos(pi, api) {
       }
     }
     // Registrar primero en espera permite recuperar el número antes de solicitar capacidad.
-    session = await api("sessions", { client: "pi", label: ("Pi · " + basename(ctx.cwd)).slice(0, 120) });
+    const id = ctx.sessionManager.getSessionId();
+    const suffix = id.length <= 110 ? " · #" + id : "";
+    const label = ("Pi · " + basename(ctx.cwd)).slice(0, 120 - suffix.length) + suffix;
+    session = await api("sessions", { client: "pi", label });
     signal.throwIfAborted();
     return api(path(session.id, "turn"), { turn: session.turn });
   }
