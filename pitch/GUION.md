@@ -21,7 +21,7 @@ Y la idea en una frase:
 
 ## Reparto del tiempo
 
-La grabación dura 54 segundos. El bloque de la demo deja unos 16 segundos para presentarla y pasar al cierre.
+La grabación dura 1 minuto y 39 segundos. Para cumplir los tres minutos del pitch, pasa al cierre a las 2:45 aunque el video siga corriendo.
 
 | Parte | Tiempo | Escena |
 |---|---|---|
@@ -91,7 +91,7 @@ Antes de cada juez: **T** para el reloj, tecla **1** (la portada), y el panel ya
 
 ### 7 · La demo real (1:35–2:45)
 
-Deja correr el video y comenta lo que se ve. Al terminar, **→** pasa al cierre.
+Comenta el video mientras corre. Pulsa **→** para pasar al cierre.
 
 ### 8 · El cierre y el equipo (2:45–3:00)
 
