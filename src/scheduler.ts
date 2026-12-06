@@ -445,19 +445,13 @@ export class Scheduler {
 
   // ─── Política ──────────────────────────────────────────────────────────────
 
-  /** Prioridad con la que compite una ejecución en cola: la suya, mejorada por el tiempo que lleva esperando. */
-  private agedPriority(run: Run, now: number) {
-    const agingMs = this.policy.agingSeconds * 1000
-    if (!agingMs) return run.priority
-    return Math.max(0, run.priority - Math.trunc((now - (run.queuedAt ?? now)) / agingMs))
-  }
-
   /**
-   * Clave de comparación de una ejecución, de mayor a menor peso: prioridad y criterios de `policy.order`. El orden de
-   * llegada queda fuera: desempata en la cola, pero nunca desplaza a la ejecución que ya tiene el cupo.
+   * Clave con la que una ejecución en cola puede desplazar a la que tiene el cupo, de mayor a menor peso: prioridad y
+   * criterios de `policy.order`. Quedan fuera el orden de llegada y el envejecimiento, que ordenan la cola pero nunca
+   * desplazan a nadie.
    */
-  private rankKey(run: Run, now: number, waiting: boolean): number[] {
-    const key = this.policy.priority === 'ignore' ? [] : [waiting ? this.agedPriority(run, now) : run.priority]
+  private rankKey(run: Run, now: number): number[] {
+    const key = this.policy.priority === 'ignore' ? [] : [run.priority]
     for (const criterion of this.policy.order) {
       if (criterion === 'arrival') break
       if (criterion === 'deadline') key.push(run.deadline ?? Infinity)
@@ -467,12 +461,15 @@ export class Scheduler {
     return key
   }
 
-  /** `ORDER BY` equivalente a `rankKey` para las ejecuciones en cola, con la llegada como último desempate. */
-  private queueOrder(now: number): { sql: string, params: SqlValue[] } {
+  /**
+   * `ORDER BY` de la cola: el mismo orden que `rankKey`, con la llegada como último desempate. Con `aged`, cada
+   * ejecución compite con su prioridad mejorada por el tiempo que lleva esperando (`policy.agingSeconds`).
+   */
+  private queueOrder(now: number, aged = true): { sql: string, params: SqlValue[] } {
     const terms: string[] = []
     const params: SqlValue[] = []
     if (this.policy.priority !== 'ignore') {
-      if (this.policy.agingSeconds) {
+      if (aged && this.policy.agingSeconds) {
         terms.push('max(0, priority - (? - coalesce(queuedAt, ?)) / ?)')
         params.push(now, now, this.policy.agingSeconds * 1000)
       } else terms.push('priority')
@@ -490,9 +487,9 @@ export class Scheduler {
   }
 
   /** Primera ejecución en cola dentro de un rango de prioridades, según la política. */
-  private head(lo: number, hi: number, now: number): Run | undefined {
+  private head(lo: number, hi: number, now: number, aged = true): Run | undefined {
     if (lo > hi) return undefined
-    const order = this.queueOrder(now)
+    const order = this.queueOrder(now, aged)
     // Sin runner, las ejecuciones de aplicación esperan en cola.
     return this.sql(`SELECT * FROM runs WHERE status = 'queued' AND priority BETWEEN ? AND ?
       AND (deadline IS NULL OR deadline > ?)${this.runner ? '' : ' AND submission IS NULL'}
@@ -528,12 +525,12 @@ export class Scheduler {
     return !this.policy.preempt || (this.policy.maxPreemptions > 0 && run.preemptions >= this.policy.maxPreemptions)
   }
 
-  /** Decide entre la ejecución que llega a un punto seguro y la primera de la cola de su mismo tramo. */
-  private contest(self: Run, head: Run | undefined, now: number): Choice {
-    if (!head || !this.policy.preempt) return { run: self }
-    const order = compare(this.rankKey(head, now, true), this.rankKey(self, now, false))
-    if (order < 0 && !this.holds(self)) return { run: head, displaced: 'preempt' }
-    if (order === 0 && this.policy.quantum && self.turnSteps >= this.policy.quantum) return { run: head, displaced: 'rotate' }
+  /** Decide entre la ejecución que llega a un punto seguro y su rival más fuerte en la cola del mismo tramo. */
+  private contest(self: Run, rival: Run | undefined, now: number): Choice {
+    if (!rival || !this.policy.preempt) return { run: self }
+    const order = compare(this.rankKey(rival, now), this.rankKey(self, now))
+    if (order < 0 && !this.holds(self)) return { run: rival, displaced: 'preempt' }
+    if (order === 0 && this.policy.quantum && self.turnSteps >= this.policy.quantum) return { run: rival, displaced: 'rotate' }
     return { run: self }
   }
 
@@ -554,8 +551,11 @@ export class Scheduler {
     const bands = this.policy.priority === 'weighted' ? bandRanges(this.policy.bands) : [{ lo: 0, hi: 100, turns: 1 }]
     const own = self ? bands.findIndex(band => self.priority <= band.hi) : -1
     const picks = bands.map((band, i): Choice | undefined => {
-      const head = this.head(band.lo, Math.min(band.hi, ceiling), now)
-      return self && i === own ? this.contest(self, head, now) : head && { run: head }
+      const hi = Math.min(band.hi, ceiling)
+      // Quien ya corre solo cede ante su rival por prioridad real: el envejecimiento no desplaza a nadie.
+      if (self && i === own) return this.contest(self, this.head(band.lo, hi, now, false), now)
+      const head = this.head(band.lo, hi, now)
+      return head && { run: head }
     })
     const live = picks.flatMap((pick, i) => pick ? [i] : [])
     if (!live.length) return undefined

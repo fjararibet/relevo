@@ -65,7 +65,7 @@ const base: SchedulingPolicy = {
 const recipe = (id: string, name: string, description: string, changes: Partial<SchedulingPolicy>): Recipe =>
   ({ id, name, description, policy: { ...base, ...changes } })
 
-/** Combinaciones con nombre. Coinciden con las políticas comparadas en `validacion/sim.py`. */
+/** Combinaciones con nombre. Las cuatro primeras equivalen a políticas comparadas en `validacion/sim.py`. */
 export const recipes: readonly Recipe[] = [
   recipe('resume-first', 'Preempción, retoma primero',
     'Lo más urgente desplaza en el siguiente punto seguro. La ejecución desplazada vuelve a su lugar original.', {}),

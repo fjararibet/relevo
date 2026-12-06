@@ -49,7 +49,7 @@ export class HostCapacity {
 
   constructor(targets: ResourceTargets, occupied: number) {
     this.targets = Object.freeze({ ...targets })
-    this.slots = Math.max(1, occupied)
+    this.slots = Math.max(1, occupied, targets.minSlots ?? 0)
     if (targets.targetCpuPercent !== undefined) this.previous = cpuTimes()
     // La memoria se conoce al instante: si ya falta, el recorte no espera a la primera muestra.
     const pressure = this.measure()
@@ -79,7 +79,9 @@ export class HostCapacity {
   }
 
   private cut(pressure: { resource: Resource, ratio: number }, occupied: number) {
-    this.slots = Math.max(0, Math.min(this.slots - 1, Math.floor(occupied * pressure.ratio)))
+    // El mínimo garantizado también acota el contador interno, para que la recuperación no parta desde más abajo.
+    const floor = this.targets.minSlots ?? 0
+    this.slots = Math.max(floor, Math.min(this.slots - 1, Math.floor(occupied * pressure.ratio)))
     this.limitedBy = pressure.resource
   }
 
