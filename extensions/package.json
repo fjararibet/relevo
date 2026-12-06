@@ -10,7 +10,7 @@
   },
   "homepage": "https://github.com/fjararibet/relevo#readme",
   "keywords": ["pi-package", "relevo"],
-  "files": ["relevo.js", "turnos.js", "threads.js", "en-vivo.js", "control-vivo.js", "pi-live.py", "demo-local.js", "demo-worker.mjs", "demo.json", "CHANGELOG.md"],
+  "files": ["relevo.js", "turnos.js", "threads.js", "en-vivo.js", "control-vivo.js", "pi-live.py", "demo-fleet.py", "demo-local.js", "demo-worker.mjs", "demo.json", "CHANGELOG.md"],
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-tui": "*",
