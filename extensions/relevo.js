@@ -1,5 +1,6 @@
 import { access } from "node:fs/promises";
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
+import { iniciarSesionViva } from "./en-vivo.js";
 import { verThreads } from "./threads.js";
 import { coordinarTurnos } from "./turnos.js";
 
@@ -107,7 +108,8 @@ async function configure(ctx) {
 }
 
 export default function relevo(pi) {
-  coordinarTurnos(pi, api);
+  const estadoVivo = iniciarSesionViva(pi);
+  coordinarTurnos(pi, api, estadoVivo);
   pi.registerCommand("relevo", {
     description: "Abrir el panel de Relevo: recursos y planificación",
     async handler(args, ctx) {
