@@ -8,7 +8,7 @@ La aplicación que inicia el trabajo decide dónde pedir el cupo. Un proceso de 
 | El arranque de un CLI de una sola tarea | En el lanzador, antes de crear el proceso hijo | La invocación completa. Mantiene el permiso hasta que terminan el proceso y el trabajo asociado. |
 | Una sesión interactiva | En un hook que pueda esperar **antes** de ejecutar el turno y otro que observe su final | Cada turno. Mientras la persona escribe, la sesión puede quedar en `idle`. |
 
-En un CLI interactivo, envolver la apertura de la terminal reservaría un cupo incluso mientras la persona escribe. Para Pi, `/relevo` ya configura el servidor. La admisión automática de cada turno sigue requiriendo el [adaptador de Pi](EXTENSION-PI.md#integración-del-lanzador-pi). La integración con otros productos depende de los puntos de control que exponga cada uno.
+En un CLI interactivo, envolver la apertura de la terminal reservaría un cupo incluso mientras la persona escribe. En Pi interactivo, la [extensión de Relevo](EXTENSION-PI.md#integración-del-lanzador-pi) pide el cupo al comenzar cada turno. El comando `/relevo` abre su configuración. La integración con otros productos depende de los puntos de control que exponga cada uno.
 
 ## Historias y criterios de aceptación
 

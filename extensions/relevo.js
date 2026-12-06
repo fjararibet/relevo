@@ -1,14 +1,15 @@
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
+import { coordinarTurnos } from "./turnos.js";
 
-async function api(path, data) {
+async function api(path, data, { signal, timeout = 5000 } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (process.env.RELEVO_TOKEN) headers.Authorization = "Bearer " + process.env.RELEVO_TOKEN;
   const response = await fetch(new URL("/api/" + path, process.env.RELEVO_URL || "http://127.0.0.1:3000"), {
     method: data === undefined ? "GET" : "POST", headers, redirect: "error",
-    body: JSON.stringify(data), signal: AbortSignal.timeout(5000),
+    body: JSON.stringify(data), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
   });
   const result = await response.json();
-  if (!response.ok) throw Error(result.error || "HTTP " + response.status);
+  if (!response.ok) throw Object.assign(Error(result.error || "HTTP " + response.status), { status: response.status, view: result });
   return result;
 }
 
@@ -99,6 +100,7 @@ async function configure(ctx) {
 }
 
 export default function relevo(pi) {
+  coordinarTurnos(pi, api);
   pi.registerCommand("relevo", {
     description: "Abrir el panel de Relevo: recursos y planificación",
     async handler(_args, ctx) {
