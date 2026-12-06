@@ -42,19 +42,24 @@
     if (cambia) alEntrar(escenas[actual]);
   }
 
-  /** Cifras que cuentan hasta su valor al entrar a la escena. */
+  /** Al entrar a una escena: las cifras cuentan hasta su valor y parten las animaciones que no terminan. */
   function alEntrar(escena) {
     for (const cifra of escena.querySelectorAll("[data-cuenta]")) contar(cifra, 0, Number(cifra.dataset.cuenta), 1100);
+    for (const otra of escenas) otra.classList.remove("gira");
+    if (escena.hasAttribute("data-bucle")) girar(escena);
   }
-  function contar(elemento, desde, hasta, duracion) {
-    const inicio = performance.now();
-    const cuadro = ahora => {
-      const avance = Math.min(1, (ahora - inicio) / duracion);
-      elemento.textContent = numero(Math.round(desde + (hasta - desde) * (1 - Math.pow(1 - avance, 3))));
-      if (avance < 1) requestAnimationFrame(cuadro);
-    };
-    requestAnimationFrame(cuadro);
+
+  /** El relevo: la animación se repite sola. Cada vuelta termina cuando las filas se apagan («vuelta», en el CSS). */
+  function girar(escena) {
+    escena.classList.remove("gira");
+    void escena.offsetWidth;
+    escena.classList.add("gira");
   }
+  document.addEventListener("animationend", evento => {
+    if (evento.animationName !== "vuelta" || !evento.target.matches(".fila:last-child")) return;
+    const escena = evento.target.closest(".escena");
+    if (escena === escenas[actual]) girar(escena);
+  });
 
   function adelante() {
     partirReloj();
@@ -76,6 +81,7 @@
     escena.classList.remove("en");
     void escena.offsetWidth;
     escena.classList.add("en");
+    alEntrar(escena);
   }
 
   // ---------- Reloj ----------
