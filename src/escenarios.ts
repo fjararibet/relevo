@@ -6,7 +6,7 @@ import {recipes, type SchedulingPolicy} from './policy.ts'
 import {sdkScopes, relayPackages, exampleTitle, samples} from './sample-work.ts'
 import type {ResourceConfig} from './resources.ts'
 
-export const demoStepMs = 6000
+export const demoStepMs = 1500
 
 type Case = 'turns'|'incident'|'meeting'
 interface Scene {

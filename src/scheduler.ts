@@ -105,6 +105,8 @@ export type Resources = ResourceTargets & {
 }
 
 export interface SchedulerOptions {
+  /** Intervalo entre mediciones para ajustar los cupos por presión de CPU o RAM. */
+  resourceSampleMs?: number
   /** Plazo tras el que se borran las ejecuciones terminadas y sus eventos. Sin él, o con 0, no se borra nada. */
   retentionMs?: number
   /**
@@ -187,6 +189,7 @@ export class Scheduler {
   private purgeTimer?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setTimeout>
   private host = new HostCapacity({}, 0)
+  private readonly resourceSampleMs: number
   private resourceTimer?: ReturnType<typeof setInterval>
   private waiters = new Map<string, Set<() => void>>()
   private closed = false
@@ -195,6 +198,8 @@ export class Scheduler {
     integer('initialLimit', initialLimit, 0)
     const { retentionMs = 0, onChange = () => {}, onPurge = () => {} } = options
     if (!Number.isFinite(retentionMs) || retentionMs < 0) throw new RangeError('retentionMs must not be negative')
+    this.resourceSampleMs = options.resourceSampleMs ?? 2000
+    integer('resourceSampleMs', this.resourceSampleMs, 1, maxTimer)
     this.retentionMs = retentionMs
     this.changed = onChange
     this.purged = onPurge
@@ -509,7 +514,7 @@ export class Scheduler {
       const after = this.host.effectiveLimit(limit)
       if (after > before) this.dispatch()
       else if (after !== before || this.host.limitedBy !== cause) this.changed()
-    }, 2000)
+    }, this.resourceSampleMs)
   }
 
   /** Reemplaza la política. Rige desde la siguiente concesión; los pasos en curso conservan su cupo. */
