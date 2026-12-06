@@ -1,6 +1,6 @@
 # Decisiones
 
-Actualizado el 6 de diciembre de 2026. Recoge las decisiones del hilo «Ciruela - Core Scheduler» (máquina loica), las validaciones de `validacion/` y lo que sigue vigente de la investigación del 5 de diciembre. La investigación previa completa (stack, notas, pivotes, pantallas) se eliminó del árbol, pero sigue en el historial de git.
+Actualizado el 6 de diciembre de 2026. Recoge las decisiones del hilo «Ciruela - Core Scheduler» (máquina loica), las validaciones de `validacion/` y lo que sigue vigente de la investigación del 5 de diciembre. Incluye el paso a una prioridad única y a políticas editables (secciones 4, 5 y 7). La investigación previa completa (stack, notas, pivotes, pantallas) se eliminó del árbol, pero sigue en el historial de git.
 
 La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea y el pitch, en [`IDEA.md`](IDEA.md).
 
@@ -12,7 +12,7 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 |---|---|---|
 | **Un solo proceso Node.js (24.12 o posterior) en TypeScript**, con scheduler, Pi Durable, servidor HTTP y panel | Se prueba la prioridad y la cesión de cupos con llamadas directas, sin diseñar un protocolo entre procesos | Go para el scheduler. No acorta la espera de lo urgente, que depende de cuánto tarda el agente en llegar al punto seguro |
 | **`@earendil-works/pi-durable` y `pi-ai` fijos en 1.8.0** | La API es experimental: 24 versiones en menos de tres meses. Pi Durable migra el formato del archivo al abrirlo | Rangos de versión |
-| **Dos bases SQLite en `DATA_DIR`**. `queue.sqlite` (con `node:sqlite`) guarda orden, prioridades, cupos, plazos e historial. `pi.sqlite` guarda conversaciones, resultados, esperas y señales | Hacen falta las dos para recuperar. Pi Durable admite un solo proceso por base, así que es una instancia por directorio | Postgres. Varios workers con disco compartido |
+| **Dos bases SQLite en `DATA_DIR`**. `queue.sqlite` (con `node:sqlite`) guarda orden, prioridades, política, cupos, plazos e historial. `pi.sqlite` guarda conversaciones, resultados, esperas y señales | Hacen falta las dos para recuperar. Pi Durable admite un solo proceso por base, así que es una instancia por directorio | Postgres. Varios workers con disco compartido |
 | **`node:http` y panel estático** que consulta `/api/state` cada segundo | Menos piezas | Hono, WebSocket, SSE, React y Docker Compose con Caddy |
 | **Escucha en `0.0.0.0:3000`** | Para abrir el panel desde otro equipo de la red | La API no tiene autenticación: usarla solo en una red de confianza |
 | **Sin pruebas automatizadas** (`AGENTS.md`) | Decisión del equipo. La verificación es `npm run check` (`tsc --noEmit`) | Las 42 pruebas que hubo se eliminaron en `067cf6b` |
@@ -25,7 +25,7 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
   - Tras una ronda, el hook `afterTools` crea una compuerta.
   - El punto seguro y la entrega de permisos van en el mismo commit que el cambio de Pi que los provoca.
 - **Preempción cooperativa, solo entre pasos.** Cortar una llamada al modelo a la mitad obliga a reenviarla completa y gastar tokens. Por eso lo urgente espera, como máximo, a que un agente de fondo termine su paso: unos 5 s con 8 cupos en la simulación.
-- **Una espera durable libera el cupo.** Al despertar, la ejecución vuelve a la cola con su prioridad original. `wake(id, expectedStep)` evita despertarla dos veces.
+- **Una espera durable libera el cupo.** Al despertar, la ejecución vuelve al final de la cola con su prioridad original. `wake(id, expectedStep)` evita despertarla dos veces.
 - **Recuperación.** Al arrancar, el scheduler reconcilia cada autorización pendiente contra Pi antes de admitir otro paso. Solo `recoverStep` puede pedir `retry`, y solo si repetir es seguro.
   - Una herramienta con efectos externos se repite sola únicamente si declara `replay: "safe"`.
   - En cualquier otro caso, Pi le avisa al modelo que quedó interrumpida.
@@ -48,24 +48,32 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 ## 4. Prioridad
 
 - **Número de 0 a 100, el menor pasa primero, 50 por defecto.** Sigue la convención de `nice` y de las colas de mínimos. Al principio se propuso que el mayor ganara, y se invirtió.
-- **Escala lineal, sin clases ni pesos.** Con pesos, un número menor podría pasar antes en algunos turnos y la API sería menos predecible. Los empates se resuelven por orden de llegada.
-- **Riesgo aceptado:** un flujo continuo de prioridad alta puede dejar sin avanzar al resto.
-- **Convivencia con los lotes de prueba.** Los lotes del panel usan `urgent` y `background`, que compiten como 0 y 100 dentro del mismo límite global. Si hay empate, gana el lote. Una prioridad nueva surte efecto en el siguiente punto seguro.
+- **El scheduler solo conoce ese número.** «Urgente» y «de fondo» dejaron de ser clases del scheduler. Son etiquetas para personas: 0 y 100 en el panel y en `POST /api/batches`. Con dos modelos de prioridad hacían falta reglas especiales: un empate entre un lote y una ejecución de aplicación lo ganaba el lote, y el modo ponderado y la reserva solo regían las colas de los lotes.
+- **Lotes y ejecuciones de aplicación compiten bajo las mismas reglas.** Comparten la cola, los cupos y la política. Las bases anteriores migran al abrirse: `urgent` pasa a 0 y `background` a 100.
+- **Escala lineal por defecto.** Con la política por defecto, un número menor siempre pasa antes y la API es predecible. Los empates se resuelven por orden de llegada. Los pesos existen, pero como una opción de la política (sección 5) y no como parte de la prioridad.
+- **Riesgo: starvation.** Con la política por defecto, un flujo continuo de prioridad alta puede dejar sin avanzar al resto. La política ofrece mitigaciones opcionales (sección 12).
 
 ## 5. Políticas de scheduling
 
-| Política | Efecto |
-|---|---|
-| `quantum` | Pasos seguidos antes de rotar dentro de la misma clase. 0 la desactiva |
-| `mode: "weighted"` | `urgentWeight` pasos urgentes por cada `backgroundWeight` de fondo. Un turno es un paso, no tiempo. El cursor del ciclo se guarda en SQLite |
-| `reserved` | Cupos solo para urgentes |
-| `order: "deadline"` | Dentro de la clase pasa primero el plazo más próximo |
-| `order: "cache"` | Dentro de la misma prioridad pasa primero la ejecución cuya caché de prompts vence antes |
+- **La política es editable y global por instalación.** Se cambia en vivo desde el panel o con `POST /api/policy`, se guarda en SQLite y rige desde la siguiente concesión. Hay una sola cola y un solo límite de cupos, así que hay una sola política.
+- **Cinco decisiones independientes**, en lugar de un modo con parámetros sueltos. Cualquier combinación válida es una política.
 
-- **Valores por defecto:** `{mode: "strict", quantum: 0, urgentWeight: 4, backgroundWeight: 1, reserved: 0, order: "fifo"}`.
-- **Alcance.** El modo ponderado y la reserva solo rigen las colas de los lotes, no las ejecuciones de aplicación.
-- **Algoritmos nuevos.** Para agregar uno hay que tocar `Scheduler.choose()`.
-- **Recomendación de la simulación:** pausar al terminar un paso, retomar primero el fondo pendiente y no reservar cupos. Ver la sección 9.
+| Decisión | Campos | Opciones |
+|---|---|---|
+| 1. Entre prioridades | `priority`, `bands`, `agingSeconds` | Estricta, ignorar la prioridad o ponderada por tramos. Envejecimiento opcional |
+| 2. Dentro de la misma prioridad | `order` | Lista ordenable de criterios: llegada, vencimiento, caché y menos pasos hechos (least attained service) |
+| 3. Preempción | `preempt`, `quantum`, `maxPreemptions` | Activada o no, rotación cada `quantum` pasos y tope de desplazamientos por ejecución |
+| 4. Al ceder | `resume` | La ejecución vuelve a su lugar original o al final de la cola |
+| 5. Reservas | `reservations` | `slots` cupos solo para la prioridad `maxPriority` o menor |
+
+- **Política por defecto: «Preempción, retoma primero».** `{priority: "strict", bands: [], agingSeconds: 0, order: ["arrival"], preempt: true, quantum: 0, maxPreemptions: 0, resume: "original", reservations: []}`. La ejecución desplazada vuelve a su lugar original; antes volvía al final de su cola. Es la recomendación de la simulación (sección 9): pausar al terminar un paso, retomar primero el fondo pendiente y no reservar cupos.
+- **Dos vueltas a la cola no siguen `resume`.** Una rotación siempre va al final: si conservara su lugar, no rotaría. Al despertar de una espera, la ejecución vuelve al final.
+- **Recetas con nombre.** `recipes` en `src/policy.ts` define nueve combinaciones: `resume-first`, `resume-last`, `no-preemption`, `fifo`, `weighted`, `round-robin`, `deadline`, `cache` y `short-first`. Las cuatro primeras equivalen a políticas comparadas en `validacion/sim.py`. «Reserva 1 cupo» del simulador se arma con `no-preemption` más una reserva.
+- **El reparto ponderado va por tramos.** Cada tramo de prioridades recibe una cantidad de turnos por ciclo. Un turno es un paso, no tiempo. El cursor del ciclo se guarda en SQLite. Reemplaza a los pesos fijos de las dos clases.
+- **Las reservas llevan un corte numérico.** «N cupos solo para la prioridad X o menor» reemplaza a los cupos solo para urgentes. Varias reservas se evalúan por separado.
+- **Alcance.** Toda la política rige por igual a los lotes y a las ejecuciones de aplicación.
+- **Sin código propio del usuario, por ahora.** Una política es una combinación validada de las cinco decisiones, no un programa. Un criterio nuevo exige tocar `Criterion` en `src/policy.ts` y `rankKey` y `queueOrder` en `src/scheduler.ts`.
+- **El formato anterior se convierte al abrir la base.** Los pesos pasan a dos tramos con el corte en 49 y `reserved` pasa a una reserva con ese mismo corte.
 
 ## 6. Caché de prompts
 
@@ -76,13 +84,16 @@ La definición del MVP está en [`REQUISITOS.md`](../../REQUISITOS.md). La idea 
 
 ## 7. Capacidad por CPU y memoria
 
-- **Objetivos para toda la máquina, desactivados por defecto.** Se configuran con `POST /api/resources {maxSlots, targetCpuPercent, minAvailableMemoryMiB}`. Las estimaciones por agente se dejaron para cuando las mediciones muestren que hacen falta.
-- **CPU.** Se mide cada 2 s, suavizada con la lectura anterior.
-  - Por encima del objetivo se quita un cupo por muestra.
-  - Por debajo del 95 % del objetivo, si hay trabajo en cola, se devuelve uno.
-- **Memoria.** Bajo el mínimo se pausan las concesiones nuevas, y se reanudan con un 10 % de margen.
-  - Linux usa `MemAvailable`; macOS, la memoria libre que estima el sistema.
-  - Es un objetivo de admisión, no un tope duro.
+- **Objetivos para toda la máquina, desactivados por defecto.** Se configuran con `POST /api/resources {maxSlots, targetCpuPercent, minAvailableMemoryMiB, minSlots}`. Las estimaciones por agente se dejaron para cuando las mediciones muestren que hacen falta.
+- **Un solo control para CPU y memoria.** Antes cada recurso tenía su regla: la CPU quitaba un cupo por muestra y la memoria pausaba todas las concesiones. Ahora ambos fijan el mismo límite efectivo. Si se exceden los dos, manda el más excedido.
+- **Baja rápido.** Al pasarse de un objetivo, recorta en proporción al exceso: el límite baja a la parte de las ejecuciones activas que cabe en el objetivo, y al menos un cupo.
+- **Espera el efecto.** Un recorte no detiene los pasos en curso, así que su efecto llega cuando terminan. Hasta entonces no recorta otra vez por el mismo exceso.
+- **Sube lento.** Devuelve un cupo por muestra, cada 2 s, solo con trabajo en cola y con holgura: CPU bajo el 95 % del objetivo y memoria un 10 % sobre el mínimo.
+- **`minSlots`, 0 por defecto.** Son cupos que nunca se recortan. Con 0, la presión puede pausar todas las admisiones.
+- **Al recortar, conservan su cupo las más urgentes.** Cuando sobran ejecuciones activas no entra nadie de la cola, y en cada punto seguro continúan las de menor número.
+- **`limitedBy` reemplaza a `memoryPaused`** en `GET /api/state`. Indica qué recurso provocó el recorte vigente: `cpu`, `memory` o `null`.
+- **Medición.** La CPU se mide cada 2 s y se suaviza con la lectura anterior. Linux usa `MemAvailable`; macOS, la memoria libre que estima el sistema.
+- **Son objetivos de admisión, no topes duros.** Un paso activo puede consumir más entre dos muestras.
 
 ## 8. Modelos y credenciales
 
@@ -139,23 +150,27 @@ El resumen está en [`IDEA.md`, sección 5](IDEA.md#5-para-quién). La evidencia
 
 ## 12. Riesgos y pendientes
 
-- **Starvation.** Con prioridad estricta, lo de menor prioridad puede no avanzar nunca.
+- **Starvation.** Con la política por defecto, lo de menor prioridad puede no avanzar nunca. Hay mitigaciones opcionales, todas desactivadas por defecto:
+  - el envejecimiento (`agingSeconds`) mejora la prioridad de lo que espera en cola;
+  - el reparto ponderado asegura turnos a cada tramo de prioridades;
+  - `priority: "ignore"` con rotación reparte los pasos sin mirar la prioridad;
+  - el tope de desplazamientos (`maxPreemptions`) limita cuántas veces cede quien ya recibió un cupo. No ayuda a quien todavía no recibe ninguno.
 - **Bloqueo por `recovery_error`.** Un error de transporte en la recuperación deja registrado `recovery_error`, conserva el cupo y suspende las admisiones hasta cerrar y reabrir el scheduler.
-- **Alcance de las políticas.** El modo ponderado y la reserva no se aplican a las ejecuciones de aplicación.
-- **Tamaño del estado.** `/api/state` pesa 238 KB con 1.000 ejecuciones en cola y 2,4 MB con 10.000. Faltan eventos incrementales.
+- **Tamaño del estado.** `/api/state` pesa 279 KB con 1.000 ejecuciones en cola y 2,8 MB con 10.000. Faltan eventos incrementales.
 - **Sin cancelación por ID.** Tampoco hay señales por ejecución (`/api/runs/:id/signals`); solo existe `POST /api/wake`.
 - **Pi Durable cambia cada semana.** Todo corresponde a la 1.8.0 exacta.
 
 Propuestas sin implementar, en el orden que se recomendó:
 
 1. Límites por recurso.
-2. Un máximo de adelantamientos por caché.
+2. Un máximo de adelantamientos por caché. `maxPreemptions` limita los desplazamientos de quien tiene un cupo, no los adelantamientos en la cola.
 3. Cambiar la prioridad en curso.
 4. Ejecución diferida (`notBefore`).
 5. Drenado para desplegar.
 6. Colas acotadas con `429`.
 7. Reparto por tenant.
 8. Autenticación por token.
+9. Políticas con código propio del usuario.
 
 ## Respuestas para el jurado
 

@@ -23,13 +23,25 @@
         <div class="metrics">
           <div><strong id="occupied">—</strong><span>Ocupados</span></div>
           <div><strong id="available">—</strong><span>Disponibles</span></div>
+          <div><strong id="effective">—</strong><span>Efectivos / límite</span></div>
         </div>
+        <p class="measures"><span id="cpu-usage"></span><span id="memory-available"></span><span id="limit-reason" class="chip warn" role="status"></span></p>
       </div>
       <form id="limit-form">
-        <label for="limit">Límite de cupos</label>
+        <label for="limit">Límite de cupos (0 pausa las admisiones)</label>
         <div class="inline">
-          <input id="limit" name="limit" type="number" max="64" min="1" step="1" required placeholder="—">
+          <input id="limit" name="limit" type="number" max="64" min="0" step="1" required placeholder="—">
           <button type="submit" class="light">Aplicar</button>
+        </div>
+        <p class="feedback" role="status"></p>
+      </form>
+      <form id="resources-form" aria-labelledby="targets-title">
+        <p class="eyebrow" id="targets-title">Objetivos de la máquina</p>
+        <div class="targets">
+          <label>Objetivo de CPU (%)<input name="targetCpuPercent" type="number" min="1" max="100" step="1" placeholder="Sin objetivo"></label>
+          <label>Memoria mínima disponible (MiB)<input name="minAvailableMemoryMiB" type="number" min="1" step="1" placeholder="Sin objetivo"></label>
+          <label>Mínimo de cupos garantizados<input name="minSlots" type="number" min="0" max="64" step="1" required></label>
+          <button type="submit" class="light">Aplicar objetivos</button>
         </div>
         <p class="feedback" role="status"></p>
       </form>
@@ -38,13 +50,43 @@
     <section class="card" aria-labelledby="policy-title">
       <h2 id="policy-title">Política de scheduling</h2>
       <form id="policy-form">
-        <div class="fields">
-          <label>Selección de prioridad<select name="mode"><option value="strict">Estricta</option><option value="weighted">Ponderada por paso</option></select></label>
-          <label>Orden dentro de la prioridad<select name="order"><option value="fifo">Por llegada</option><option value="deadline">Por vencimiento</option><option value="cache">Por vencimiento del caché</option></select></label>
-          <label>Pasos por turno (0 = sin rotación)<input name="quantum" type="number" min="0" max="100" required></label>
-          <label>Cupos exclusivos para urgentes<input name="reserved" type="number" min="0" max="64" required></label>
-          <label>Peso urgente<input name="urgentWeight" type="number" min="1" max="1000" required></label>
-          <label>Peso de fondo<input name="backgroundWeight" type="number" min="1" max="1000" required></label>
+        <div class="recipe">
+          <label for="recipe">Receta</label>
+          <select id="recipe" aria-describedby="recipe-description"><option value="" disabled>Personalizada</option></select>
+          <p id="recipe-description" class="note"></p>
+        </div>
+        <div class="policy-groups">
+          <fieldset>
+            <legend>Entre prioridades</legend>
+            <label>Quién recibe el cupo<select name="priority"><option value="strict">Estricta</option><option value="ignore">Ignorar prioridad</option><option value="weighted">Ponderada por tramos</option></select></label>
+            <fieldset id="bands-editor" class="plain" aria-label="Tramos de prioridad" disabled hidden>
+              <div id="bands" class="rows"></div>
+              <button type="button" id="add-band">Agregar tramo</button>
+              <p class="note">Los tramos van de menor a mayor prioridad y el último debe llegar a 100. Se necesitan al menos dos.</p>
+            </fieldset>
+            <label>Envejecimiento (segundos por punto, 0 = apagado)<input name="agingSeconds" type="number" min="0" max="86400" step="1" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>Dentro de la misma prioridad</legend>
+            <ol id="order" class="order"></ol>
+            <p id="order-status" class="sr-only" role="status"></p>
+            <p class="note">La llegada siempre es el último desempate: los criterios que queden después de «Llegada» no se aplican.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Preempción</legend>
+            <label class="toggle"><input name="preempt" type="checkbox">Lo más urgente puede desplazar a quien ya corre</label>
+            <label>Pasos por turno (0 = sin rotación)<input name="quantum" type="number" min="0" max="100" step="1" required></label>
+            <label>Tope de desplazamientos por ejecución (0 = sin tope)<input name="maxPreemptions" type="number" min="0" max="1000" step="1" required></label>
+          </fieldset>
+          <fieldset>
+            <legend>Al ceder</legend>
+            <label>La ejecución desplazada<select name="resume"><option value="original">Vuelve a su lugar original</option><option value="tail">Vuelve al final de la cola</option></select></label>
+          </fieldset>
+          <fieldset>
+            <legend>Reservas</legend>
+            <div id="reservations" class="rows" data-empty="Sin reservas: cualquier prioridad puede usar todos los cupos."></div>
+            <button type="button" id="add-reservation">Agregar reserva</button>
+          </fieldset>
         </div>
         <button type="submit">Aplicar política</button><p class="feedback" role="status"></p>
       </form>
@@ -73,9 +115,10 @@
                 <button id="manage-providers" type="button">Conectar proveedor</button>
               </div>
             </div>
-            <div class="segmented" role="radiogroup" aria-label="Prioridad">
-              <label><input type="radio" name="priority" value="background" checked><span>De fondo</span></label>
-              <label><input type="radio" name="priority" value="urgent"><span>Urgente</span></label>
+            <label class="compact" title="0 es la más urgente y 100 la menos">Prioridad<input name="priority" id="priority" type="number" max="100" min="0" step="1" value="100" required></label>
+            <div class="segmented" role="group" aria-label="Atajos de prioridad">
+              <button type="button" data-priority="0" aria-pressed="false">Urgente</button>
+              <button type="button" data-priority="100" aria-pressed="true">De fondo</button>
             </div>
             <label class="compact" title="Cantidad de agentes">×<input name="quantity" id="quantity" type="number" max="1000" min="1" step="1" value="1" required aria-label="Cantidad de agentes"></label>
             <label class="compact" title="Pasos máximos por agente">Pasos<input name="steps" type="number" max="100" min="1" step="1" value="2" required aria-label="Pasos máximos por agente"></label>
@@ -91,7 +134,7 @@
             </div>
           </details>
           <p class="feedback" role="status"></p>
-          <p class="hint"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> lanza · los pasos son el máximo: un agente real termina antes si responde.</p>
+          <p class="hint"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> lanza · prioridad de 0 (la más urgente) a 100 · los pasos son el máximo: un agente real termina antes si responde.</p>
         </form>
         <dialog id="providers-dialog" aria-labelledby="providers-title">
           <h3 id="providers-title">Proveedores de modelos</h3>
@@ -119,17 +162,9 @@
       </section>
 
       <section class="card queue-card" aria-labelledby="queue-title">
-        <h2 id="queue-title">Cola por prioridad</h2>
-        <div class="lanes">
-        <div class="lane">
-          <h3><span class="dot urgent"></span>Urgente <span class="count" id="urgent-count">—</span></h3>
-          <div id="urgent-queue" class="queue-content">Esperando datos…</div>
-        </div>
-        <div class="lane">
-          <h3><span class="dot background"></span>De fondo <span class="count" id="background-count">—</span></h3>
-          <div id="background-queue" class="queue-content">Esperando datos…</div>
-        </div>
-        </div>
+        <h2 id="queue-title">Cola <span class="count" id="queue-count">—</span></h2>
+        <p class="note">En el orden en que la política las elegiría. La etiqueta indica la prioridad: 0 es la más urgente.</p>
+        <div id="queue" class="queue-content">Esperando datos…</div>
       </section>
     </div>
 
@@ -140,7 +175,7 @@
       </div>
       <div id="events-view">
         <div class="table-wrap">
-          <table aria-label="Historial de eventos, más recientes primero"><thead><tr><th>Secuencia</th><th>Hora</th><th>Ejecución</th><th>Evento</th><th>Paso</th></tr></thead>
+          <table aria-label="Historial de eventos, más recientes primero"><thead><tr><th>Secuencia</th><th>Hora</th><th>Ejecución</th><th>Prioridad</th><th>Evento</th><th>Paso</th></tr></thead>
             <tbody id="events-body"></tbody></table>
         </div>
         <p id="events-empty" class="empty">Esperando datos…</p>

@@ -4,6 +4,7 @@ import {join, resolve} from 'node:path';
 import {createHttp} from './http.ts';
 import {PiDurableAdapter, PiDurableRuntime} from './durable.ts';
 import {ArchivoCredenciales, Credenciales, crearModelos} from './modelos.ts';
+import {recipes} from './policy.ts';
 import {Scheduler} from './scheduler.ts';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -36,6 +37,7 @@ const server = createHttp({
   submit: (input, key) => scheduler.submit(input, key),
   getRun: id => scheduler.getRun(id),
   state: () => scheduler.snapshot(),
+  policy: () => ({policy: scheduler.getPolicy(), recipes}),
   setPolicy: policy => scheduler.setPolicy(policy),
   setResourceTargets: config => scheduler.setResourceTargets(config),
   setLimit: n => scheduler.setLimit(n),

@@ -1,6 +1,9 @@
 // Cálculos para la página de estadísticas del scheduler.
 // Las constantes vienen de validacion/: la simulación (sim.py) y el benchmark de Pi Durable (pi-durable/).
-import type { Priority, Snapshot } from './scheduler.ts'
+import type { Snapshot } from './scheduler.ts'
+
+/** Las dos clases que compara el informe: los lotes de prioridad 0 («urgente») y 100 («de fondo»). */
+type Priority = 'urgent' | 'background'
 
 // ─── Precios de tokens ───────────────────────────────────────────────────────
 
@@ -181,7 +184,7 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
   const pricing = options.pricing ?? PRICING['opus-5.5']
   const contextTokens = options.contextTokens ?? 50_000
   const strandedAfterMs = options.strandedAfterMs ?? pricing.cacheTtlMs
-  const priorityOf = new Map(snapshot.runs.map((r) => [r.id, r.priority]))
+  const runs = new Map(snapshot.runs.map((r) => [r.id, r]))
 
   const byRun = new Map<string, typeof events>()
   for (const e of events) {
@@ -201,8 +204,10 @@ export function computeStats(snapshot: Snapshot, options: StatsOptions = {}): St
   let stranded = 0
 
   for (const [id, list] of byRun) {
-    const priority = priorityOf.get(id) ?? 'background'
-    if (typeof priority === 'number') continue // This report compares the two simulator classes.
+    const run = runs.get(id)
+    const priority: Priority | undefined = !run || (run.kind === 'batch' && run.priority === 100) ? 'background'
+      : run.kind === 'batch' && run.priority === 0 ? 'urgent' : undefined
+    if (!priority) continue // This report compares the two simulator classes.
     const queued = list.find((e) => e.type === 'queued')
     if (queued && queued.time >= since) admitted[priority]++
     const first = list.find((e) => e.type === 'step_start')

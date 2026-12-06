@@ -904,8 +904,8 @@ export class PiDurableAdapter {
 
 /** Contexto que el scheduler pasa en cada paso. `stepMs`, `waitAfterStep` y `waitMs` configuran el agente simulado. */
 type OptionalSettings = "stepMs" | "waitAfterStep" | "waitMs" | "agent";
-export type StepContext = Omit<SchedulerStep, OptionalSettings | "priority" | "steps"> &
-	Partial<Pick<SchedulerStep, OptionalSettings>> & { priority: string; steps: number | null };
+export type StepContext = Omit<SchedulerStep, OptionalSettings | "steps"> &
+	Partial<Pick<SchedulerStep, OptionalSettings>> & { steps: number | null };
 
 /** Despierta la ejecución en el scheduler; `true` si consumió una espera vigente (p. ej. `scheduler.wake`). */
 export type WakeHandler = (id: string, step: number) => boolean;
@@ -970,7 +970,7 @@ export class PiDurableRuntime {
 			throw error;
 		}
 		const context = { id: grant.id, step: grant.step, steps: null, agent,
-			priority: String(grant.priority), deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
+			priority: grant.priority, deadline: grant.deadlineAt ? Date.parse(grant.deadlineAt) : null, signal: grant.signal };
 		const result = recovering ? await this.recoverStep(context) : await this.runStep(context);
 		if (result === "retry" || result === "limited") return result;
 		if (result === "failed") return { state: "failed", error: (await this.adapter.state(grant.id))?.detail ?? "Pi Durable execution failed" };

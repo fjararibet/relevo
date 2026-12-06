@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-fcc8f064.js";
+            window.path_to_searchindex_js = "searchindex-c4a74b34.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d4f63ea3.js"></script>
@@ -192,7 +192,7 @@
 <tbody>
 <tr><td><code>input</code></td><td>JSON</td><td>Obligatorio. Una cadena se envía como texto y debe contener algún carácter distinto de espacios. Los demás valores se serializan como JSON.</td></tr>
 <tr><td><code>agent</code></td><td>objeto JSON</td><td>Obligatorio. Incluye <code>model</code> con <code>provider</code> y <code>modelId</code>, <code>instructions</code> como texto, <code>tools</code> como lista de nombres y <code>skills</code> como lista de objetos con <code>instructions</code>. Las dos listas pueden quedar vacías.</td></tr>
-<tr><td><code>priority</code></td><td>entero</td><td>De 0 a 100. Por defecto 50. Se concede el turno al menor valor elegible.</td></tr>
+<tr><td><code>priority</code></td><td>entero</td><td>De 0 a 100. Por defecto 50. El menor número es el más urgente. La <a href="politicas-de-scheduling.html">política</a> decide cómo se usa.</td></tr>
 <tr><td><code>deadlineAt</code></td><td>cadena</td><td>Opcional. Fecha y hora con segundos y zona horaria. Incluye el tiempo en cola.</td></tr>
 </tbody>
 </table>
@@ -211,26 +211,81 @@
 </thead>
 <tbody>
 <tr><td><code>GET /api/runs/:id</code></td><td>Devuelve <code>id</code>, <code>status</code> y <code>priority</code> de una ejecución de aplicación. <code>finished</code> incluye <code>output</code> JSON y <code>failed</code> incluye <code>error</code>. Si el ID no identifica una ejecución de aplicación, devuelve 404.</td></tr>
-<tr><td><code>GET /api/state</code></td><td>Snapshot global con <code>runs</code>, <code>queue</code>, <code>events</code>, <code>limit</code>, <code>occupied</code>, <code>available</code>, <code>policy</code> y <code>resources</code>. El historial completo se ordena por <code>seq</code>.</td></tr>
+<tr><td><code>GET /api/state</code></td><td><a href="#estado-global">Estado global</a> del scheduler.</td></tr>
 <tr><td><code>POST /api/wake</code></td><td>Recibe <code>{"id":"…"}</code>. Devuelve <code>{"ok":true}</code> si consume o entrega la señal. Si la ejecución no puede despertarse, devuelve 409.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<p>Los estados son <code>queued</code>, <code>running</code>, <code>waiting</code>, <code>cancelling</code>, <code>finished</code>, <code>cancelled</code> y <code>failed</code>. Una ejecución en espera no ocupa cupo. Al despertar vuelve al final de la cola. Al vencer un plazo durante un paso activo, se retiene el cupo hasta que cese la actividad.</p>
+<h2 id="estado-global"><a class="header" href="#estado-global">Estado global</a></h2>
+<p><code>GET /api/state</code> devuelve un snapshot con estos campos:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Campo</th><th>Contenido</th></tr>
+</thead>
+<tbody>
+<tr><td><code>policy</code></td><td>Política vigente, con el mismo formato que <code>GET /api/policy</code>.</td></tr>
+<tr><td><code>limit</code></td><td>Techo de cupos configurado.</td></tr>
+<tr><td><code>occupied</code></td><td>Ejecuciones activas: <code>running</code> o <code>cancelling</code>. Puede superar el límite mientras terminan los pasos en curso.</td></tr>
+<tr><td><code>available</code></td><td>Cupos libres bajo el límite efectivo. Incluye los reservados.</td></tr>
+<tr><td><code>queue</code></td><td>Lista de <code>{ "id", "priority" }</code> con las ejecuciones en cola, ordenadas según la política.</td></tr>
+<tr><td><code>resources</code></td><td>Objetivos de la máquina, <code>maxSlots</code>, <code>effectiveLimit</code>, <code>cpuPercent</code>, <code>availableMemoryMiB</code> y <code>limitedBy</code>. Ver <a href="politicas-de-scheduling.html#estado">objetivos de CPU y memoria</a>.</td></tr>
+<tr><td><code>events</code></td><td>Historial completo, ordenado por <code>seq</code>. Cada evento tiene <code>seq</code>, <code>id</code>, <code>type</code>, <code>step</code> y <code>time</code> en milisegundos Unix.</td></tr>
+<tr><td><code>runs</code></td><td>Todas las ejecuciones, con <code>id</code>, <code>status</code>, <code>priority</code>, <code>step</code>, <code>kind</code> y <code>model</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><code>queue</code> es una sola lista para todas las prioridades. Se ordena por prioridad, contando el envejecimiento, por los criterios de <code>order</code> y por llegada. <code>priority</code> muestra siempre el número propio de la ejecución. La lista no anticipa los turnos del reparto ponderado ni el efecto de las reservas.</li>
+<li><code>runs[].kind</code> es <code>"application"</code> para las ejecuciones de <code>POST /api/runs</code> y <code>"batch"</code> para los lotes de prueba.</li>
+<li><code>runs[].step</code> es el paso en curso si la ejecución está activa. En los demás estados es el último paso guardado.</li>
+<li><code>runs[].model</code> es <code>proveedor/modelo</code> en los lotes con un modelo real y <code>null</code> en el resto.</li>
+</ul>
+<p>Ejemplo con un cupo, un lote de prioridad 100 en curso y una ejecución de aplicación en cola. Se omiten <code>policy</code> y <code>events</code>:</p>
+<pre><code class="language-json">{
+  "limit": 1,
+  "occupied": 1,
+  "available": 0,
+  "queue": [{ "id": "8f0c…", "priority": 25 }],
+  "resources": {
+    "maxSlots": 1,
+    "effectiveLimit": 1,
+    "cpuPercent": null,
+    "availableMemoryMiB": null,
+    "limitedBy": null
+  },
+  "runs": [
+    { "id": "2b7e…", "status": "running", "priority": 100, "step": 1, "kind": "batch", "model": null },
+    { "id": "8f0c…", "status": "queued", "priority": 25, "step": 0, "kind": "application", "model": null }
+  ]
+}
+</code></pre>
 <h2 id="configurar-capacidad-y-política"><a class="header" href="#configurar-capacidad-y-política">Configurar capacidad y política</a></h2>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Ruta POST</th><th>Cuerpo</th></tr>
+<tr><th>Método y ruta</th><th>Cuerpo o respuesta</th></tr>
 </thead>
 <tbody>
-<tr><td><code>/api/limit</code></td><td><code>{"limit":8}</code>, entero de 1 a 64.</td></tr>
-<tr><td><code>/api/resources</code></td><td>Campos opcionales: <code>maxSlots</code> de 0 a 64, <code>targetCpuPercent</code> entero de 1 a 100 y <code>minAvailableMemoryMiB</code> entero positivo. Cero cupos pausa las admisiones. Omitir un objetivo de recursos lo desactiva. Omitir el techo conserva su valor.</td></tr>
-<tr><td><code>/api/policy</code></td><td>Política completa: <code>mode</code>, <code>order</code>, <code>quantum</code>, <code>reserved</code>, <code>urgentWeight</code> y <code>backgroundWeight</code>.</td></tr>
+<tr><td><code>POST /api/limit</code></td><td><code>{"limit":8}</code>, entero de 0 a 64. Cero pausa las admisiones.</td></tr>
+<tr><td><code>POST /api/resources</code></td><td>Campos opcionales: <code>maxSlots</code> y <code>minSlots</code> de 0 a 64, <code>targetCpuPercent</code> entero de 1 a 100 y <code>minAvailableMemoryMiB</code> entero positivo. Omitir un objetivo lo desactiva. Omitir <code>maxSlots</code> conserva el techo.</td></tr>
+<tr><td><code>GET /api/policy</code></td><td>Devuelve <code>{"policy":{…},"recipes":[…]}</code>: la política vigente y las recetas, cada una con <code>id</code>, <code>name</code>, <code>description</code> y <code>policy</code>.</td></tr>
+<tr><td><code>POST /api/policy</code></td><td>Política nueva. Los campos omitidos toman su valor por defecto, así que <code>{}</code> restablece la política por defecto.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Las tres rutas devuelven <code>200</code> con <code>{"ok":true}</code>. La configuración persiste en SQLite. Consulta los valores y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<p>Las tres rutas POST devuelven <code>200</code> con <code>{"ok":true}</code>. Un campo desconocido o fuera de rango devuelve 400 y no cambia nada. La configuración persiste en SQLite. Consulta los campos y ejemplos en <a href="politicas-de-scheduling.html">Políticas de scheduling</a>.</p>
+<pre><code class="language-sh">curl -s http://127.0.0.1:3000/api/policy
+
+curl -s http://127.0.0.1:3000/api/policy \
+  -H 'Content-Type: application/json' \
+  -d '{"priority":"weighted","bands":[{"upTo":49,"turns":4},{"upTo":100,"turns":1}],"agingSeconds":60}'
+
+curl -s http://127.0.0.1:3000/api/resources \
+  -H 'Content-Type: application/json' \
+  -d '{"maxSlots":8,"targetCpuPercent":70,"minSlots":1}'
+</code></pre>
 <h2 id="errores"><a class="header" href="#errores">Errores</a></h2>
 <p>El cuerpo tiene la forma <code>{"error":"mensaje"}</code>. Los códigos son 400 para datos inválidos, 403 para un origen de navegador rechazado, 404 para rutas o ejecuciones desconocidas, 409 para conflictos de idempotencia o de despertar, 413 para tamaño excesivo, 415 para otro tipo de contenido y 500 para errores internos.</p>
 
