@@ -4,7 +4,9 @@ import {InvalidSubmission, SubmissionConflict, parseSubmission, parseSessionRequ
 import type {Recipe, SchedulingPolicy} from './policy.ts';
 import {createServer} from 'node:http';
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {pipeline} from 'node:stream/promises';
 import type {Credenciales} from './modelos.ts';
 import {authorized, knownHost, knownOrigin, loginPage, sessionCookie, type Access} from './access.ts';
 
@@ -185,6 +187,29 @@ export function createHttp(controls: Controls, access: Access = {host: '127.0.0.
         if (route === '/') {
           res.writeHead(302, {location: '/relevo.html'});
           return res.end();
+        }
+        if (route === '/pitch-demo.mp4') {
+          const file = new URL('../public/pitch-demo.mp4', import.meta.url);
+          const {size} = await stat(file);
+          const headers = {'content-type': 'video/mp4', 'accept-ranges': 'bytes'};
+          const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+          let start = 0;
+          let end = size - 1;
+          if (range && (range[1] || range[2])) {
+            start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+            if (range[1] && range[2]) end = Math.min(end, Number(range[2]));
+            if (start > end) {
+              res.writeHead(416, {...headers, 'content-range': 'bytes */' + size});
+              return res.end();
+            }
+            res.writeHead(206, {...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1});
+          } else {
+            res.writeHead(200, {...headers, 'content-length': size});
+          }
+          await pipeline(createReadStream(file, {start, end}), res).catch(error => {
+            if (!res.destroyed) throw error;
+          });
+          return;
         }
         const name = route.slice(1);
         if (/^[\w-]+\.(html|css|js)$/.test(name)) {
