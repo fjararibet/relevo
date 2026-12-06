@@ -24,9 +24,16 @@ Si se necesita limitar directamente a procesos que ya están ejecutando herramie
 - **Ajustar durante una reunión.** Con cuatro cupos y CPU objetivo al 70 %, mover el slider a 60 % y pulsar Esc conserva el 70 %. Repetir y confirmar muestra 60 % en otra terminal y conserva los cuatro cupos máximos.
 - **Dejar margen a Meet.** Configurar CPU, memoria y mínimo cero. Con tareas de varios pasos y carga real, observar los cupos ocupados y efectivos. Los pasos activos pueden tardar en ceder. Al recuperar margen, las mismas ejecuciones continúan.
 - **Volver al trabajo.** Subir el objetivo de CPU o elegir «Sin objetivo» desde otra terminal conserva el margen de memoria y el máximo de turnos.
-- **Abrir Pi como siempre.** Pendiente de implementación: cada sesión interactiva debe adquirir un permiso del mismo servicio antes de cada turno. Validar con tres terminales y comprobar que cerrar una sesión en espera retira su solicitud.
-- **Recuperarse de una desconexión.** Pendiente: reconciliar sesiones y permisos ante cancelación o cierre inesperado sin duplicar concesiones ni perder el historial.
+- **Abrir Pi como siempre.** Con la extensión instalada, abre dos terminales y envía un mensaje en cada una. Con un cupo, el segundo turno espera hasta que el primero termina. Esc en la terminal en cola retira la solicitud y deja el chat disponible.
+- **Recuperarse de una desconexión.** Si Relevo no concede el permiso o se pierde el latido, Pi solicita la interrupción del turno. Tras recuperar la conexión puedes volver a escribir en la misma conversación.
 
 ## Integración del lanzador Pi
 
-La [API de sesiones externas](../chapters/api.md#sesiones-externas) ya coordina solicitudes, permisos y devoluciones. El adaptador de Pi debe pedir el turno antes de ejecutar trabajo, mantener su latido y devolverlo al alcanzar el punto seguro. Queda validar esos hooks en sesiones interactivas, con herramientas paralelas, cancelación y pérdida de conexión.
+La extensión utiliza la [API de sesiones externas](../chapters/api.md#sesiones-externas) en el modo interactivo de Pi. Al iniciar un turno registra o reutiliza una sesión, espera la concesión y renueva el permiso durante la respuesta del modelo y la ejecución de sus herramientas. Al finalizar el turno lo devuelve con `idle`. Si el modelo necesita otro turno tras una herramienta, vuelve a pedirlo. Una conversación abierta mientras escribes no ocupa cupo. Los comandos de shell escritos directamente por la persona y los procesos que una herramienta deje en segundo plano quedan fuera del turno.
+
+## Probar con dos terminales
+
+1. Conecta ambas TUI al mismo servicio y abre `/relevo`. Pon el máximo de turnos simultáneos en cero.
+2. Envía un mensaje en una de las TUI. El estado muestra «Relevo · esperando cupo» y el mensaje espera en el chat.
+3. Desde la otra TUI sube el máximo a uno. La primera muestra «Relevo · cupo activo» y recibe la respuesta en el chat. Al terminar, el servidor recupera el cupo.
+4. Repite la espera y pulsa Esc antes de devolver la capacidad. Comprueba que la solicitud sale de la cola. Al terminar, restablece los ajustes originales.
