@@ -12,6 +12,25 @@ const launcher = fileURLToPath(new URL("./pi-live.py", import.meta.url));
 const jobId = /^pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function iniciarSesionViva(pi) {
+  for (const [command, description] of [
+    ["demo", "Lanzar diez agentes de carga local de CPU y RAM"],
+    ["kill", "Detener todos los agentes locales de Relevo y archivar sus historiales de /resume"],
+  ]) {
+    pi.registerCommand(command, { description, async handler(_args, ctx) {
+      if (ctx.mode !== "tui") return;
+      try {
+        const args = [launcher, command];
+        if (command === "kill") args.push("--current-session", ctx.sessionManager.getSessionId());
+        const { stdout } = await exec("python3", args, { cwd: ctx.cwd });
+        const result = JSON.parse(stdout);
+        if (command === "demo") ctx.ui.notify(result.agents.length + " agentes de demo lanzados.", "info");
+        else {
+          if (result.currentArchived) await ctx.newSession();
+          ctx.ui.notify(result.stopped + " agentes detenidos · " + result.archived + " historiales archivados.", "info");
+        }
+      } catch (error) { ctx.ui.notify(error.stderr?.trim() || error.message, "error"); }
+    } });
+  }
   // El cambio de sesión crea otra instancia de la extensión en este proceso.
   const draftKey = Symbol.for("relevo.pi.borrador");
   pi.on("session_start", (_event, ctx) => {
