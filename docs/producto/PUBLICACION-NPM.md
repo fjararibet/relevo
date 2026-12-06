@@ -1,12 +1,11 @@
 # Plan: publicar Relevo en npm
 
-**Estado:** propuesta. Hay dos frentes independientes, cada uno con su paquete y su workflow de GitHub Actions.
+**Estado:** publicado. Hay dos paquetes independientes, cada uno con su workflow de GitHub Actions. El 2026-12-06 el equipo decidió dejar de lado el cliente genérico y publicar el servidor como `relevo-ai`.
 
 | Frente | Paquete npm | Directorio | Para quién | Depende de |
 | --- | --- | --- | --- | --- |
 | Extensión de Pi | `relevo-pi` | `extensions/` | Personas que usan Pi | Nada nuevo: se puede publicar ya |
-| Paquete genérico | `relevo-ai` (con el comando `relevo-ai`) | `packages/client/` (nuevo) | Cualquier app que lance agentes: Claude Code, Codex, T3, scripts | [API de cupos](API-CUPOS.md) implementada |
-| Servidor | No se publica por ahora | raíz | Se ejecuta desde el repo con `npm start` | — |
+| Servidor | `relevo-ai` (con el comando `relevo-ai`) | raíz | Quien quiera el scheduler en su máquina: `npx relevo-ai` | Node.js 24.12 o posterior |
 
 ## Nombres
 
@@ -19,9 +18,9 @@ Revisado en el registro de npm el 2026-12-06:
 | `relevo-pi`, `relevo-ai` | Libres. |
 | Scopes `@fjararibet`, `@relevo-dev`, `@relevo-ai`, `@relevohq`, `@getrelevo` | Libres: no existe ninguna organización con ese nombre. |
 
-- **Paquetes (decidido):** `relevo-pi` para la extensión y `relevo-ai` para el paquete genérico, ambos sin scope. Están libres y no hay que crear una organización.
+- **Paquetes (decidido):** `relevo-pi` para la extensión y `relevo-ai` para el servidor, ambos sin scope. Están libres y no hay que crear una organización.
 - **Comando:** `relevo-ai`, no `relevo`. Así no choca con el comando del otro paquete `relevo` si alguien instala ambos de forma global.
-- **Raíz del repo:** `redesigned-waffle` pasa a `relevo-server` y sigue con `private: true`. El nombre aparece en `package.json` y en `package-lock.json`.
+- **Raíz del repo:** es el paquete `relevo-ai`. El nombre aparece en `package.json` y en `package-lock.json`.
 - **Versiones:** cada paquete versiona por separado. Publicar una versión nueva consiste en subir `version` en su `package.json`, agregar la entrada al CHANGELOG y llegar a `main`.
 
 ## Publicación común a ambos frentes
@@ -58,61 +57,27 @@ Alternativa sin OIDC: un token granular de npm como secret `NPM_TOKEN` y `env: N
 
 - `pi-package` la hace visible en la galería de pi.dev.
 - Pi muestra `CHANGELOG.md` tras cada actualización si tiene encabezados `## [0.1.0]`.
-- Cuando exista la API de cupos, el adaptador de turnos de Pi va en esta misma extensión y usa `relevo-ai` como `dependency`. Se puede porque el cliente no tiene dependencias y no arrastra paquetes del host.
+- La extensión habla con la API de sesiones por HTTP. No depende de `relevo-ai`.
 
 `.github/workflows/publish-pi.yml` publica desde `extensions/` según la regla común descrita arriba.
 
 Instalación para usuarios: `pi install npm:relevo-pi`. En el README, esa línea reemplaza a `pi install ./extensions`, que se mantiene para desarrollo.
 
-## Frente 2: paquete genérico (`relevo-ai`)
+## Frente 2: servidor (`relevo-ai`)
 
-Corresponde a las fases «cliente JS» y «comando de terminal» de [API-CUPOS.md](API-CUPOS.md). Sirve para que cualquier lanzador de agentes pida un cupo antes de cada turno y lo devuelva al terminar. Habla HTTP con el servidor de Relevo, y no incluye ni el servidor ni Pi.
+`npx relevo-ai` descarga el paquete e inicia el scheduler con su panel en `http://127.0.0.1:3000`. Instalado, guarda las bases en `~/.relevo`; desde el repositorio (`npm start`), en `./data`. `DATA_DIR`, `PORT`, `HOST` y `ACCESS_TOKEN` funcionan igual en ambos casos.
 
-**Contenido:**
+La versión 0.1.0 era un cliente de sesiones (`openSession`, `withTurn`, `relevo-ai run`). Desde la 0.2.0 el nombre corresponde al servidor y el cliente queda fuera: las aplicaciones usan la API HTTP de sesiones externas.
 
-- **Biblioteca:** `openSession`, `waitTurn` (usa `GET ?wait=`), `release`, `heartbeat` y `cancel`, con `RELEVO_URL` y `RELEVO_TOKEN` como en la extensión. Un ayudante `withTurn(session, fn)` pide el turno, mantiene el latido y devuelve el cupo aunque `fn` falle.
-- **Comando `relevo-ai`:** `relevo-ai run --client claude -- <comando>` envuelve un proceso cualquiera en un turno. Sirve para apps sin hooks.
-- **Sin dependencias de ejecución.** Usa solo `fetch` y `node:*`, para que cualquier app (incluida la extensión de Pi) lo pueda instalar sin conflictos.
+**Compilación:** Node no elimina los tipos de archivos `.ts` que están dentro de `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). Por eso se publica compilado: `npm run build` ejecuta `tsc -p tsconfig.build.json`, que escribe `dist/` y reescribe los imports `.ts` a `.js`. `npm start` sigue ejecutando `src/` sin compilar.
 
-**Compilación:** Node no elimina los tipos de archivos `.ts` que están dentro de `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). Por eso este paquete, a diferencia del servidor, se publica compilado: `tsc` a `dist/` con `.d.ts`.
+- **Contenido publicado:** `dist/`, `public/` (el panel, que `http.ts` busca en `../public/` junto a `dist/`) y `CHANGELOG.md`.
+- **Comando:** `bin.relevo-ai` apunta a `dist/server.js`, que empieza con `#!/usr/bin/env node`.
+- **Sin módulos nativos:** usa `node:sqlite`, así que instalar no compila nada. Con la caché vacía, `npx` tarda unos 20 s en arrancar por las dependencias de `pi-ai`.
 
-```text
-packages/client/
-├── package.json
-├── tsconfig.json      # outDir dist, declaration true
-└── src/
-    ├── index.ts       # cliente de /api/sessions
-    └── cli.ts         # comando relevo-ai
-```
-
-```json
-{
-  "name": "relevo-ai",
-  "version": "0.1.0",
-  "description": "Pide y devuelve cupos de Relevo antes de cada turno de un agente",
-  "type": "module",
-  "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/fjararibet/relevo.git", "directory": "packages/client" },
-  "engines": { "node": ">=20" },
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "bin": { "relevo-ai": "./dist/cli.js" },
-  "files": ["dist"],
-  "scripts": { "build": "tsc -p .", "prepublishOnly": "npm run build" }
-}
-```
-
-Para compartir el `typescript` de la raíz y que `npm run check` también revise este paquete, se agrega `"workspaces": ["packages/*"]` al `package.json` de la raíz. `extensions/` queda fuera del workspace porque Pi lo instala por su cuenta.
-
-`.github/workflows/publish-client.yml`: igual que el de Pi, desde `packages/client/` y con `npm ci` en la raíz antes de publicar. `prepublishOnly` compila.
-
-## Orden propuesto
-
-1. Renombrar la raíz a `relevo-server` y publicar `relevo-pi` 0.1.0 con el panel actual.
-2. Implementar la API de cupos ([API-CUPOS.md](API-CUPOS.md)).
-3. Crear `packages/client`, publicar `relevo-ai` 0.1.0 y documentarlo en `docs/chapters/api.md`.
-4. Publicar `relevo-pi` 0.2.0 con el adaptador de turnos sobre `relevo-ai`.
+`.github/workflows/publish-client.yml` publica desde la raíz cuando cambia la versión en `package.json`. El archivo conserva su nombre porque es el que figura como publicador de confianza de `relevo-ai` en npmjs.com. `prepublishOnly` compila.
 
 ## Decisiones abiertas
 
-- **Licencia:** el repositorio no declara una. npm la muestra en la página del paquete.
-- **Servidor en npm:** queda fuera por ahora. Publicarlo (`npx relevo-server`) requeriría compilarlo a JS por la misma restricción de `node_modules`, y además arrastra Pi Durable y `pi-ai`.
+- **Licencia:** el repositorio no declara una. `relevo-ai` declara MIT en su `package.json`.
+- **Versión 0.1.0:** conviene marcarla como obsoleta con `npm deprecate relevo-ai@0.1.0 "Usa 0.2.0 o posterior: relevo-ai ahora es el servidor"`.

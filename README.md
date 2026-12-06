@@ -6,14 +6,24 @@ Proyecto para Hack Infra Futuro 2026, Track 05 (Infraestructura y Dev Tools). En
 
 ## Ejecutar
 
-Con Node.js 24.12 o posterior y npm:
+Con Node.js 24.12 o posterior:
+
+```sh
+npx relevo-ai
+```
+
+Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `~/.relevo`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+
+Para instalarlo una vez y lanzarlo después con `relevo-ai`, usar `npm install -g relevo-ai`.
+
+### Desde el repositorio
 
 ```sh
 npm ci
 npm start
 ```
 
-Por defecto el servidor escucha en `127.0.0.1:3000`: solo responde en la misma máquina. Abrir la dirección que imprime el servidor. Se puede elegir el puerto con `PORT` y el directorio de las bases con `DATA_DIR` (por defecto, `./data`). Ejecutar una sola instancia por directorio. El modelo de prueba corre localmente sin credenciales.
+Así el servidor corre directo desde `src/` y guarda las bases en `./data`. `npm run build` compila a `dist/` lo que se publica en npm.
 
 ### Abrirlo desde otro equipo o detrás de un dominio
 
