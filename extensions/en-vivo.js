@@ -1,5 +1,4 @@
 import { recibirControl } from "./control-vivo.js";
-import { publicarActividad, seguirSesion } from "./vista-viva.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,15 +30,6 @@ export function iniciarSesionViva(pi) {
       } catch (error) { ctx.ui.notify(error.stderr?.trim() || error.message, "error"); }
     } });
   }
-  // El cambio de sesión crea otra instancia de la extensión en este proceso.
-  const draftKey = Symbol.for("relevo.pi.borrador");
-  pi.on("session_start", (_event, ctx) => {
-    const draft = process[draftKey];
-    if (draft && ctx.mode === "tui" && ctx.sessionManager.getSessionFile() === draft.path) {
-      ctx.ui.setEditorText(draft.text);
-      delete process[draftKey];
-    }
-  });
   // Pi abre el JSONL elegido una vez que su escritor de fondo ha terminado.
   pi.on("session_before_switch", async (event, ctx) => {
     if (ctx.mode !== "tui" || event.reason !== "resume" || !event.targetSessionFile) return;
@@ -53,14 +43,8 @@ export function iniciarSesionViva(pi) {
       return { cancel: true };
     }
     try {
-      const active = async () => JSON.parse((await exec("python3", [launcher, "active", id])).stdout);
-      if (!await active()) return;
-      const finished = await seguirSesion(ctx, event.targetSessionFile, join(getAgentDir(), "relevo-jobs", "live", id),
-        active, () => exec("python3", [launcher, "pause", id]));
-      if (finished) {
-        if (finished.text) process[draftKey] = { path: event.targetSessionFile, text: finished.text };
-        return;
-      }
+      await exec("python3", [launcher, "takeover", id]);
+      return; // Pi abre la rama original y dibuja sus mensajes y herramientas.
     } catch (error) { ctx.ui.notify(error.message, "error"); }
     return { cancel: true };
   });
@@ -70,7 +54,6 @@ export function iniciarSesionViva(pi) {
   if (!jobId.test(id) || !dir) return;
   const owns = ctx => ctx.mode === "print" && ctx.sessionManager.getSessionId() === id;
   recibirControl(pi, dir, owns);
-  publicarActividad(pi, dir, owns);
   const marker = join(dir, "continuo");
   let last = {};
   async function record(status) {

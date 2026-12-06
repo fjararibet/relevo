@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import sqlite3
 import time
 from pathlib import Path
@@ -86,6 +87,8 @@ def handle(command, job):
     if not re.fullmatch(r"pi-live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", job) or not (ROOT / job / "signature").is_file():
         raise ValueError("ID de sesión desconocido en este perfil.")
     directory = ROOT / job
+    if command == "takeover":
+        return takeover(directory, job)
     if command == "pause":
         (directory / "continuo").unlink(missing_ok=True)
     state = directory / "estado.json"
@@ -125,6 +128,42 @@ def lock_holders(files):
     if proc.returncode not in (0, 1) or (proc.returncode and proc.stderr.strip()):
         raise ValueError("No se pudo verificar la propiedad de los procesos: " + proc.stderr.strip())
     return {int(pid) for pid in proc.stdout.split()}
+
+
+def takeover(directory, job):
+    if not handle("active", job):
+        return True
+    (directory / "continuo").unlink(missing_ok=True)
+    # Pedir el aborto a Pi permite que guarde el turno antes de soltar el JSONL.
+    try:
+        with socket.socket(socket.AF_UNIX) as control:
+            control.settimeout(2)
+            control.connect(os.readlink(directory / "control"))
+            control.sendall(b'{"action":"abort"}')
+            control.shutdown(socket.SHUT_WR)
+            control.recv(4096)
+    except OSError:
+        pass  # El hijo puede estar arrancando o cerrando ya su socket.
+    for _ in range(50):
+        if not handle("active", job):
+            return True
+        time.sleep(0.1)
+
+    # Un hijo bloqueado en admisión puede tardar en procesar el aborto.
+    # Señalar sólo el grupo del escritor que mantiene este bloqueo.
+    lock = directory / "worker.lock"
+    if lock.is_file():
+        for pid in lock_holders([str(lock)]):
+            try:
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    for _ in range(50):
+        if not handle("active", job):
+            return True
+        time.sleep(0.1)
+    raise ValueError("El agente aún está escribiendo. Vuelve a abrir la sesión con /resume.")
 
 
 def kill_agents(current_session):
@@ -202,12 +241,12 @@ def main():
     create = sub.add_parser("spawn")
     create.add_argument("key")
     create.add_argument("--continuo", action="store_true")
-    for cmd in ("status", "pause", "active"):
+    for cmd in ("status", "pause", "active", "takeover"):
         sub.add_parser(cmd).add_argument("id")
     sub.add_parser("demo")
     sub.add_parser("kill").add_argument("--current-session")
     args = parser.parse_args()
-    if args.command in ("status", "active", "pause"):
+    if args.command in ("status", "active", "pause", "takeover"):
         return handle(args.command, args.id)
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / "launcher.lock").open("a") as lock:

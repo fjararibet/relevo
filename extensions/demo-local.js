@@ -54,7 +54,6 @@ export default function demoLocal(pi) {
           }
           cycle++;
           const text = name + " · ciclo " + cycle + " completado · " + passes + " pasadas por " + mib + " MiB · " + digest;
-          pi.events.emit("relevo:demo-progress", text);
           msg.content[0].text = text;
           stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: msg });
           stream.push({ type: "text_end", contentIndex: 0, content: text, partial: msg });
