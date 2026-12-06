@@ -118,7 +118,7 @@ h2 { font-size: clamp(2.5rem, 6.5vw, 7.5rem); max-width: 16ch; }
   text-align: left;
 }
 .cpu-schedule th { font-size: clamp(.72rem, 1.7vw, 1.3rem); }
-.cpu-schedule th:first-child { width: 23%; text-align: left; }
+.cpu-schedule th:first-child { width: 28%; text-align: left; }
 .cpu-schedule td {
   height: clamp(2.2rem, 7vh, 4.5rem);
   border: 1px solid var(--line);
